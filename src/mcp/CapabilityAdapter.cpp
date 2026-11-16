@@ -62,6 +62,7 @@ QJsonObject capabilityMetadata(const CapabilitySnapshot& capability)
         names.append(name);
     return {{"capabilities", names},
         {"permissions", QJsonObject{{"readOutput", capability.permissions.read},
+            {"fileTransfer", capability.permissions.fileTransfer},
             {"clearTerminal", capability.permissions.clearTerminal},
             {"terminalInput", capability.terminalInputAvailable},
             {"relaxedPermissions", capability.permissions.relaxedPermissions

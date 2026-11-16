@@ -4,6 +4,7 @@
 #include "session/SessionInputArbiter.h"
 #include "session/SessionTerminalController.h"
 #include "filetransfer/ZmodemEngine.h"
+#include "TestGrantSupport.h"
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -79,6 +80,9 @@ struct Fixture {
         channel.baudRate = baud;
         controller = std::make_unique<SerialFileTransferController>(std::move(channel));
         ready = root.isValid() && !client.isEmpty() && access.setEnabled(true);
+        // 传输是独立执行类权限；保留“未共享读取”的既有断言，只授予传输。
+        if (ready) ready = NovaTerm::Mcp::TestSupport::setKind(access, client, entry(),
+            PermissionKind::FileTransfer, true);
     }
     ~Fixture() { transfers.stop(); controller.reset(); }
     SessionDirectory::Entry entry() { return directory.entries().first(); }

@@ -53,6 +53,7 @@ struct SessionPermissionRow
     QString controlState;        ///< idle/controlled/preempted 等控制状态。
     QString commandState;        ///< 当前交互命令状态；空表示无命令。
     bool elevationSelectable{false};
+    bool fileTransferSelectable{false};
     bool clearTerminalSelectable{false};
     bool relaxedPermissionsSelectable{false};
     bool sudoSaved{false};
@@ -69,6 +70,7 @@ public:
         Session = 0,
         State,
         ReadOutput,
+        FileTransfer,
         TerminalInput,
         Elevation,
         ClearTerminal,

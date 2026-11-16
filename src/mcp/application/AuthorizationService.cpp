@@ -55,6 +55,7 @@ GrantSnapshot AuthorizationService::snapshot(const ClientId& client,
     view.revision = row->revision;
     view.selection = row->selection;
     if (!executionBindingMatches(row->binding, facts.binding)) {
+        view.selection.fileTransfer = false;
         view.selection.fullTerminalInput = false;
         view.selection.elevation = false;
         view.selection.clearTerminal = false;
@@ -89,7 +90,8 @@ Result<GrantSnapshot, AuthorizationError> AuthorizationService::change(
     PermissionSelection selection = rowApplies ? row->selection : PermissionSelection{};
     if (rowApplies && !executionBindingMatches(row->binding, facts.binding)) {
         // 同一目标重连后，界面再次提交的修改以新连接为准：读取保留，
-        // 完整输入、提权、清空与宽松权限必须重新授权。
+        // 文件传输、完整输入、提权、清空与宽松权限必须重新授权。
+        selection.fileTransfer = false;
         selection.fullTerminalInput = false;
         selection.elevation = false;
         selection.clearTerminal = false;
@@ -105,7 +107,15 @@ Result<GrantSnapshot, AuthorizationError> AuthorizationService::change(
             selection.elevation = false;
             selection.clearTerminal = false;
             selection.relaxedPermissions = false;
+            // 文件传输是独立的执行类权限，不随读取撤销；需要停止传输请在传输列单独取消。
         }
+        break;
+    case PermissionKind::FileTransfer:
+        if (change.selected && !readyForInput(facts)) {
+            invalid = AuthorizationRejection::SessionNotReady;
+            break;
+        }
+        selection.fileTransfer = change.selected;
         break;
     case PermissionKind::FullTerminalInput:
         if (change.selected) {
@@ -208,6 +218,7 @@ bool AuthorizationService::initializeDefaults(const ClientId& client, const Gran
     if (previous && sameBinding(previous->binding, facts.binding)) return false;
     PermissionSelection selection;
     selection.read = true;
+    selection.fileTransfer = true;
     selection.fullTerminalInput = true;
     selection.elevation = true;
     selection.clearTerminal = true;

@@ -79,6 +79,15 @@
 #endif
 
 using namespace NovaTerm::Mcp;
+
+namespace {
+/** @brief 权限列下标统一按具名列取，避免新增列后测试静默错位。 */
+inline int permissionColumn(NovaTerm::Ui::SessionPermissionModel::Column value)
+{
+    return NovaTerm::Ui::SessionPermissionModel::index(value);
+}
+using UiColumn = NovaTerm::Ui::SessionPermissionModel::Column;
+}
 class SerialTransportIoTestAccess {
 public:
     static void connected(SerialTransport& transport)
@@ -390,6 +399,12 @@ struct Fixture
         return service.access().setEnabled(true)
             && NovaTerm::Mcp::TestSupport::setGrant(service.access(), client,
                 service.directory().entries().first(), false);
+    }
+    /** @brief 只授予文件传输权限，用于验证传输独立于读取/输入授权。 */
+    bool grantFileTransfer()
+    {
+        return !client.isEmpty() && NovaTerm::Mcp::TestSupport::setKind(service.access(), client,
+            service.directory().entries().first(), PermissionKind::FileTransfer, true);
     }
     QByteArray token() { return service.access().exportToken().value_or(QByteArray{}); }
     QString runtime() { return root.path() + "/instances"; }
@@ -1577,6 +1592,7 @@ void McpTests::httpSerialFileUploadRoutesIndependentAuthority()
 {
     QFETCH(QString, version);
     Fixture f; QVERIFY(f.enableWithoutSessionPermissions()); f.makeSerial();
+    QVERIFY(f.grantFileTransfer());
     const auto entry = f.service.directory().entries().first();
     QVERIFY(!f.service.access().canRead(f.client, entry));
     QJsonObject arguments{{"sessionId", entry.id}, {"epoch", entry.epoch},
@@ -1669,6 +1685,7 @@ void McpTests::httpFileOverwriteRequiresExplicitIntent()
 {
     QFETCH(QString, version); QFETCH(bool, download);
     Fixture f; QVERIFY(f.enableWithoutSessionPermissions()); f.makeSsh();
+    QVERIFY(f.grantFileTransfer());
     const auto entry = f.service.directory().entries().first();
     QVERIFY(!f.service.access().canRead(f.client, entry));
     QList<SftpFileUploadRequest> requests;
@@ -1726,6 +1743,7 @@ void McpTests::httpFileDownloadUsesSharedTransferLifecycle()
 {
     QFETCH(QString, version);
     Fixture f; QVERIFY(f.enableWithoutSessionPermissions()); f.makeSsh();
+    QVERIFY(f.grantFileTransfer());
     const auto entry = f.service.directory().entries().first();
     QVERIFY(!f.service.access().canRead(f.client, entry));
     int starts = 0;
@@ -1778,6 +1796,7 @@ void McpTests::httpFileUploadConfirmationBoundAndRemembered()
 {
     QFETCH(QString, version);
     Fixture f; QVERIFY(f.enableWithoutSessionPermissions()); f.makeSsh();
+    QVERIFY(f.grantFileTransfer());
     QList<SftpFileUploadRequest> requests;
     QList<FileTransfers::Delivery> deliveries;
     f.service.setFileUploadStarter([&](TerminalSession&, const SftpFileUploadRequest& request, FileTransfers::Delivery delivery) {
@@ -1863,6 +1882,7 @@ void McpTests::httpFileUploadIsIndependentOfTerminalPermissions()
 {
     QFETCH(QString, version);
     Fixture f; QVERIFY(f.enableWithoutSessionPermissions()); f.makeSsh();
+    QVERIFY(f.grantFileTransfer());
     const auto entry = f.service.directory().entries().first();
     int uploads = 0;
     std::optional<SftpFileUploadRequest> started;
@@ -2470,29 +2490,29 @@ void McpTests::settingsDialogRoundTripsTerminalPermissions()
     QVERIFY(tree && tree->topLevelItemCount() == 1);
     const auto entry = f.service.directory().entries().first();
     QVERIFY(!f.service.access().canRead(f.client, entry));
-    tree->topLevelItem(0)->setCheckState(3, Qt::Checked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::TerminalInput), Qt::Checked);
     QTRY_VERIFY(f.service.access().canControlTerminal(f.client, entry));
     QVERIFY(f.service.access().canRead(f.client, entry));
     QVERIFY(!f.service.access().canUseElevation(f.client, entry));
     QCoreApplication::processEvents();
-    tree->topLevelItem(0)->setCheckState(4, Qt::Checked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::Elevation), Qt::Checked);
     QTRY_VERIFY(f.service.access().canUseElevation(f.client, entry));
     QCoreApplication::processEvents();
-    tree->topLevelItem(0)->setCheckState(3, Qt::Unchecked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::TerminalInput), Qt::Unchecked);
     QTRY_VERIFY(!f.service.access().canControlTerminal(f.client, entry));
     QVERIFY(!f.service.access().canUseElevation(f.client, entry));
     QVERIFY(f.service.access().canRead(f.client, entry));
     QCoreApplication::processEvents();
-    tree->topLevelItem(0)->setCheckState(3, Qt::Checked);
-    tree->topLevelItem(0)->setCheckState(4, Qt::Checked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::TerminalInput), Qt::Checked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::Elevation), Qt::Checked);
     QVERIFY(f.service.access().canUseElevation(f.client, entry));
-    tree->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::ReadOutput), Qt::Unchecked);
     QTRY_VERIFY(!f.service.access().canRead(f.client, entry));
     QVERIFY(!f.service.access().canControlTerminal(f.client, entry));
     QVERIFY(!f.service.access().canUseElevation(f.client, entry));
     QCoreApplication::processEvents();
-    QCOMPARE(tree->topLevelItem(0)->checkState(3), Qt::Unchecked);
-    QCOMPARE(tree->topLevelItem(0)->checkState(4), Qt::Unchecked);
+    QCOMPARE(tree->topLevelItem(0)->checkState(permissionColumn(UiColumn::TerminalInput)), Qt::Unchecked);
+    QCOMPARE(tree->topLevelItem(0)->checkState(permissionColumn(UiColumn::Elevation)), Qt::Unchecked);
 }
 
 void McpTests::settingsDialogPublishesRelaxedPermissions()
@@ -2629,7 +2649,8 @@ void McpTests::settingsDialogRejectsElevationWithoutResettingActiveModel()
     QPointer<McpSettingsDialog> dialog = new McpSettingsDialog(&f.service, &owner);
     auto* tree = dialog->findChild<ElaTreeWidget*>();
     QVERIFY(tree && tree->topLevelItemCount() == 1);
-    const auto index = tree->indexFromItem(tree->topLevelItem(0), 4);
+    const auto index = tree->indexFromItem(tree->topLevelItem(0),
+        permissionColumn(UiColumn::Elevation));
     const QPersistentModelIndex retained(index);
     QSignalSpy resets(tree->model(), &QAbstractItemModel::modelReset);
     QVERIFY(f.service.access().setEnabled(false));
@@ -2641,7 +2662,7 @@ void McpTests::settingsDialogRejectsElevationWithoutResettingActiveModel()
     QVERIFY(!f.service.access().canUseElevation(f.client, entry));
     QTRY_VERIFY(!retained.isValid());
     QVERIFY(tree->topLevelItemCount() == 1);
-    QCOMPARE(tree->topLevelItem(0)->checkState(4), Qt::Unchecked);
+    QCOMPARE(tree->topLevelItem(0)->checkState(permissionColumn(UiColumn::Elevation)), Qt::Unchecked);
     QVERIFY(!f.service.access().canControlTerminal(f.client, entry));
 }
 
@@ -2693,31 +2714,33 @@ void McpTests::settingsDialogElevationCheckboxRequiresSupportedContext()
         }
         dialog->hide();
     }
-    const auto index = tree->indexFromItem(tree->topLevelItem(0), 4);
+    const auto index = tree->indexFromItem(tree->topLevelItem(0),
+        permissionColumn(UiColumn::Elevation));
     const QPersistentModelIndex retained(index);
     QSignalSpy revoked(&f.service.access(), &AccessStore::revoked);
     QStyleOptionViewItem option;
     option.rect = QRect(0, 0, 120, 30);
     QMouseEvent release(QEvent::MouseButtonRelease, QPointF(60, 15), QPointF(60, 15),
         Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-    auto* delegate = tree->itemDelegateForColumn(4);
+    auto* delegate = tree->itemDelegateForColumn(permissionColumn(UiColumn::Elevation));
     QVERIFY(delegate);
     QCOMPARE(delegate->editorEvent(&release, tree->model(), option, index), canGrant);
     QCOMPARE(f.service.access().canUseElevation(f.client, entry), canGrant);
     if (!canGrant) {
-        QVERIFY(!tree->topLevelItem(0)->text(4).isEmpty());
-        QVERIFY(!tree->topLevelItem(0)->toolTip(4).isEmpty());
+        QVERIFY(!tree->topLevelItem(0)->text(permissionColumn(UiColumn::Elevation)).isEmpty());
+        QVERIFY(!tree->topLevelItem(0)->toolTip(permissionColumn(UiColumn::Elevation)).isEmpty());
         QCOMPARE(revoked.size(), 0);
-        QCOMPARE(tree->topLevelItem(0)->checkState(4), Qt::Unchecked);
+        QCOMPARE(tree->topLevelItem(0)->checkState(permissionColumn(UiColumn::Elevation)), Qt::Unchecked);
         QCoreApplication::processEvents();
         QVERIFY(retained.isValid());
         QCOMPARE(f.service.access().canControlTerminal(f.client, entry), control);
     }
     if (connection == "local" && !control) {
-        tree->topLevelItem(0)->setCheckState(3, Qt::Checked);
+        tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::TerminalInput), Qt::Checked);
         QTRY_VERIFY(f.service.access().canControlTerminal(f.client, entry));
         QCoreApplication::processEvents();
-        const auto enabledIndex = tree->indexFromItem(tree->topLevelItem(0), 4);
+        const auto enabledIndex = tree->indexFromItem(tree->topLevelItem(0),
+            permissionColumn(UiColumn::Elevation));
         QVERIFY(delegate->editorEvent(&release, tree->model(), option, enabledIndex));
         QVERIFY(f.service.access().canUseElevation(f.client, entry));
     }
@@ -2910,11 +2933,11 @@ void McpTests::settingsDialogKeepsPendingGrantsForEveryTerminal()
         return tree->itemDelegateForColumn(column)->editorEvent(&release, tree->model(), option,
             tree->indexFromItem(tree->topLevelItem(0), column));
     };
-    QVERIFY(click(4));
+    QVERIFY(click(permissionColumn(UiColumn::Elevation)));
     QTRY_VERIFY(f.service.access().canUseElevation(f.client, entry));
     QCoreApplication::processEvents();
-    QCOMPARE(tree->topLevelItem(0)->checkState(4), Qt::Checked);
-    QVERIFY(!tree->topLevelItem(0)->text(4).isEmpty());
+    QCOMPARE(tree->topLevelItem(0)->checkState(permissionColumn(UiColumn::Elevation)), Qt::Checked);
+    QVERIFY(!tree->topLevelItem(0)->text(permissionColumn(UiColumn::Elevation)).isEmpty());
     QCOMPARE(tree->itemWidget(tree->topLevelItem(0),
         NovaTerm::Ui::SessionPermissionModel::index(
             NovaTerm::Ui::SessionPermissionModel::Column::Credentials))->isEnabled(), identityVerified);
@@ -2947,7 +2970,7 @@ void McpTests::settingsDialogKeepsPendingGrantsForEveryTerminal()
     if (!identityVerified) QVERIFY(!f.service.access().setElevationCredential(entry, "sudo", "not-a-real-password"));
     QVERIFY(!f.service.access().hasElevationCredential(entry, "sudo"));
     QVERIFY(f.local.written.isEmpty());
-    tree->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
+    tree->topLevelItem(0)->setCheckState(permissionColumn(UiColumn::ReadOutput), Qt::Unchecked);
     QTRY_VERIFY(!f.service.access().canUseElevation(f.client, entry));
 }
 
@@ -2962,16 +2985,17 @@ void McpTests::settingsDialogRejectsRowFromPreviousIdentity()
     auto* tree = dialog.findChild<ElaTreeWidget*>();
     QVERIFY(tree && tree->topLevelItemCount() == 1);
     auto* oldRow = tree->topLevelItem(0);
-    QCOMPARE(oldRow->checkState(2), Qt::Checked);
-    const QPersistentModelIndex retained(tree->indexFromItem(oldRow, 2));
+    QCOMPARE(oldRow->checkState(permissionColumn(UiColumn::ReadOutput)), Qt::Checked);
+    const QPersistentModelIndex retained(tree->indexFromItem(oldRow,
+        permissionColumn(UiColumn::ReadOutput)));
     QVERIFY(fixture.service.access().rotateToken());
     const auto version = fixture.service.access().version(fixture.client);
-    oldRow->setCheckState(2, Qt::Unchecked);
+    oldRow->setCheckState(permissionColumn(UiColumn::ReadOutput), Qt::Unchecked);
     QVERIFY(retained.isValid());
     QCOMPARE(fixture.service.access().version(fixture.client), version);
     QVERIFY(fixture.service.access().canRead(fixture.client, entry));
     QTRY_VERIFY(!retained.isValid());
-    QCOMPARE(tree->topLevelItem(0)->checkState(2), Qt::Checked);
+    QCOMPARE(tree->topLevelItem(0)->checkState(permissionColumn(UiColumn::ReadOutput)), Qt::Checked);
     QVERIFY(fixture.local.written.isEmpty());
 }
 
@@ -2999,8 +3023,8 @@ void McpTests::settingsDialogRejectsStaleConnectionRow()
     auto* tree = dialog.findChild<ElaTreeWidget*>();
     QVERIFY(tree && tree->topLevelItemCount() == 1);
     auto* oldRow = tree->topLevelItem(0);
-    QCOMPARE(oldRow->checkState(3), Qt::Checked);
-    QCOMPARE(oldRow->checkState(4), Qt::Checked);
+    QCOMPARE(oldRow->checkState(permissionColumn(UiColumn::TerminalInput)), Qt::Checked);
+    QCOMPARE(oldRow->checkState(permissionColumn(UiColumn::Elevation)), Qt::Checked);
     const QPersistentModelIndex retained(tree->indexFromItem(oldRow,
         NovaTerm::Ui::SessionPermissionModel::index(
             NovaTerm::Ui::SessionPermissionModel::Column::Operation)));
@@ -3017,7 +3041,7 @@ void McpTests::settingsDialogRejectsStaleConnectionRow()
     QVERIFY(!f.service.access().canControlTerminal(f.client, current));
     // A revoke on the previous connection must never copy its still-checked
     // input permission onto the replacement connection.
-    oldRow->setCheckState(4, Qt::Unchecked);
+    oldRow->setCheckState(permissionColumn(UiColumn::Elevation), Qt::Unchecked);
     QVERIFY(retained.isValid()); // No deletion while itemChanged/setData is active.
     const auto after = f.service.access().grantSnapshot(ClientId{f.client}, current);
     QCOMPARE(after.revision, revoked.revision);

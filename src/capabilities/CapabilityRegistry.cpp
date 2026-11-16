@@ -71,20 +71,23 @@ CapabilityRegistry CapabilityRegistry::implementedCapabilities()
         ResourceKind::Session, Policy::ReadOutput, "novaterm_query_task"});
     registry.add({CapabilityId{"terminal.task.stop"}, 1, ImplementationStatus::Implemented,
         ResourceKind::Session, Policy::FullInput, "novaterm_stop_task"});
+    // 传输工具绑定具体会话，但 query/cancel 只携带 transferId，无法在准入层
+    // 推导会话；因此资源种类保持 Directory，`Policy::FileTransfer` 的会话级
+    // 判定由传输 owner 的 authorize() 依 canTransferFiles() 执行。
     registry.add({CapabilityId{"serial.file.upload"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_upload_serial_file"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_upload_serial_file"});
     registry.add({CapabilityId{"serial.file.query"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_query_serial_transfer"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_query_serial_transfer"});
     registry.add({CapabilityId{"serial.file.cancel"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_cancel_serial_transfer"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_cancel_serial_transfer"});
     registry.add({CapabilityId{"file.upload"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_upload_file"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_upload_file"});
     registry.add({CapabilityId{"file.transfer.download"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_download_file"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_download_file"});
     registry.add({CapabilityId{"file.transfer.query"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_query_transfer"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_query_transfer"});
     registry.add({CapabilityId{"file.transfer.cancel"}, 1, ImplementationStatus::Implemented,
-        ResourceKind::Directory, Policy::DirectoryRead, "novaterm_cancel_transfer"});
+        ResourceKind::Directory, Policy::FileTransfer, "novaterm_cancel_transfer"});
     return registry;
 }
 }

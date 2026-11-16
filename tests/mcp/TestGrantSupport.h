@@ -49,6 +49,7 @@ inline bool setKind(AccessStore& access, const QString& client,
     bool value = false;
     switch (kind) {
     case PermissionKind::ReadOutput: value = current->selection.read; break;
+    case PermissionKind::FileTransfer: value = current->selection.fileTransfer; break;
     case PermissionKind::FullTerminalInput: value = current->selection.fullTerminalInput; break;
     case PermissionKind::ManagedElevation: value = current->selection.elevation; break;
     case PermissionKind::ClearTerminal: value = current->selection.clearTerminal; break;
@@ -66,6 +67,10 @@ inline bool applySelection(AccessStore& access, const QString& client,
 {
     if (!setKind(access, client, entry, PermissionKind::ReadOutput,
                  desired.read))
+        return false;
+    // 文件传输是独立执行类权限，不依赖读取共享。
+    if (!setKind(access, client, entry, PermissionKind::FileTransfer,
+                 desired.fileTransfer))
         return false;
     if (!desired.read)
         return true;
@@ -96,6 +101,7 @@ inline bool setGrant(AccessStore& access, const QString& client,
             && current->binding.targetFingerprint.value_or(QString{})
                 == entry.targetFingerprint) {
             desired.fullTerminalInput = current->selection.fullTerminalInput;
+            desired.fileTransfer = current->selection.fileTransfer;
             desired.elevation = current->selection.elevation;
             desired.clearTerminal = current->selection.clearTerminal;
             desired.relaxedPermissions = current->selection.relaxedPermissions;

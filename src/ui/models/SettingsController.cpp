@@ -22,6 +22,18 @@ bool clearTerminalSelectable(const SessionDirectory::Entry& entry,
         && !entry.epoch.isEmpty() && !entry.attachmentId.isEmpty());
 }
 
+bool fileTransferSelectable(const SessionDirectory::Entry& entry,
+                            const PermissionSelection& selection)
+{
+    // 传输是独立执行类权限：不要求读取共享，只要求当前连接就绪。
+    return selection.fileTransfer || (entry.session && entry.transport
+        && entry.state == SessionState::Running
+        && entry.session->state() == SessionState::Running
+        && entry.transport->isConnected() && entry.session->transport() == entry.transport
+        && entry.session->statistics().generation == entry.generation
+        && !entry.epoch.isEmpty() && !entry.attachmentId.isEmpty());
+}
+
 QString rejectionName(AuthorizationRejection reason)
 {
     switch (reason) {
@@ -71,6 +83,7 @@ QVector<SessionPermissionRow> SettingsController::rows(const QString& clientId) 
                 .value("state").toString();
         }
         row.elevationSelectable = row.capability.elevationGrantSelectable;
+        row.fileTransferSelectable = fileTransferSelectable(entry, row.selection);
         row.clearTerminalSelectable = clearTerminalSelectable(entry, row.selection);
         row.relaxedPermissionsSelectable = row.selection.relaxedPermissions
             || (row.selection.fullTerminalInput && connectedSession(entry));
@@ -123,6 +136,7 @@ SettingsController::Outcome SettingsController::submit(const SessionPermissionRo
     outcome.row.revision = grant.revision;
     outcome.row.binding = grant.binding;
     outcome.row.clearTerminalSelectable = clearTerminalSelectable(*entry, grant.selection);
+    outcome.row.fileTransferSelectable = fileTransferSelectable(*entry, grant.selection);
     outcome.row.relaxedPermissionsSelectable = grant.selection.relaxedPermissions
         || (grant.selection.fullTerminalInput && connectedSession(*entry));
     outcome.row.capability = sessionCapabilities(

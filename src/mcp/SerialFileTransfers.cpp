@@ -115,6 +115,8 @@ Result<SerialFileTransfers::Authority> SerialFileTransfers::authorize(const QStr
         return Error{ErrorCode::PermissionDenied};
     if (!_access.enabled() || _access.identityVersion(client) != identity)
         return Error{ErrorCode::PermissionDenied};
+    // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
+    if (!_access.canTransferFiles(client, *entry)) return Error{ErrorCode::PermissionDenied};
     return Authority{*local, *binding, entry->session, serial->config().baudRate};
 }
 bool SerialFileTransfers::valid(const std::shared_ptr<Record>& record)

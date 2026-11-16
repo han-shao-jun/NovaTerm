@@ -59,6 +59,9 @@ public:
     /** @brief 会话从目录真正移除后回收运行期授权行；普通重连/换代不得调用。 */
     void removeSessionGrant(const QString& sessionId);
     [[nodiscard]] bool canRead(const QString& clientId, const SessionDirectory::Entry& entry) const;
+    /** @brief 独立文件传输授权；SFTP/UART 发送/下载共用，不由读取或完整输入推导。 */
+    [[nodiscard]] bool canTransferFiles(const QString& clientId,
+                                        const SessionDirectory::Entry& entry) const;
     [[nodiscard]] bool canControlTerminal(const QString& clientId,
                                           const SessionDirectory::Entry& entry) const;
     /** @brief 独立清空授权；只对当前就绪连接有效，不由完整输入授权推导。 */

@@ -397,6 +397,22 @@ bool AccessStore::canRead(const QString& clientId, const SessionDirectory::Entry
     return row && row->selection.read;
 }
 
+bool AccessStore::canTransferFiles(const QString& clientId,
+                                   const SessionDirectory::Entry& entry) const
+{
+    // 执行类权限：要求当前连接代际一致，重连后必须重新授权。
+    const auto facts = factsOf(entry);
+    if (!facts.sessionRunning || !facts.transportConnected
+        || !facts.transportMatchesSession || !facts.generationMatches
+        || facts.binding.epoch.isEmpty() || facts.binding.attachment.isEmpty())
+        return false;
+    const auto row = grantRow(clientId, entry);
+    return row && row->selection.fileTransfer
+        && row->binding.epoch == facts.binding.epoch
+        && row->binding.generation == facts.binding.generation
+        && row->binding.targetFingerprint == facts.binding.targetFingerprint;
+}
+
 quint64 AccessStore::tokenEpoch() const
 {
     const auto client = _clients.find(ClientId{accessId()});

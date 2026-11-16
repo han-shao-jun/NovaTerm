@@ -356,7 +356,7 @@ P8 的读取走 `TerminalSession::tryTerminalContext()` 与 Core 的 try-lock �
 
 `TerminalInteraction` 负责客户端绑定的输入/观察令牌、最近操作去重、最多 32 个
 观察等待器及有界 capture；当前二十工具覆盖终端、历史、等待/任务与文件传输，
-工具目录及四项会话授权以现行契约为准。compact 默认 4 KiB/24 行、最终含双份兼容内容的工具结果最多 8 KiB；
+工具目录及五项会话授权以现行契约为准。compact 默认 4 KiB/24 行、最终含双份兼容内容的工具结果最多 8 KiB；
 省略内容用同一 capture 的 expandToken 分页，源缺口单独报告。无变化或普通滚屏
 到期不等于命令结束，完成状态只消费既有 Shell/设备事件。等待最多 30 秒，
 不阻塞 GUI；完整性能验收与设计差距见 MCP实施与验收记录。

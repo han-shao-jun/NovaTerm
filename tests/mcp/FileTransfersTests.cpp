@@ -1,6 +1,7 @@
 #include "mcp/FileTransfers.h"
 #include "core/terminal/TerminalCore.h"
 #include "transport/SshTransport.h"
+#include "TestGrantSupport.h"
 #include <QDir>
 #include <QTemporaryDir>
 #include <QUuid>
@@ -56,6 +57,9 @@ struct Fixture {
         directory.add(&session);
         client = access.ensureAccess();
         ready = root.isValid() && !client.isEmpty() && access.setEnabled(true);
+        // 传输是独立执行类权限；保留“未共享读取”的既有断言，只授予传输。
+        if (ready) ready = NovaTerm::Mcp::TestSupport::setKind(access, client, entry(),
+            PermissionKind::FileTransfer, true);
     }
     SessionDirectory::Entry entry() { return directory.entries().first(); }
     quint64 identity(const QString& owner = {}) const

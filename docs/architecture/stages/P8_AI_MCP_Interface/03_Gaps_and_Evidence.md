@@ -10,7 +10,7 @@ G16本轮Windows显式覆盖与软件收尾已完成Windows软件验证；Linux�
 
 | 能力 | 当前依据 | 边界 |
 | --- | --- | --- |
-| 本地外部 Agent 接入 | 进程内 Streamable HTTP、统一Bearer与四项会话授权；[现行契约](02_Current_MCP_Contract.md) | 应用和目标 Session 必须已存在；工具发现不等于工具可用 |
+| 本地外部 Agent 接入 | 进程内 Streamable HTTP、统一Bearer与五项会话授权；[现行契约](02_Current_MCP_Contract.md) | 应用和目标 Session 必须已存在；工具发现不等于工具可用 |
 | 选择 SSH/UART | SessionDirectory、显式 sessionId/epoch、权限与 availability | 不按活动标签隐式选目标，不自动建连 |
 | 查看屏幕及有界摘要 | TerminalContextProvider、ObservationService、read_context | 有过滤、去重及截断，不是完整终端日志 |
 | 增量观察和等待 | sinceToken/nextToken、ObservationState、attention/change/completion | 已有模型观察游标，不等同于逐行日志读取位置 |
@@ -40,7 +40,7 @@ G01～G03 是旧“有界摘要”目标与新“可靠读取终端缓存”目�
 | G08 SSH 未知输入位置 | 旧run_command及无可信提示符的完成标记执行路径已删除；当前command动作要求就绪，原始输入仍可能作用于TUI、密码提示或未提交命令 | 输入前观察目标与状态；核验TUI、嵌套Shell，不盲发探测Enter/Ctrl+C |
 | G09 断连与设备重启 | 现有授权/epoch 处理重连失效；但板子重启可能保持 UART 链路，同一 Session 可能从 Linux 转入 U-Boot | 分别测试链路重连、同链路重启和环境切换。SSH/UART 由用户明确配对，Agent 核对启动/固件标志；不能按标题或相同时间自动认定同一板子 |
 | G10 长任务与取消 | 单次 wait 最大 30 秒，已有持续等待、取消、unknown/目标保护和人工接管机制 | 长时观察采用多次有界等待；验证停止等待不会误发 Ctrl+C，取消命令不保证远端停止，不换 operationId 盲重放 |
-| G11 Agent 使用说明一致性 | 两代握手共用instructions，旧诊断允许列表及逐命令确认不再是现行授权；旧确认状态只返回拒绝，不进入业务层 | 保持工具描述、使用说明与当前四项授权一致；真实客户端提示和审批仍单独验收 |
+| G11 Agent 使用说明一致性 | 两代握手共用instructions，旧诊断允许列表及逐命令确认不再是现行授权；旧确认状态只返回拒绝，不进入业务层 | 保持工具描述、使用说明与当前五项授权一致；真实客户端提示和审批仍单独验收 |
 | G12 真机与性能证据不足 | 既有用例包含 SSH/Serial 替身和输入/授权回归，但不等于完整硬件闭环。串口压力历史记录显示驱动 RX 队列设置会影响丢帧 | 单独完成真实 SSH、UART 启动、双通道重启、缓存淘汰及高输出验收；区分设备/驱动丢字节、终端缓存淘汰和 MCP 投影截断 |
 | G13 工作区与发布基线 | 旧诊断helper、Facade/Executor、ScriptProvider、旧权限及SFTP脚本字节发布接口已从源码和构建接线删除；旧冻结fixture仅保留历史对照 | 当前源码变更不等于发布或B4验收；构建、测试与设备证据分别核实 |
 

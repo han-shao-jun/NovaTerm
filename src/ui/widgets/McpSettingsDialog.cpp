@@ -64,6 +64,9 @@ public:
                         NovaTerm::Ui::SessionPermissionModel::Column::Elevation)
                 && index.column()
                     != NovaTerm::Ui::SessionPermissionModel::index(
+                        NovaTerm::Ui::SessionPermissionModel::Column::FileTransfer)
+                && index.column()
+                    != NovaTerm::Ui::SessionPermissionModel::index(
                         NovaTerm::Ui::SessionPermissionModel::Column::ClearTerminal)
                 && index.column()
                     != NovaTerm::Ui::SessionPermissionModel::index(
@@ -128,6 +131,9 @@ public:
         if ((index.column()
                 == NovaTerm::Ui::SessionPermissionModel::index(
                     NovaTerm::Ui::SessionPermissionModel::Column::Elevation)
+                || index.column()
+                    == NovaTerm::Ui::SessionPermissionModel::index(
+                        NovaTerm::Ui::SessionPermissionModel::Column::FileTransfer)
                 || index.column()
                     == NovaTerm::Ui::SessionPermissionModel::index(
                         NovaTerm::Ui::SessionPermissionModel::Column::ClearTerminal)
@@ -205,7 +211,10 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     _sessions = new ElaTreeWidget(this);
     _sessions->setColumnCount(NovaTerm::Ui::SessionPermissionModel::ColumnCount);
     _sessions->setHeaderLabels({tr("Session"), tr("State"), tr("Read output"),
-        tr("允许执行命令"), tr("允许托管提权"), tr("允许清空终端"), tr("宽松权限"), tr("提权凭据"), tr("当前操作")});
+        tr("允许文件传输"), tr("允许执行命令"), tr("允许托管提权"), tr("允许清空终端"), tr("宽松权限"), tr("提权凭据"), tr("当前操作")});
+    _sessions->headerItem()->setToolTip(NovaTerm::Ui::SessionPermissionModel::index(
+        NovaTerm::Ui::SessionPermissionModel::Column::FileTransfer),
+        tr("独立允许 SFTP 上传/下载与串口文件发送；不要求共享终端读取。新建或重连后的连接默认允许，可在此取消授权。"));
     _sessions->headerItem()->setToolTip(NovaTerm::Ui::SessionPermissionModel::index(
         NovaTerm::Ui::SessionPermissionModel::Column::RelaxedPermissions),
         tr("普通命令已授权，AI 无需逐条询问；客户端强制审批仍由客户端控制。"));
@@ -291,6 +300,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         }
         using Model = NovaTerm::Ui::SessionPermissionModel;
         const int readColumn = Model::index(Model::Column::ReadOutput);
+        const int fileTransferColumn = Model::index(Model::Column::FileTransfer);
         const int terminalColumn = Model::index(Model::Column::TerminalInput);
         const int elevationColumn = Model::index(Model::Column::Elevation);
         auto* root = item->parent() ? item->parent() : item;
@@ -312,8 +322,9 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
                 root->setCheckState(elevationColumn, Qt::Unchecked);
         }
         const bool read = root->checkState(readColumn) == Qt::Checked;
-        if (!read && column != readColumn) {
-            // 读取未共享时执行类授权不可保存；排队刷新复原控件，不提交事务。
+        if (!read && column != readColumn && column != fileTransferColumn) {
+            // 读取未共享时，依赖读取的执行类授权不可保存；文件传输是独立权限，
+            // 只要求连接就绪，因此不在此拦截。排队刷新复原控件，不提交事务。
             QMetaObject::invokeMethod(this, [this] { refresh(); }, Qt::QueuedConnection);
             return;
         }
@@ -463,6 +474,7 @@ bool McpSettingsDialog::applyPermission(QTreeWidgetItem* root,
     const auto& updated = outcome.row;
     using Model = NovaTerm::Ui::SessionPermissionModel;
     const int readColumn = Model::index(Model::Column::ReadOutput);
+    const int fileTransferColumn = Model::index(Model::Column::FileTransfer);
     const int terminalColumn = Model::index(Model::Column::TerminalInput);
     const int elevationColumn = Model::index(Model::Column::Elevation);
     const int clearColumn = Model::index(Model::Column::ClearTerminal);
@@ -472,6 +484,9 @@ bool McpSettingsDialog::applyPermission(QTreeWidgetItem* root,
     // 服务端级联结果回写控件；整个过程屏蔽信号，避免在 itemChanged 栈内递归。
     const QSignalBlocker blocker(_sessions);
     root->setCheckState(readColumn, updated.selection.read ? Qt::Checked : Qt::Unchecked);
+    root->setCheckState(fileTransferColumn,
+        updated.selection.fileTransfer ? Qt::Checked : Qt::Unchecked);
+    root->setData(fileTransferColumn, Qt::UserRole, updated.fileTransferSelectable);
     root->setCheckState(terminalColumn,
         updated.selection.fullTerminalInput ? Qt::Checked : Qt::Unchecked);
     root->setCheckState(elevationColumn,
@@ -574,6 +589,7 @@ void McpSettingsDialog::refresh()
     _model->rebuild(_controller->rows(clientId), expandedSessions);
     using Model = NovaTerm::Ui::SessionPermissionModel;
     const int readColumn = Model::index(Model::Column::ReadOutput);
+    const int fileTransferColumn = Model::index(Model::Column::FileTransfer);
     const int terminalColumn = Model::index(Model::Column::TerminalInput);
     const int elevationColumn = Model::index(Model::Column::Elevation);
     const int clearColumn = Model::index(Model::Column::ClearTerminal);
@@ -595,6 +611,10 @@ void McpSettingsDialog::refresh()
             item->setExpanded(true);
         item->setCheckState(readColumn,
             row.selection.read ? Qt::Checked : Qt::Unchecked);
+        item->setCheckState(fileTransferColumn,
+            row.selection.fileTransfer ? Qt::Checked : Qt::Unchecked);
+        item->setData(fileTransferColumn, Qt::UserRole, row.fileTransferSelectable);
+        item->setToolTip(fileTransferColumn, tr("独立允许 SFTP 上传/下载与串口文件发送。不要求共享终端读取；执行类权限，重连后需重新授权。新建或重连后的连接默认允许，可在此取消授权。首次上传仍需在 AI 对话中确认一次。"));
         item->setCheckState(terminalColumn,
             row.selection.fullTerminalInput ? Qt::Checked : Qt::Unchecked);
         item->setToolTip(terminalColumn, tr("允许所有使用此令牌的 AI 在本次连接输入文本、按键并执行命令。新建或重连后的连接默认允许，可在此取消授权。"));

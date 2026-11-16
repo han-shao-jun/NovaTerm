@@ -55,6 +55,8 @@ Result<FileTransfers::Authority> FileTransfers::authorize(const QString& client,
     if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()
         || !_access.enabled() || _access.identityVersion(client) != identity)
         return Error{ErrorCode::PermissionDenied};
+    // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
+    if (!_access.canTransferFiles(client, *entry)) return Error{ErrorCode::PermissionDenied};
     const SessionBinding current{SessionId{entry->id}, AttachmentId{entry->attachmentId}, Epoch{entry->epoch},
         Generation{entry->generation}, entry->targetFingerprint};
     if (!sameTransferBinding(current, *binding)) return Error{ErrorCode::PermissionDenied};

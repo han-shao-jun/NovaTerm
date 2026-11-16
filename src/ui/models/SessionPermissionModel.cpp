@@ -9,6 +9,7 @@ std::optional<NovaTerm::Mcp::PermissionKind> SessionPermissionModel::permissionF
     using NovaTerm::Mcp::PermissionKind;
     switch (column) {
     case index(Column::ReadOutput): return PermissionKind::ReadOutput;
+    case index(Column::FileTransfer): return PermissionKind::FileTransfer;
     case index(Column::TerminalInput): return PermissionKind::FullTerminalInput;
     case index(Column::Elevation): return PermissionKind::ManagedElevation;
     case index(Column::ClearTerminal): return PermissionKind::ClearTerminal;
@@ -20,6 +21,7 @@ std::optional<NovaTerm::Mcp::PermissionKind> SessionPermissionModel::permissionF
 bool SessionPermissionModel::isPermissionColumn(int column)
 {
     return column == index(Column::ReadOutput)
+        || column == index(Column::FileTransfer)
         || column == index(Column::TerminalInput) || column == index(Column::Elevation)
         || column == index(Column::ClearTerminal) || column == index(Column::RelaxedPermissions);
 }

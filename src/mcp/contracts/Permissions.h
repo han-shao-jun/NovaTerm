@@ -2,8 +2,8 @@
  * @file Permissions.h
  * @brief 独立权限选择、授权快照与单项授权修改请求。
  *
- * 读取、完整终端输入、托管提权、清屏与普通命令宽松预授权分别选择；界面与业务只提交带连接
- * 绑定和预期行版本的单项修改，不再整组回写。
+ * 读取、文件传输、完整终端输入、托管提权、清屏与普通命令宽松预授权分别选择；界面与业务只提交
+ * 带连接绑定和预期行版本的单项修改，不再整组回写。
  */
 #pragma once
 
@@ -16,6 +16,7 @@ namespace NovaTerm::Mcp {
 enum class PermissionKind
 {
     ReadOutput,
+    FileTransfer,
     FullTerminalInput,
     ManagedElevation,
     ClearTerminal,
@@ -26,6 +27,9 @@ enum class PermissionKind
 struct PermissionSelection
 {
     bool read{false};
+    /// 独立文件传输授权：SFTP 上传/下载与 UART 发送。执行类权限，重连后须重新授权；
+    /// 不依赖读取或完整输入，可只授权传输而不共享终端内容。
+    bool fileTransfer{false};
     bool fullTerminalInput{false};
     bool elevation{false};
     bool clearTerminal{false}; ///< 仅清除本机终端缓存；完整输入授权不隐含此权限。
@@ -34,6 +38,7 @@ struct PermissionSelection
     friend bool operator==(const PermissionSelection& left, const PermissionSelection& right)
     {
         return left.read == right.read
+            && left.fileTransfer == right.fileTransfer
             && left.fullTerminalInput == right.fullTerminalInput
             && left.elevation == right.elevation
             && left.clearTerminal == right.clearTerminal
