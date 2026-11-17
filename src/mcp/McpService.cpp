@@ -15,6 +15,7 @@
 #include "TerminalInteraction.h"
 #include "McpProtocol.h"
 #include "protocol/ToolCodec.h"
+#include "protocol/ToolDeadline.h"
 #include "HistoryCapabilityAdapter.h"
 #include "ResourceComposition.h"
 #include "CapabilityAdapter.h"
@@ -300,8 +301,6 @@ public:
         }
         const auto& request = std::get<BackendCall>(event).request;
         const auto* historyCall = std::get_if<HistoryToolRequest>(&request);
-        const auto* clearCall = std::get_if<ClearRequest>(&request);
-        const auto* waitCall = std::get_if<WaitTextRequest>(&request);
         const auto* taskCall = std::get_if<TerminalTaskRequest>(&request);
         if (findRequest(requestKey(connectionId, id))) {
             io.closeConnection(connectionId);
@@ -309,7 +308,7 @@ public:
         }
         const auto name = ToolCodec::toolName(request);
         ++requestCount;
-        if (scheduler.queuedCount(connectionId) >= Budget::MaxQueuedRequests) {
+        if (scheduler.queueFull(connectionId)) {
             ++rejectedCount;
             send(connectionId, id, error("BUSY", true, 250));
             return;
@@ -320,30 +319,8 @@ public:
         pending->id = id;
         pending->tool = name;
         pending->call = request;
-        pending->deadline = clock.elapsed() + 2000;
-        if (clearCall) pending->deadline = clock.elapsed() + 5000;
-        if (taskCall) pending->deadline = clock.elapsed() + 5000;
-        if (waitCall) pending->deadline = clock.elapsed() + waitCall->wait.count() + Budget::WireDeadlineMargin.count();
-        if (historyCall && std::holds_alternative<SearchHistoryRequest>(*historyCall))
-            pending->deadline = clock.elapsed() + Budget::HistorySearchTimeout.count();
-        const auto waitMilliseconds = [](const ToolCall& call, int fallback) {
-            const auto* value = std::get_if<ToolRequest>(&call);
-            if (!value) return fallback;
-            return std::visit([fallback](const auto& request) -> int {
-                using Type = std::decay_t<decltype(request)>;
-                if constexpr (std::is_same_v<Type, ReadContextRequest>
-                    || std::is_same_v<Type, InteractTerminalRequest>
-                    || std::is_same_v<Type, RequestElevationRequest>) {
-                    return request.wait ? int(request.wait->count()) : fallback;
-                } else {
-                    return fallback;
-                }
-            }, *value);
-        };
-        if (name == "novaterm_interact_terminal" || name == "novaterm_request_elevation"
-            || (name == "novaterm_read_context" && waitMilliseconds(request, -1) >= 0))
-            pending->deadline = clock.elapsed() + waitMilliseconds(request, Budget::MaxTerminalWaitMs)
-            + Budget::WireDeadlineMargin.count();
+        // 与 wire 共用同一张期限表；执行侧取业务期限，wire 侧取加过余量的值。
+        pending->deadline = clock.elapsed() + toolDeadline(request).business.count();
         pending->created = clock.elapsed();
         Capabilities::ResourceBinding resource{Capabilities::DirectoryBinding{}};
         if (const auto reference = referenceOf(*pending)) {

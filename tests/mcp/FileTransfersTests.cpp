@@ -298,7 +298,8 @@ private slots:
             // disclosed to it. Publication cancellation was checked above.
             const auto denied = f.query(transfer);
             QVERIFY(isError(denied));
-            QCOMPARE(std::get<Error>(denied).code, ErrorCode::PermissionDenied);
+            // RPC 级身份拒绝统一隐藏为 SESSION_NOT_AVAILABLE；已终止记录的 errorCode 才保留原因。
+            QCOMPARE(std::get<Error>(denied).code, ErrorCode::SessionNotAvailable);
             return;
         }
         const auto cancelled = value(f.query(transfer));
@@ -423,7 +424,7 @@ private slots:
         QCOMPARE(std::get<Error>(*changedPath).code, ErrorCode::TargetOperationConflict);
         const auto oldIdentity = f.identity(); QVERIFY(f.access.rotateToken());
         const auto denied = index.replay(f.client, oldIdentity, request); QVERIFY(denied); QVERIFY(isError(*denied));
-        QCOMPARE(std::get<Error>(*denied).code, ErrorCode::PermissionDenied);
+        QCOMPARE(std::get<Error>(*denied).code, ErrorCode::SessionNotAvailable);
     }
     void replayDetectsDownloadToUploadConflictBeforeConfirmation()
     {
@@ -529,7 +530,7 @@ private slots:
         const auto accepted = f.call(request); QVERIFY(!isError(accepted));
         const auto transfer = transferId(accepted);
         const auto denied = f.query(transfer, other); QVERIFY(isError(denied));
-        QCOMPARE(std::get<Error>(denied).code, ErrorCode::PermissionDenied);
+        QCOMPARE(std::get<Error>(denied).code, ErrorCode::SessionNotAvailable);
         QVERIFY(isError(f.call(CancelFileTransferRequest{transfer}, other)));
         QCOMPARE(f.requests.first().control->state.load(), SftpFileUploadControl::State::Active);
         QCOMPARE(f.requests.size(), 1);

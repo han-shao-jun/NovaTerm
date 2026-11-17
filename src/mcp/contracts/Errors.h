@@ -19,6 +19,9 @@ namespace NovaTerm::Mcp {
  * @brief 现行工具协议使用的错误码；名称即对外 `error.code` 文本。
  *
  * 新增错误码必须同时在这里登记，编码处只允许使用本枚举，禁止散落字符串。
+ * 历史与证据模块自带 `SOURCE_UNAVAILABLE`、`CURSOR_EXPIRED`、`EVIDENCE_EXPIRED`
+ * 等文本，由各模块自己持有并以字符串返回；MCP 不再重复登记这些条目，
+ * 也不从本表推断存在对应工具。
  */
 enum class ErrorCode {
     InvalidArgument,
@@ -30,7 +33,6 @@ enum class ErrorCode {
     ResponseMetadataLimit,
     SessionNotAvailable,
     SessionNotReady,
-    SessionClosed,
     StaleSessionEpoch,
     CursorStale,
     CaptureExpired,
@@ -56,15 +58,6 @@ enum class ErrorCode {
     FileTransferBusy,
     CredentialUpdateInProgress,
     PermissionDenied,
-    EvidenceExpired,
-    EvidenceLimit,
-    EvidencePersistenceUnavailable,
-    HistoryRangeMissing,
-    HistorySourceUnavailable,
-    HistorySourceLimit,
-    HistoryCursorExpired,
-    SearchCursorExpired,
-    CursorMismatch,
     Cancelled,
 };
 
@@ -103,6 +96,15 @@ struct Error
     QString message; ///< 为空表示使用错误码名称，与历史 `error(code)` 一致。
     std::optional<RetryHint> retry;
 };
+
+/**
+ * @brief RPC 级权限、身份或资源绑定拒绝的唯一对外错误。
+ *
+ * 契约要求这类拒绝不暴露未授权目标是否存在及其授权状态，因此统一隐藏为
+ * `SESSION_NOT_AVAILABLE`。已被受理的传输在授权失效后终止属于结果事实，
+ * 写在该记录自己的 `errorCode` 中，不经过这里。
+ */
+[[nodiscard]] inline Error accessDenied() { return Error{ErrorCode::SessionNotAvailable}; }
 
 /**
  * @brief C++17 的正常/错误二选一；不引入 `std::expected` 或异常式拒绝。

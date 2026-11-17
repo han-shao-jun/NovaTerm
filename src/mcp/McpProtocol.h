@@ -16,15 +16,14 @@ namespace NovaTerm::Mcp {
  * @brief 协议层沿用的旧常量名；取值统一在 `contracts/Budget.h`。
  *
  * 迁移期保留这些别名，避免同一数字散落在函数里；新代码直接使用
- * `NovaTerm::Mcp::Budget`。
+ * `NovaTerm::Mcp::Budget`。单次请求的期限不在这里，统一由
+ * `protocol/ToolDeadline.h` 推导。
  */
 inline constexpr qsizetype MaxFrameBytes = Budget::MaxFrameBytes;
-inline constexpr qsizetype MaxOutputQueueBytes = Budget::MaxOutputQueueBytes;
 inline constexpr qsizetype MaxTextBytes = Budget::MaxTextBytes;
 inline constexpr int MaxClients = Budget::MaxClients;
 inline constexpr int MaxActiveRequests = Budget::MaxActiveRequests;
 inline constexpr int MaxQueuedRequests = Budget::MaxQueuedRequests;
-inline constexpr int CaptureLifetimeMs = int(Budget::CaptureLifetime.count());
 inline constexpr int MaxTerminalActions = Budget::MaxTerminalActions;
 inline constexpr qsizetype MaxTerminalActionTextBytes = Budget::MaxTerminalActionTextBytes;
 inline constexpr int MaxTerminalWaitMs = Budget::MaxTerminalWaitMs;

@@ -8,6 +8,8 @@
  */
 #pragma once
 
+#include "mcp/contracts/Budget.h"
+
 #include <QString>
 
 #include <cstddef>
@@ -19,10 +21,11 @@
 
 namespace NovaTerm::Mcp {
 
+/** @brief 每 peer 的并发与排队上限；缺省即 `Budget` 的接入预算。 */
 struct RequestSchedulerLimits
 {
-    int maxActive{2};
-    int maxQueued{4};
+    int maxActive{Budget::MaxActiveRequests};
+    int maxQueued{Budget::MaxQueuedRequests};
 };
 
 class RequestScheduler
@@ -55,6 +58,8 @@ public:
 
     [[nodiscard]] int activeCount(const QString& peer) const;
     [[nodiscard]] int queuedCount(const QString& peer) const;
+    /** @brief 该 peer 的排队名额是否已满；与 `enqueue()` 共用同一上限。 */
+    [[nodiscard]] bool queueFull(const QString& peer) const;
     [[nodiscard]] std::size_t peerCount() const;
     [[nodiscard]] bool contains(const QString& peer, const QString& request) const;
     void clear();

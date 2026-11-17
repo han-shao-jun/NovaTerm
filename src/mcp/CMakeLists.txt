@@ -40,6 +40,7 @@ endif()
 # MCP wire 协议库不依赖终端或 UI，由进程内 HTTP 服务复用。
 qt_add_library(novaterm_mcp_protocol STATIC McpProtocol.cpp McpProtocol.h
     protocol/ToolCodec.cpp protocol/ToolCodec.h
+    protocol/ToolDeadline.h
     protocol/HistoryToolCodec.cpp protocol/HistoryToolCodec.h
     protocol/HistoryToolRequest.h protocol/ToolCall.h
     protocol/BackendEvents.h

@@ -58,7 +58,8 @@ std::pair<qint64, WaitCondition> waitPolicy(const ObservationWait& wait)
         }
     }, wait.typed);
     const auto fallback = wait.interaction
-        ? (commandAction(wait.typed) ? Budget::MaxTerminalWaitMs : 1000) : 0;
+        ? (commandAction(wait.typed) ? Budget::MaxTerminalWaitMs : int(Budget::InteractDefaultWait.count()))
+        : 0;
     const auto milliseconds = std::clamp(duration ? duration->count() : qint64(fallback),
         qint64(0), qint64(Budget::MaxTerminalWaitMs));
     const auto mode = condition.value_or(wait.interaction && !commandAction(wait.typed)

@@ -71,6 +71,15 @@ inline constexpr int CompactFinalPayloadBytes = 8 * 1024;
 inline constexpr int ObservationDefaultPayloadBytes = 65536;
 inline constexpr int ObservationDefaultLines = 256;
 
+// --- 单次请求期限 ---------------------------------------------------------
+// 业务期限由 `protocol/ToolDeadline.h` 统一推导；wire 侧在业务期限上再加
+// `WireDeadlineMargin` 作为交付余量。两处不得各自维护字面量。
+inline constexpr std::chrono::milliseconds DefaultToolTimeout{2000};
+inline constexpr std::chrono::milliseconds ClearTerminalTimeout{5000};
+inline constexpr std::chrono::milliseconds TerminalTaskTimeout{5000};
+/** @brief 非 command 动作的交互缺省等待；command 缺省用 MaxTerminalWaitMs。 */
+inline constexpr std::chrono::milliseconds InteractDefaultWait{1000};
+
 // --- 终端动作 -------------------------------------------------------------
 inline constexpr int MaxTerminalActions = 64;
 inline constexpr qsizetype MaxTerminalActionTextBytes = 16 * 1024;

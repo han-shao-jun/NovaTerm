@@ -45,21 +45,21 @@ Result<FileTransfers::Authority> FileTransfers::authorize(const QString& client,
     const StartFileUploadRequest& request)
 {
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
-        return Error{ErrorCode::PermissionDenied};
+        return accessDenied();
     const auto local = splitTransferPath(request.localPath, false);
     const auto remote = splitTransferPath(request.remotePath, true);
     if (!local || !remote) return Error{ErrorCode::InvalidArgument};
     const auto binding = _resources.liveBinding(request.reference.session.str());
-    if (!binding || binding->epoch != request.reference.epoch) return Error{ErrorCode::PermissionDenied};
+    if (!binding || binding->epoch != request.reference.epoch) return accessDenied();
     const auto entry = _sessions.find(request.reference.session.str());
     if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()
         || !_access.enabled() || _access.identityVersion(client) != identity)
-        return Error{ErrorCode::PermissionDenied};
+        return accessDenied();
     // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
-    if (!_access.canTransferFiles(client, *entry)) return Error{ErrorCode::PermissionDenied};
+    if (!_access.canTransferFiles(client, *entry)) return accessDenied();
     const SessionBinding current{SessionId{entry->id}, AttachmentId{entry->attachmentId}, Epoch{entry->epoch},
         Generation{entry->generation}, entry->targetFingerprint};
-    if (!sameTransferBinding(current, *binding)) return Error{ErrorCode::PermissionDenied};
+    if (!sameTransferBinding(current, *binding)) return accessDenied();
     return Authority{*local, *remote, *binding, entry->session};
 }
 bool FileTransfers::valid(const std::shared_ptr<Record>& record)
@@ -91,7 +91,7 @@ std::optional<Result<QJsonObject>> FileTransfers::replay(const QString& client, 
     }
     if (!fields) return std::nullopt;
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
-        return Result<QJsonObject>{Error{ErrorCode::PermissionDenied}};
+        return Result<QJsonObject>{accessDenied()};
     const auto normalize = [](StartFileUploadRequest value) {
         if (const auto local = splitTransferPath(value.localPath, false)) value.localPath = local->absolute;
         if (const auto remote = splitTransferPath(value.remotePath, true)) value.remotePath = remote->absolute;
@@ -111,7 +111,7 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
     const FileTransferRequest& request)
 {
     check();
-    if (!_access.enabled() || !identity || _access.identityVersion(client) != identity) return Error{ErrorCode::PermissionDenied};
+    if (!_access.enabled() || !identity || _access.identityVersion(client) != identity) return accessDenied();
     std::optional<StartFileUploadRequest> fields;
     auto direction = SftpFileTransferDirection::Upload;
     if (const auto* upload = std::get_if<StartFileUploadRequest>(&request)) fields = *upload;
@@ -194,7 +194,7 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
     const auto id = std::holds_alternative<QueryFileTransferRequest>(request)
         ? std::get<QueryFileTransferRequest>(request).transferId : std::get<CancelFileTransferRequest>(request).transferId;
     const auto record = _records.value(id);
-    if (!record || record->client != client || record->identity != identity) return Error{ErrorCode::PermissionDenied};
+    if (!record || record->client != client || record->identity != identity) return accessDenied();
     if (std::holds_alternative<CancelFileTransferRequest>(request)) cancel(record);
     return project(*record);
 }

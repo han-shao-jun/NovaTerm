@@ -50,7 +50,7 @@ void TerminalClearAdapter::call(const QString& client, const QString& requestKey
     const auto entry = _sessions.find(request.session.str());
     if (!entry || !entry->session || !_access.canRead(client, *entry)) { fail(ErrorCode::SessionNotAvailable); return; }
     if (entry->epoch != request.epoch.str()) { fail(ErrorCode::StaleSessionEpoch); return; }
-    if (!_access.canClearTerminal(client, *entry)) { fail(ErrorCode::PermissionDenied); return; }
+    if (!_access.canClearTerminal(client, *entry)) { fail(ErrorCode::SessionNotAvailable); return; }
     const auto grant = _access.version(client);
     const auto ticket = verifyToken(request.clearToken, _key);
     if (!ticket || ticket->value("kind") != "clear" || ticket->value("version") != 1

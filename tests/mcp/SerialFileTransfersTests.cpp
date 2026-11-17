@@ -220,7 +220,7 @@ private slots:
         QCOMPARE(value(*replayed).value("state").toString(), QString("failed")); QCOMPARE(f.starts, 1);
         const auto oldIdentity = f.identity(); QVERIFY(f.access.rotateToken());
         const auto denied = index.replay(f.client, oldIdentity, request); QVERIFY(denied); QVERIFY(isError(*denied));
-        QCOMPARE(std::get<Error>(*denied).code, ErrorCode::PermissionDenied);
+        QCOMPARE(std::get<Error>(*denied).code, ErrorCode::SessionNotAvailable);
     }
     void retriesAndForeignClientsCannotRetarget()
     {

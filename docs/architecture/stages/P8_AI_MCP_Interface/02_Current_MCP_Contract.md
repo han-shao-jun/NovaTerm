@@ -25,10 +25,15 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - 能力端口拒绝统一保留 `DEADLINE_EXCEEDED`、`CANCELLED` 与 `BUSY`；能力额度繁忙提供
   `retryable=true/retryAfterMs=250`。权限、身份、资源绑定类拒绝继续隐藏为
   `SESSION_NOT_AVAILABLE`，不由错误响应泄露未授权资源。取消或期限错误不证明远端操作未执行。
-- `search_history` 的业务预算为12秒，wire另留5秒交付余量，避免在原默认2秒时提前取消
-  正常搜索分页；真实超时仍取消后端等待并返回 `DEADLINE_EXCEEDED`。
+- 单次请求的业务期限与 wire 期限共用 `protocol/ToolDeadline.h` 一张表，wire 只叠加交付余量：
+  `search_history` 业务12秒；清空与任务类5秒；显式 `waitMs` 的读取/交互/提权/等待为
+  `waitMs+5秒`（交互未给 `waitMs` 时 command 取30秒、其余取1秒）。
+  业务期限是执行侧收口时刻，wire 期限不得早于它，避免在业务收口前取消后端工作。
+  真实超时仍取消后端等待并返回 `DEADLINE_EXCEEDED`。
 - SFTP worker的内部取消位只用于停止工作，不等于用户取消。明确超时/路径变化保留
-  `failed` 与原错误码，外层总期限保留 `TRANSFER_TIMEOUT`，授权失效保留 `PERMISSION_DENIED`；
+  `failed` 与原错误码，外层总期限保留 `TRANSFER_TIMEOUT`。已受理传输因授权失效终止时，
+  该记录自身的 `errorCode` 保留 `PERMISSION_DENIED`；未受理的权限/身份/绑定拒绝按上一条
+  隐藏为 `SESSION_NOT_AVAILABLE`，不通过 RPC 错误区分“无权限”与“资源不存在”。
   明确取消仍为 `cancelled`。`published=true` 与 `publication=unknown` 的事实优先，
   不因随后取消改写成未发布。查询和原操作精确重试保持同一记录。
 - 上传确认记忆的真实锁竞争返回 `UPLOAD_MEMORY_BUSY`、可重试及250ms退避；
@@ -486,7 +491,7 @@ ToolCodec及HTTP/wire测试，不从历史错误码推断当前存在对应工�
 | full/compact | full默认65536字节/256行、硬限262144/1024；compact4096/24、最终8192字节 |
 | 输入 | 1～64动作，总文本16384字节、编码65536；控制闲置续期60000ms |
 | 终端任务记录 | 每客户端32/总128，结果保留600000ms；任务输出引用终端日志 |
-| wire | 响应帧2MiB、待写队列4MiB；请求12MiB+256KiB信封；wire余量5000ms |
+| wire | 响应帧2MiB、待写队列4MiB；请求12MiB+256KiB信封；交付余量5000ms，与业务期限同由`ToolDeadline.h`推导 |
 | HTTP | Header16KiB、socket buffer16KiB、socket16、request32；单输出4MiB、全局8MiB；输入4×(请求上限+16KiB)+128KiB |
 
 请求预算不放宽响应；文本上限不是整个进程内存上限，必须另计JSON/DTO/队列/worker/临时编码。

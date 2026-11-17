@@ -30,9 +30,10 @@ using ResourceId = Id<struct ResourceTag>;
 using Clock = std::chrono::steady_clock;
 using TimePoint = Clock::time_point;
 enum class EntryKind { Mcp };
-enum class ResourceKind { Directory, Session, HistoryCapture, DiagnosticResult, ImportedFile };
+/** @brief 资源种类；顺序必须与 `ResourceBinding` 各候选下标一致。 */
+enum class ResourceKind { Directory, Session, HistoryCapture, ImportedFile };
 enum class ImplementationStatus { Implemented, Planned };
-enum class Policy { DirectoryRead, ReadOutput, Diagnostic, RiskCommand, Script, FullInput, Elevation, HistoryRead, ClearTerminal, FileTransfer };
+enum class Policy { DirectoryRead, ReadOutput, FullInput, Elevation, HistoryRead, ClearTerminal, FileTransfer };
 struct DirectoryBinding {};
 struct SessionBinding {
     SessionId session;
@@ -42,10 +43,9 @@ struct SessionBinding {
     std::optional<QString> targetFingerprint;
 };
 struct HistoryCaptureBinding { ResourceId id; quint64 generation{0}; };
-struct DiagnosticResultBinding { ResourceId id; quint64 generation{0}; };
 struct ImportedFileBinding { ResourceId id; QString contentHash; quint64 size{0}; };
 using ResourceBinding = std::variant<DirectoryBinding, SessionBinding, HistoryCaptureBinding,
-    DiagnosticResultBinding, ImportedFileBinding>;
+    ImportedFileBinding>;
 ResourceKind resourceKind(const ResourceBinding& binding);
 bool sameResource(const ResourceBinding& a, const ResourceBinding& b);
 struct Definition {

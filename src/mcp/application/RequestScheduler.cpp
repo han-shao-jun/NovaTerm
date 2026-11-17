@@ -111,6 +111,11 @@ int RequestScheduler::queuedCount(const QString& peer) const
     return state ? int(state->queued.size()) : 0;
 }
 
+bool RequestScheduler::queueFull(const QString& peer) const
+{
+    return queuedCount(peer) >= _limits.maxQueued;
+}
+
 std::size_t RequestScheduler::peerCount() const { return _peers.size(); }
 
 bool RequestScheduler::contains(const QString& peer, const QString& request) const

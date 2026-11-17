@@ -132,14 +132,16 @@ async def check_upload_confirmation_arguments(call, name: str, arguments: dict) 
 
 async def check_file_transfers(call) -> None:
     arguments = direct_transfer_arguments()
+    # 未共享目标上的权限/身份/绑定拒绝统一隐藏为 SESSION_NOT_AVAILABLE；
+    # 只有已受理传输的 errorCode 才保留 PERMISSION_DENIED。
     denied_download = await call("novaterm_download_file", arguments)
-    assert not denied_download["ok"] and denied_download["error"]["code"] == "PERMISSION_DENIED", denied_download
+    assert not denied_download["ok"] and denied_download["error"]["code"] == "SESSION_NOT_AVAILABLE", denied_download
     denied = await call("novaterm_upload_file", arguments)
     assert not denied["ok"] and denied["error"]["code"] == "SESSION_NOT_AVAILABLE", denied
     await check_upload_confirmation_arguments(call, "novaterm_upload_file", arguments)
     for name in ("novaterm_query_transfer", "novaterm_cancel_transfer"):
         denied = await call(name, {"transferId": str(uuid.uuid4())})
-        assert not denied["ok"] and denied["error"]["code"] in ("PERMISSION_DENIED", "TASK_NOT_AVAILABLE")
+        assert not denied["ok"] and denied["error"]["code"] in ("SESSION_NOT_AVAILABLE", "TASK_NOT_AVAILABLE"), denied
 
 
 async def check_serial_file_transfers(call) -> None:
@@ -150,7 +152,7 @@ async def check_serial_file_transfers(call) -> None:
     await check_upload_confirmation_arguments(call, "novaterm_upload_serial_file", arguments)
     for name in ("novaterm_query_serial_transfer", "novaterm_cancel_serial_transfer"):
         denied = await call(name, {"transferId": str(uuid.uuid4())})
-        assert not denied["ok"] and denied["error"]["code"] == "PERMISSION_DENIED"
+        assert not denied["ok"] and denied["error"]["code"] == "SESSION_NOT_AVAILABLE", denied
 
 
 async def check_workflow(call, identity: dict) -> None:

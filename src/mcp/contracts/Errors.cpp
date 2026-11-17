@@ -15,7 +15,6 @@ constexpr std::pair<ErrorCode, const char*> ErrorNames[] = {
     {ErrorCode::ResponseMetadataLimit, "RESPONSE_METADATA_LIMIT"},
     {ErrorCode::SessionNotAvailable, "SESSION_NOT_AVAILABLE"},
     {ErrorCode::SessionNotReady, "SESSION_NOT_READY"},
-    {ErrorCode::SessionClosed, "SESSION_CLOSED"},
     {ErrorCode::StaleSessionEpoch, "STALE_SESSION_EPOCH"},
     {ErrorCode::CursorStale, "CURSOR_STALE"},
     {ErrorCode::CaptureExpired, "CAPTURE_EXPIRED"},
@@ -41,15 +40,6 @@ constexpr std::pair<ErrorCode, const char*> ErrorNames[] = {
     {ErrorCode::FileTransferBusy, "FILE_TRANSFER_BUSY"},
     {ErrorCode::CredentialUpdateInProgress, "CREDENTIAL_UPDATE_IN_PROGRESS"},
     {ErrorCode::PermissionDenied, "PERMISSION_DENIED"},
-    {ErrorCode::EvidenceExpired, "EVIDENCE_EXPIRED"},
-    {ErrorCode::EvidenceLimit, "EVIDENCE_LIMIT"},
-    {ErrorCode::EvidencePersistenceUnavailable, "EVIDENCE_PERSISTENCE_UNAVAILABLE"},
-    {ErrorCode::HistoryRangeMissing, "HISTORY_RANGE_MISSING"},
-    {ErrorCode::HistorySourceUnavailable, "SOURCE_UNAVAILABLE"},
-    {ErrorCode::HistorySourceLimit, "SOURCE_LIMIT"},
-    {ErrorCode::HistoryCursorExpired, "CURSOR_EXPIRED"},
-    {ErrorCode::SearchCursorExpired, "SEARCH_CURSOR_EXPIRED"},
-    {ErrorCode::CursorMismatch, "CURSOR_MISMATCH"},
     {ErrorCode::Cancelled, "CANCELLED"},
 };
 } // namespace

@@ -101,22 +101,22 @@ qint64 SerialFileTransfers::now() const { return _now ? _now() : _clock.elapsed(
 Result<SerialFileTransfers::Authority> SerialFileTransfers::authorize(const QString& client, quint64 identity,
     const StartSerialFileUploadRequest& request)
 {
-    if (!_access.enabled() || !identity || _access.identityVersion(client) != identity) return Error{ErrorCode::PermissionDenied};
+    if (!_access.enabled() || !identity || _access.identityVersion(client) != identity) return accessDenied();
     const auto local = splitTransferPath(request.localPath, false);
     if (!local) return Error{ErrorCode::InvalidArgument};
     const auto entry = _sessions.find(request.reference.session.str());
-    if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()) return Error{ErrorCode::PermissionDenied};
+    if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()) return accessDenied();
     const auto binding = _targets.liveBinding(entry->id);
     if (!binding || binding->connection.epoch != request.reference.epoch
         || binding->connection.attachment.str() != entry->attachmentId
-        || binding->connection.generation.value() != entry->generation) return Error{ErrorCode::PermissionDenied};
+        || binding->connection.generation.value() != entry->generation) return accessDenied();
     const auto* serial = qobject_cast<SerialTransport*>(entry->transport.data());
     if (!serial || !entry->session || entry->session->transport() != serial || serial->config().baudRate <= 0)
-        return Error{ErrorCode::PermissionDenied};
+        return accessDenied();
     if (!_access.enabled() || _access.identityVersion(client) != identity)
-        return Error{ErrorCode::PermissionDenied};
+        return accessDenied();
     // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
-    if (!_access.canTransferFiles(client, *entry)) return Error{ErrorCode::PermissionDenied};
+    if (!_access.canTransferFiles(client, *entry)) return accessDenied();
     return Authority{*local, *binding, entry->session, serial->config().baudRate};
 }
 bool SerialFileTransfers::valid(const std::shared_ptr<Record>& record)
@@ -211,7 +211,7 @@ std::optional<Result<QJsonObject>> SerialFileTransfers::replay(const QString& cl
     const auto* upload = std::get_if<StartSerialFileUploadRequest>(&request);
     if (!upload) return std::nullopt;
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
-        return Result<QJsonObject>{Error{ErrorCode::PermissionDenied}};
+        return Result<QJsonObject>{accessDenied()};
     auto normalized = *upload;
     if (const auto path = splitTransferPath(normalized.localPath, false)) {
         normalized.localPath = path->absolute;
@@ -229,7 +229,7 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
     const SerialFileTransferRequest& request)
 {
     check();
-    if (!_access.enabled() || !identity || _access.identityVersion(client) != identity) return Error{ErrorCode::PermissionDenied};
+    if (!_access.enabled() || !identity || _access.identityVersion(client) != identity) return accessDenied();
     if (const auto* requested = std::get_if<StartSerialFileUploadRequest>(&request)) {
         if (const auto previous = replay(client, identity, request)) return *previous;
         auto normalized = *requested;
@@ -265,14 +265,14 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
             || terminal->pending() || (!terminal->owner().isEmpty() && terminal->owner() != client))
             return Error{ErrorCode::FileTransferBusy};
         if (terminal->owner() == client) terminal->release(client);
-        if (!handoffGuard) return Error{ErrorCode::PermissionDenied};
+        if (!handoffGuard) return accessDenied();
         // release emits synchronous application callbacks: recheck the original connection
         // and owner before handing any work to the protocol controller.
         const auto rechecked = authorize(client, identity, *upload);
         const auto* current = std::get_if<Authority>(&rechecked);
         if (!current || current->session != authority.session
             || !sameTransferBinding(current->binding, authority.binding))
-            return Error{ErrorCode::PermissionDenied};
+            return accessDenied();
         if (!terminal || !controller || controller->isActive() || terminal->pending()
             || !terminal->owner().isEmpty() || current->session->inputArbiter()->hasTransferLease())
             return Error{ErrorCode::FileTransferBusy};
@@ -317,7 +317,7 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
     const auto id = std::holds_alternative<QuerySerialFileTransferRequest>(request)
         ? std::get<QuerySerialFileTransferRequest>(request).transferId : std::get<CancelSerialFileTransferRequest>(request).transferId;
     const auto record = _records.value(id);
-    if (!record || record->client != client || record->identity != identity) return Error{ErrorCode::PermissionDenied};
+    if (!record || record->client != client || record->identity != identity) return accessDenied();
     if (std::holds_alternative<CancelSerialFileTransferRequest>(request)) cancel(record);
     return project(*record);
 }

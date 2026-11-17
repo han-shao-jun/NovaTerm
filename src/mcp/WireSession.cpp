@@ -2,6 +2,7 @@
 #include "WireSession.h"
 #include "McpProtocol.h"
 #include "protocol/ToolCodec.h"
+#include "protocol/ToolDeadline.h"
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonDocument>
@@ -251,24 +252,6 @@ public:
             output(rpcResult(id, toolResult(failure("COMMAND_CONFIRMATION_STALE", "COMMAND_CONFIRMATION_STALE"))));
             return;
         }
-        qint64 budget = 2000;
-        if (name == "novaterm_search_history")
-            budget = Budget::HistorySearchTimeout.count() + WireDeadlineMargin.count();
-        if (name == "novaterm_read_context"
-            && (arguments.value("responseMode") == "compact" || arguments.contains("waitMs")))
-            budget = arguments.value("waitMs").toInt() + WireDeadlineMargin.count();
-        if (name == "novaterm_interact_terminal") {
-            const auto actions = arguments.value("actions").toArray();
-            const auto type = actions.first().toObject().value("type").toString();
-            budget = type == "release" ? 2000
-                : arguments.value("waitMs").toInt(type == "command" ? MaxTerminalWaitMs : 1000)
-                    + WireDeadlineMargin.count();
-        }
-        if (name == "novaterm_request_elevation")
-            budget = arguments.value("waitMs").toInt(MaxTerminalWaitMs) + WireDeadlineMargin.count();
-        if (name == "novaterm_clear_terminal") budget = 7000;
-        if (name == "novaterm_wait_text") budget = arguments.value("waitMs").toInt() + WireDeadlineMargin.count();
-        if (name == "novaterm_start_task" || name == "novaterm_query_task" || name == "novaterm_stop_task") budget = 7000;
         Call call;
         call.route = _route;
         call.rpcId = id;
@@ -276,7 +259,8 @@ public:
         call.tool = name;
         call.typed = std::get<ToolCall>(std::move(decoded));
         call.mrtr = _requestMrtr;
-        call.deadline = now() + budget + (_available ? 0 : 3000);
+        // 期限与执行侧同表推导；未接线时另加等附件预算，避免排队期间先于业务收口。
+        call.deadline = now() + toolDeadline(call.typed).wire.count() + (_available ? 0 : 3000);
         _calls.insert(identifier, std::move(call));
         _timeouts.start();
         if (_available)
