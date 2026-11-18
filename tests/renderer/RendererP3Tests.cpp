@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QFocusEvent>
 #include <QApplication>
+#include <QClipboard>
 #include <QKeyEvent>
 #include <QTest>
 #include <rhi/qrhi.h>
@@ -165,6 +166,9 @@ private slots:
     void columnChangeRequestsReflowRowChangeDoesNot();
     void scrollStateTracksHistoryGrowthAndOffset();
     void softWrappedSelectionCopiesAsSingleLine();
+    void wrappedHistoryDragSelectsDisplayedRows();
+    void historyDoubleClickSelectsWord_data();
+    void historyDoubleClickSelectsWord();
     void hardBreakSelectionKeepsNewline();
     void selectAllIncludesHistoryAndVisibleScreen();
     void vtMouseTrackingClaimsLeftButtonGesture();
@@ -1754,6 +1758,68 @@ void RendererP3Tests::softWrappedSelectionCopiesAsSingleLine()
     QVERIFY2(!text.contains(QLatin1Char('\n')),
              "soft-wrapped selection must not contain a newline");
     QVERIFY(text.startsWith(QString(total, QLatin1Char('A'))));
+}
+
+void RendererP3Tests::wrappedHistoryDragSelectsDisplayedRows()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.waitForIdle());
+    const int columns = core.columns();
+    const QByteArray input = QByteArray(columns, 'A')
+        + QByteArray(columns, 'B') + QByteArray(columns, 'C')
+        + QByteArrayLiteral("\r\n") + QByteArray(core.rows() + 2, '\n');
+    QVERIFY(core.writeInput(input).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(renderer.historyDisplayRowCount() > core.scrollbackLineCount());
+    renderer.scrollToTop();
+    const int firstRow = -renderer.scrollOffset();
+    // 用屏幕坐标找第二行，避免以待测的历史坐标转换构造手势。
+    int secondY = 1;
+    while (secondY < renderer.height()
+           && renderer.widgetToScreenCell(QPoint(1, secondY)).y() < 1)
+        ++secondY;
+    QVERIFY(secondY < renderer.height());
+    QCOMPARE(renderer.widgetToCell(QPoint(1, 1)).y(), firstRow);
+    QTest::mousePress(&renderer, Qt::LeftButton, {}, QPoint(1, 1));
+    const QPoint end(renderer.width() - 1, secondY);
+    QTest::mouseMove(&renderer, end);
+    QVERIFY(renderer.hasSelection());
+    const QString expected = QString(columns, QLatin1Char('A'))
+        + QString(renderer.widgetToCell(end).x() + 1, QLatin1Char('B'));
+    QCOMPARE(renderer.selectedText(), expected);
+    QApplication::clipboard()->clear();
+    QTest::mouseRelease(&renderer, Qt::LeftButton, {}, end);
+    QTRY_COMPARE(QApplication::clipboard()->text(), expected);
+}
+
+void RendererP3Tests::historyDoubleClickSelectsWord_data()
+{
+    QTest::addColumn<bool>("wrapped");
+    QTest::newRow("hard-line") << false;
+    QTest::newRow("wrapped-line") << true;
+}
+
+void RendererP3Tests::historyDoubleClickSelectsWord()
+{
+    QFETCH(bool, wrapped);
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.waitForIdle());
+    QByteArray input;
+    if (wrapped)
+        input += QByteArray(core.columns(), 'A');
+    input += QByteArrayLiteral("history word\r\n")
+        + QByteArray(core.rows() + 2, '\n');
+    QVERIFY(core.writeInput(input).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(renderer.historyDisplayRowCount() > 0);
+    renderer.scrollToLine(int(renderer.historyDisplayRowCount()) - int(wrapped));
+    QApplication::clipboard()->clear();
+    QTest::mouseDClick(&renderer, Qt::LeftButton, {}, QPoint(1, 1));
+    QVERIFY(renderer.hasSelection());
+    QCOMPARE(renderer.selectedText(), QStringLiteral("history"));
+    QTRY_COMPARE(QApplication::clipboard()->text(), QStringLiteral("history"));
 }
 
 void RendererP3Tests::selectAllIncludesHistoryAndVisibleScreen()

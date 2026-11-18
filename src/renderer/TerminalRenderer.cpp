@@ -896,7 +896,7 @@ QPoint TerminalRenderer::widgetToCell(const QPoint& pos) const
                                0, std::max(0, widgetCols - 1));
     const int widgetRow = qFloor(pos.y() / std::max<qreal>(1.0, _cellHeight));
     const int documentRow = std::clamp(widgetRow - _scrollLine,
-                                       -_core->scrollbackLineCount(),
+                                       -maximumScrollOffset(),
                                        std::max(0, widgetRows - 1));
     return QPoint(col, documentRow);
 }
@@ -1904,13 +1904,38 @@ void TerminalRenderer::mouseDoubleClickEvent(QMouseEvent* event)
         const int row = cell.y();
         const int col = cell.x();
 
+        // 历史坐标指向折行后的显示行，不能交给只读取活动屏幕的 getCell。
+        // 一次手势固定同一历史行；冷块未就绪时只请求后台加载，不阻塞 GUI。
+        NovaTerm::PinnedHistoryLine logical;
+        const NovaTerm::DisplayLine* display = nullptr;
+        if (row < 0) {
+            const qsizetype index = _historyLayout.size() + row;
+            if (index < 0 || index >= _historyLayout.size())
+                return;
+            display = &_historyLayout[index];
+            logical = _core->scrollbackSnapshot().lineById(
+                display->lineId, NovaTerm::HistoryReadMode::CacheOnly);
+            if (!logical)
+                return;
+        }
+        const auto readCell = [this, row, display, &logical](int column,
+                                                          NovaTerm::Cell& out) {
+            if (!display)
+                return _core->getCell(row, column, out);
+            const auto index = display->startCell + column;
+            if (index < 0 || index >= display->endCell
+                || index >= NovaTerm::isize(logical->cells.size()))
+                return false;
+            out = logical->cells[std::size_t(index)];
+            return true;
+        };
         NovaTerm::Cell centerCell;
-        if (_core->getCell(row, col, centerCell) && centerCell.chars[0]) {
+        if (readCell(col, centerCell) && centerCell.chars[0]) {
             // 向左扩展到词边界
             int lc = col;
             while (lc > 0) {
                 NovaTerm::Cell c;
-                if (!_core->getCell(row, lc - 1, c) || c.chars[0] == 0 || c.chars[0] == ' ')
+                if (!readCell(lc - 1, c) || c.chars[0] == 0 || c.chars[0] == ' ')
                     break;
                 --lc;
             }
@@ -1919,7 +1944,7 @@ void TerminalRenderer::mouseDoubleClickEvent(QMouseEvent* event)
             const int maxCol = _core->columns() - 1;
             while (rc < maxCol) {
                 NovaTerm::Cell c;
-                if (!_core->getCell(row, rc + 1, c) || c.chars[0] == 0 || c.chars[0] == ' ')
+                if (!readCell(rc + 1, c) || c.chars[0] == 0 || c.chars[0] == ' ')
                     break;
                 ++rc;
             }
