@@ -198,6 +198,8 @@ private slots:
     void minimizedOutputDoesNotRestartBlink();
     void minimizedOutputDoesNotRestartBlink_data();
     void historyViewDoesNotScheduleCursorFrames();
+    void tuiBackgroundHasNoCellSeams_data();
+    void tuiBackgroundHasNoCellSeams();
     void benchmarkJumpTargetsAlwaysChangeViewport();
 };
 
@@ -218,6 +220,61 @@ void RendererP3Tests::benchmarkJumpTargetsAlwaysChangeViewport()
         std::sort(unique.begin(), unique.end());
         QVERIFY(std::unique(unique.begin(), unique.end()) == unique.end());
     }
+}
+
+void RendererP3Tests::tuiBackgroundHasNoCellSeams_data()
+{
+    QTest::addColumn<int>("pixelSize");
+    QTest::newRow("14px") << 14;
+    QTest::newRow("16px") << 16;
+    QTest::newRow("17px") << 17;
+}
+
+void RendererP3Tests::tuiBackgroundHasNoCellSeams()
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        QSKIP("此用例需要真实 GPU 和窗口平台插件");
+    QFETCH(int, pixelSize);
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QFont font = renderer.font();
+    font.setPixelSize(pixelSize);
+    renderer.setFont(font);
+    renderer.resize(853, 457);
+    QSignalSpy failed(&renderer, &QRhiWidget::renderFailed);
+    renderer.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&renderer));
+    QVERIFY(core.waitForIdle());
+    // TUI 的整屏彩色空白背景最容易暴露逐单元格绘制的接缝。
+    QVERIFY(core.writeInput("\x1b[?25l\x1b[48;2;0;80;120m\x1b[2J").fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    const quint64 revision = core.snapshot().revision;
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.renderStatistics().lastRenderedRevision >= revision, 5000);
+    QVERIFY(failed.isEmpty());
+    const QImage frame = renderer.grabFramebuffer();
+    QVERIFY(!frame.isNull());
+    const QFontMetricsF metrics(font);
+    const qreal dpr = renderer.devicePixelRatioF();
+    const int right = std::min(frame.width(), qFloor(core.columns() * metrics.horizontalAdvance(QLatin1Char('M')) * dpr));
+    const int bottom = std::min(frame.height(), qFloor(core.rows() * metrics.height() * dpr));
+    int badPixels = 0;
+    QPoint firstBad;
+    for (int y = 2; y < bottom - 2; ++y) {
+        for (int x = 2; x < right - 2; ++x) {
+            const QColor pixel = frame.pixelColor(x, y);
+            if (std::abs(pixel.red()) > 2 || std::abs(pixel.green() - 80) > 2
+                || std::abs(pixel.blue() - 120) > 2) {
+                if (badPixels == 0)
+                    firstBad = QPoint(x, y);
+                ++badPixels;
+            }
+        }
+    }
+    if (badPixels)
+        frame.save(QStringLiteral("tui-background-%1px.png").arg(pixelSize));
+    QVERIFY2(badPixels == 0, qPrintable(QStringLiteral("异常像素 %1，首处 (%2,%3)，颜色 %4，DPR %5")
+        .arg(badPixels).arg(firstBad.x()).arg(firstBad.y())
+        .arg(frame.pixelColor(firstBad).name()).arg(dpr)));
 }
 
 void RendererP3Tests::minimizedOutputDoesNotRestartBlink()

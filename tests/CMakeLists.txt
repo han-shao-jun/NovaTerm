@@ -411,6 +411,13 @@ add_subdirectory(resources)
         ${NOVATERM_P5_RENDERER_SOURCES}
     )
     novaterm_add_scheme_resources(novaterm_renderer_tests)
+    qt_add_shaders(novaterm_renderer_tests novaterm_renderer_test_shaders
+        BASE ${PROJECT_SOURCE_DIR}
+        PREFIX "/shaders"
+        FILES
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
+    )
     target_include_directories(novaterm_renderer_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/src
         "${CMAKE_PREFIX_PATH}/include/QtGui/${Qt6_VERSION}/QtGui"

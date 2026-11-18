@@ -2451,10 +2451,11 @@ NovaTerm::RenderCommand TerminalRenderer::makeSolidCommand(
     return {
         type,
         rect,
-        QRectF(_solidGlyph.pixelRect.left() / atlasWidth,
-               _solidGlyph.pixelRect.top() / atlasHeight,
-               _solidGlyph.pixelRect.width() / atlasWidth,
-               _solidGlyph.pixelRect.height() / atlasHeight),
+        // 纯色图元固定采样白色 texel 的中心。整格拉伸 texel 边界时，
+        // 高 DPI 下落在矩形边缘的像素会采样到相邻透明留白，形成网格接缝。
+        QRectF((_solidGlyph.pixelRect.left() + 0.5) / atlasWidth,
+               (_solidGlyph.pixelRect.top() + 0.5) / atlasHeight,
+               0.0, 0.0),
         color,
         _solidGlyph.pageId,
         _solidGlyph.pageGeneration
