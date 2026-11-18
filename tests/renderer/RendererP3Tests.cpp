@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QInputMethodEvent>
 #include <QLabel>
 #include <QFocusEvent>
@@ -49,6 +50,74 @@ public:
     static QRhiBuffer* buffer(const TerminalRenderer& renderer) { return renderer._vertexBuffer.get(); }
     static QVector<int> highlight(TerminalRenderer& renderer, const NovaTerm::RendererSnapshot& snapshot) {
         return renderer.rowHighlightRoles(0, snapshot);
+    }
+    static void rebuild(TerminalRenderer& renderer, const NovaTerm::RendererSnapshot& snapshot,
+                        QVector<QVector<NovaTerm::DirtyColumnSpan>>& spans) {
+        renderer._commandBuffer.resize(snapshot.rows, snapshot.columns);
+        quint64 generated = 0;
+        renderer.rebuildCommandRows(snapshot, std::vector<bool>(snapshot.rows, true), spans, generated);
+    }
+    static void requestSpaceCluster(TerminalRenderer& renderer) {
+        NovaTerm::Cell cell;
+        cell.chars[0] = U' ';
+        cell.chars[1] = 0x0338;
+        QVector<NovaTerm::RenderCommand> backgrounds, contents;
+        renderer.appendCellCommands(0, 0, cell, nullptr, backgrounds, contents);
+    }
+    static void smallAtlas(TerminalRenderer& renderer) {
+        NovaTerm::GlyphAtlasConfig config;
+        config.pageSize = QSize(256, 256);
+        config.byteBudget = 256 * 256 * 4;
+        renderer._glyphCache = NovaTerm::GlyphCache(config);
+        renderer.resetGlyphAtlas();
+    }
+    static bool glyphCommandsReady(const TerminalRenderer& renderer) {
+        if (std::any_of(renderer._glyphPendingRows.begin(), renderer._glyphPendingRows.end(),
+                        [](bool pending) { return pending; }))
+            return false;
+        bool found = false;
+        for (int row = 0; row < renderer._commandBuffer.rows(); ++row) {
+            for (const auto& command : renderer._commandBuffer.row(row).contents) {
+                if (command.type != NovaTerm::RenderCommandType::GlyphInstance)
+                    continue;
+                found = true;
+                NovaTerm::GlyphLocation location;
+                location.pageId = command.atlasPage;
+                location.pageGeneration = command.pageGeneration;
+                if (!renderer._glyphCache.atlas().isValid(location))
+                    return false;
+            }
+        }
+        return found;
+    }
+    static bool evictAtlasOnOverlay(TerminalRenderer& renderer) {
+        const auto generation = renderer._glyphCache.atlas().generation();
+        NovaTerm::GlyphBitmap bitmap;
+        bitmap.key.cluster = QStringLiteral("__fragment_previous_view__");
+        bitmap.key.fontGeneration = renderer._fontManager.generation();
+        bitmap.sourceGeneration = bitmap.key.fontGeneration;
+        bitmap.image = QImage(32, 4, QImage::Format_RGBA8888);
+        bitmap.image.fill(Qt::white);
+        if (!renderer._glyphCache.insert(bitmap, renderer._frameNumber))
+            return false;
+        renderer._frameNumber += 4;
+        // 足以迫使旧页回收，同时给当前可见字形保留驻留空间。
+        bitmap.key.cluster = QStringLiteral("__evict_previous_view__");
+        bitmap.image = QImage(220, 240, QImage::Format_RGBA8888);
+        bitmap.image.fill(Qt::white);
+        const auto inserted = renderer._glyphCache.insert(bitmap, renderer._frameNumber);
+        renderer.requestOverlayFrame();
+        return inserted.has_value() && renderer._glyphCache.atlas().generation() != generation;
+    }
+    static void selectColdHistory(TerminalRenderer& renderer, NovaTerm::LineId line) {
+        renderer._scrollLine = 1;
+        renderer._scrollAnchorLine = line;
+        renderer._scrollAnchorWrap = 0;
+    }
+    static bool atlasRecoveryPending(TerminalRenderer& renderer) {
+        const QMutexLocker lock(&renderer._pendingFrameMutex);
+        return renderer._fullFramePending && renderer._overlayPending
+            && renderer._glyphCache.atlas().hasPendingUploads();
     }
 };
 
@@ -200,6 +269,11 @@ private slots:
     void historyViewDoesNotScheduleCursorFrames();
     void tuiBackgroundHasNoCellSeams_data();
     void tuiBackgroundHasNoCellSeams();
+    void highlightChangesExpandUploadSpans();
+    void escapedAssertionPreservesHighlight();
+    void spaceCombiningClusterRequestsGlyph();
+    void atlasEvictionRepairsOverlayOnlyFrame();
+    void atlasEvictionWaitsForColdHistory();
     void benchmarkJumpTargetsAlwaysChangeViewport();
 };
 
@@ -220,6 +294,156 @@ void RendererP3Tests::benchmarkJumpTargetsAlwaysChangeViewport()
         std::sort(unique.begin(), unique.end());
         QVERIFY(std::unique(unique.begin(), unique.end()) == unique.end());
     }
+}
+
+void RendererP3Tests::highlightChangesExpandUploadSpans()
+{
+    TerminalCore core(32, 1);
+    TerminalRenderer renderer(&core);
+    renderer.setHighlightRules({{QRegularExpression(QStringLiteral("^ERROR.*")),
+                                 NovaTerm::TerminalHighlightRole::Error}});
+    auto cells = std::make_shared<std::vector<NovaTerm::Cell>>(32);
+    const QByteArray text = QByteArrayLiteral("ERROR ") + QByteArray(26, 'A');
+    for (int col = 0; col < text.size(); ++col)
+        (*cells)[std::size_t(col)].chars[0] = uint32_t(text[col]);
+    NovaTerm::RendererSnapshot snapshot;
+    snapshot.rows = 1;
+    snapshot.columns = 32;
+    snapshot.visibleRows.push_back(cells);
+    QVector<QVector<NovaTerm::DirtyColumnSpan>> spans{{{0, 32}}};
+    TerminalRendererTestAccess::rebuild(renderer, snapshot, spans);
+    (*cells)[0].chars[0] = U'X';
+    spans[0] = {{0, 8}};
+    TerminalRendererTestAccess::rebuild(renderer, snapshot, spans);
+    QCOMPARE(spans[0].size(), 1);
+    QCOMPARE(spans[0][0].startColumn, 0);
+    QCOMPARE(spans[0][0].endColumn, 32);
+    // 高亮保持不变时仍应只上传原脏块，不能退化为所有更新都整行上传。
+    (*cells)[1].chars[0] = U'Y';
+    spans[0] = {{0, 8}};
+    TerminalRendererTestAccess::rebuild(renderer, snapshot, spans);
+    QCOMPARE(spans[0][0].endColumn, 8);
+}
+
+void RendererP3Tests::escapedAssertionPreservesHighlight()
+{
+    TerminalCore core(4, 1);
+    TerminalRenderer renderer(&core);
+    const QRegularExpression expression(QStringLiteral(R"((?!\)(?:ERROR))WARN)"));
+    QVERIFY(expression.isValid());
+    QVERIFY(expression.match(QStringLiteral("WARN")).hasMatch());
+    renderer.setHighlightRules({{expression, NovaTerm::TerminalHighlightRole::Warning}});
+    auto cells = std::make_shared<std::vector<NovaTerm::Cell>>(4);
+    const QByteArray text("WARN");
+    for (int col = 0; col < text.size(); ++col)
+        (*cells)[std::size_t(col)].chars[0] = uint32_t(text[col]);
+    NovaTerm::RendererSnapshot snapshot;
+    snapshot.rows = 1;
+    snapshot.columns = 4;
+    snapshot.visibleRows.push_back(cells);
+    const auto roles = TerminalRendererTestAccess::highlight(renderer, snapshot);
+    for (const int role : roles)
+        QCOMPARE(role, int(NovaTerm::TerminalHighlightRole::Warning));
+}
+
+void RendererP3Tests::spaceCombiningClusterRequestsGlyph()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    TerminalRendererTestAccess::requestSpaceCluster(renderer);
+    std::deque<NovaTerm::GlyphBitmap> results;
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        if (results.empty())
+            results = TerminalRendererTestAccess::takeGlyphs(renderer);
+        return !results.empty();
+    })(), 1500);
+    QCOMPARE(results.front().key.cluster, QStringLiteral(" \u0338"));
+    QVERIFY(!results.front().image.isNull());
+}
+
+void RendererP3Tests::atlasEvictionRepairsOverlayOnlyFrame()
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        QSKIP("此用例需要真实 GPU 和窗口平台插件");
+    TerminalCore core(40, 6);
+    TerminalRenderer renderer(&core);
+    TerminalRendererTestAccess::smallAtlas(renderer);
+    renderer.resize(400, 160);
+    renderer.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&renderer));
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput("\x1b[?25lAAAAAAAAAAAAAAAAAAAAAAAA").fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 5000);
+    const auto rowsBefore = renderer.renderStatistics().rowsRebuilt;
+    QVERIFY(TerminalRendererTestAccess::evictAtlasOnOverlay(renderer));
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.renderStatistics().rowsRebuilt > rowsBefore, 1500);
+    QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 5000);
+}
+
+void RendererP3Tests::atlasEvictionWaitsForColdHistory()
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        QSKIP("此用例需要真实 GPU 和窗口平台插件");
+    auto historyRuntime = std::make_shared<NovaTerm::HistoryCompressionService>();
+    TerminalCore core(40, 6);
+    NovaTerm::HistoryCompressionPolicy policy;
+    policy.enabled = true;
+    policy.hotBytes = 0;
+    policy.targetBlockBytes = 64 * 1024;
+    policy.minimumBlockBytes = 16 * 1024;
+    QVERIFY(core.configureHistory(historyRuntime, policy));
+    QVERIFY(core.waitForIdle());
+    TerminalRenderer renderer(&core);
+    TerminalRendererTestAccess::smallAtlas(renderer);
+    renderer.resize(400, 160);
+    renderer.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&renderer));
+    QVERIFY(core.waitForIdle());
+    QByteArray input("\x1b[?25l");
+    for (int line = 0; line < 200; ++line)
+        input += QByteArray(24, 'A') + "\r\n";
+    input += QByteArray(24, 'A');
+    QVERIFY(core.writeInput(input).fullyAccepted());
+    QVERIFY(core.waitForIdle(10000));
+    QTRY_VERIFY_WITH_TIMEOUT(core.scrollbackStatistics().compressedBlocks > 0, 15000);
+    QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.historyDisplayRowCount() > 0, 5000);
+
+    const auto history = core.scrollbackSnapshot();
+    const auto cold = std::find_if(history.chunks().begin(), history.chunks().end(),
+        [](const auto& view) { return view.chunk->encoded && view.chunk->reader; });
+    QVERIFY(cold != history.chunks().end());
+    const auto reader = cold->chunk->reader;
+    const auto block = cold->chunk->encoded;
+    // 只截住解码调度，保留真实 CacheOnly 状态及后续 dataReady 唤醒。
+    reader->setColdRequest([](auto) { return true; });
+    const auto releaseColdRequest = qScopeGuard([reader] {
+        reader->setColdRequest({});
+        reader->cancelCold();
+    });
+    const auto line = history.lineInfoAt(cold->documentStart).id;
+    const auto pending = history.lineById(line, NovaTerm::HistoryReadMode::CacheOnly);
+    QCOMPARE(pending.status(), NovaTerm::HistoryReadStatus::Pending);
+    TerminalRendererTestAccess::selectColdHistory(renderer, line);
+    QVERIFY(TerminalRendererTestAccess::evictAtlasOnOverlay(renderer));
+    const auto before = renderer.renderStatistics();
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.renderStatistics().historyPendingFrames
+                            > before.historyPendingFrames, 1500);
+    const auto waiting = renderer.renderStatistics();
+    QCOMPARE(waiting.drawCalls, before.drawCalls);
+    QCOMPARE(waiting.framesRendered, before.framesRendered);
+    QCOMPARE(waiting.atlasUploadBytes, before.atlasUploadBytes);
+    QVERIFY(TerminalRendererTestAccess::atlasRecoveryPending(renderer));
+
+    QSignalSpy dataReady(&core, &TerminalCore::historyDataReady);
+    const auto decoded = reader->read(block, 0, NovaTerm::HistoryReadMode::Synchronous);
+    QVERIFY(decoded);
+    reader->completeCold(block, decoded);
+    reader->notify();
+    QTRY_VERIFY_WITH_TIMEOUT(!dataReady.isEmpty(), 1500);
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.renderStatistics().drawCalls > before.drawCalls, 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 5000);
 }
 
 void RendererP3Tests::tuiBackgroundHasNoCellSeams_data()

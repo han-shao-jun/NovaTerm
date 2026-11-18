@@ -13,6 +13,7 @@
 #include <QFont>
 #include <QHash>
 #include <QQueue>
+#include <QSet>
 
 #include <optional>
 #include <condition_variable>
@@ -88,6 +89,7 @@ class AsyncGlyphRasterizer final
 {
 public:
     static constexpr qsizetype MaxPendingTasks = 512;
+    static constexpr qsizetype MaxFailedGlyphs = 512;
     static constexpr std::size_t MaxReadyBitmaps = 32;
     static constexpr qsizetype MaxClusterUnits = 64;
     using Task = BoundedGlyphRasterQueue::Task;
@@ -111,6 +113,9 @@ private:
     std::condition_variable _changed;
     BoundedGlyphRasterQueue _queue{MaxPendingTasks};
     QHash<GlyphKey, bool> _pending;
+    // 失败按 FIFO 有界去重，不占活动任务配额；字体换代时同步失效。
+    QSet<GlyphKey> _failed;
+    QQueue<GlyphKey> _failedOrder;
     std::deque<GlyphBitmap> _results;
     std::function<void()> _ready;
     std::thread _worker;

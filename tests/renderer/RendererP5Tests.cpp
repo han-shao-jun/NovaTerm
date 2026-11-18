@@ -125,10 +125,14 @@ private slots:
     void fontAndGlyphGenerationsAreMonotonic();
     void selectionCacheInvalidatesOnFontChange();
     void rasterizerPreservesFullClusterAndColorFormat();
+    void monochromeGlyphRemainsTintableWithColorRequest();
+    void colorGlyphFormatFollowsPaintedPixels();
+    void atlasPreservesBlackAndGrayColorGlyphPixels();
     void rasterizedQuadStartsAtCellLocalOrigin();
     void rasterQueueIsBoundedDeduplicatedAndGenerationSafe();
     void rasterQueueStopCancelsPendingWork();
     void asyncRasterBurstAndCancellation();
+    void asyncRasterFailuresDoNotExhaustActiveCapacity();
     void historyLogicalHeadPreservesIndices();
     void atlasSeparatesFormatsAndUploadsDirtyRects();
     void atlasDefersUploadsAtFrameBudget();
@@ -209,6 +213,64 @@ void RendererP5Tests::asyncRasterBurstAndCancellation()
     worker.stop();
     QCOMPARE(worker.size(), 0);
     QVERIFY(!worker.enqueue({stale, font, 10, 20, true}));
+}
+
+void RendererP5Tests::asyncRasterFailuresDoNotExhaustActiveCapacity()
+{
+    NovaTerm::AsyncGlyphRasterizer worker;
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPixelSize(16);
+    NovaTerm::GlyphKey failed;
+    failed.fontGeneration = 1;
+    for (int i = 0; i < 512; ++i) {
+        failed.cluster = QStringLiteral("invalid-%1").arg(i);
+        QVERIFY(worker.enqueue({failed, font, 1e10, 20, true}));
+    }
+    int failures = 0;
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        const auto results = worker.takeResults();
+        for (const auto& result : results) {
+            if (!result.image.isNull())
+                return false;
+            ++failures;
+        }
+        return failures == 512;
+    })(), 5000);
+    QCOMPARE(worker.size(), qsizetype(0));
+    // 重复失败请求不能每帧重新栅格化，但负缓存不占活动配额。
+    const auto enqueued = worker.statistics().enqueued;
+    QVERIFY(worker.enqueue({failed, font, 1e10, 20, true}));
+    QCOMPARE(worker.statistics().enqueued, enqueued);
+    NovaTerm::GlyphKey valid;
+    valid.cluster = QStringLiteral("M");
+    valid.fontGeneration = 1;
+    QVERIFY(worker.enqueue({valid, font, 10, 20, true}));
+    bool validReady = false;
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        const auto results = worker.takeResults();
+        if (!results.empty())
+            validReady = results.size() == 1 && results.front().key == valid
+                && !results.front().image.isNull();
+        return validReady;
+    })(), 5000);
+    // 第 513 个失败会淘汰最早负缓存，存储仍有界，最近失败仍被去重。
+    failed.cluster = QStringLiteral("overflow-failure");
+    QVERIFY(worker.enqueue({failed, font, 1e10, 20, true}));
+    bool overflowReady = false;
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        overflowReady = overflowReady || !worker.takeResults().empty();
+        return overflowReady;
+    })(), 5000);
+    const auto beforeEvictedRetry = worker.statistics().enqueued;
+    QVERIFY(worker.enqueue({failed, font, 1e10, 20, true}));
+    QCOMPARE(worker.statistics().enqueued, beforeEvictedRetry);
+    failed.cluster = QStringLiteral("invalid-0");
+    QVERIFY(worker.enqueue({failed, font, 1e10, 20, true}));
+    QCOMPARE(worker.statistics().enqueued, beforeEvictedRetry + 1);
+    worker.cancelBeforeGeneration(2);
+    failed.fontGeneration = 2;
+    QVERIFY(worker.enqueue({failed, font, 1e10, 20, true}));
+    QCOMPARE(worker.statistics().enqueued, beforeEvictedRetry + 2);
 }
 
 void RendererP5Tests::semanticHighlightRulesRespectPriorityAndCase()
@@ -367,6 +429,96 @@ void RendererP5Tests::rasterizerPreservesFullClusterAndColorFormat()
     QCOMPARE(result.cellSpan, 2);
     QVERIFY(!result.image.isNull());
     QVERIFY(result.logicalRect.width() >= 20.0);
+}
+
+void RendererP5Tests::monochromeGlyphRemainsTintableWithColorRequest()
+{
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPixelSize(16);
+    NovaTerm::GlyphKey key;
+    key.cluster = QStringLiteral("M");
+    key.renderMode = NovaTerm::GlyphRenderMode::Color;
+    key.format = NovaTerm::GlyphPixelFormat::Rgba8;
+    const auto result = NovaTerm::GlyphRasterizer().rasterize(key, font, 10, 20);
+    QVERIFY(!result.image.isNull());
+    QVERIFY(result.key == key);
+    bool hasInk = false;
+    for (int y = 0; y < result.image.height(); ++y)
+        for (int x = 0; x < result.image.width(); ++x) {
+            const auto pixel = result.image.pixelColor(x, y);
+            if (pixel.alpha()) {
+                hasInk = true;
+                QCOMPARE(pixel.red(), 255);
+                QCOMPARE(pixel.green(), 255);
+                QCOMPARE(pixel.blue(), 255);
+            }
+        }
+    QVERIFY(hasInk);
+    NovaTerm::GlyphAtlas atlas;
+    const auto location = atlas.insert(result, 1);
+    QVERIFY(location);
+    QCOMPARE(location->format, NovaTerm::GlyphPixelFormat::Alpha8);
+}
+
+void RendererP5Tests::atlasPreservesBlackAndGrayColorGlyphPixels()
+{
+    NovaTerm::GlyphBitmap result;
+    result.key.cluster = QStringLiteral("color-font-gray-pattern");
+    result.actualFormat = NovaTerm::GlyphPixelFormat::Rgba8;
+    result.image = QImage(2, 1, QImage::Format_RGBA8888);
+    result.image.setPixelColor(0, 0, Qt::black);
+    result.image.setPixelColor(1, 0, QColor(96, 96, 96));
+    NovaTerm::GlyphAtlas atlas;
+    const auto location = atlas.insert(result, 1);
+    QVERIFY(location);
+    QCOMPARE(location->format, NovaTerm::GlyphPixelFormat::Rgba8);
+    const auto uploads = atlas.takeUploads();
+    QCOMPARE(uploads.size(), 1);
+    const auto origin = location->pixelRect.topLeft() - uploads.front().rect.topLeft();
+    QCOMPARE(uploads.front().image.pixelColor(origin), QColor(Qt::black));
+    QCOMPARE(uploads.front().image.pixelColor(origin + QPoint(1, 0)),
+             QColor(96, 96, 96));
+}
+
+void RendererP5Tests::colorGlyphFormatFollowsPaintedPixels()
+{
+    const QStringList families{QStringLiteral("Segoe UI Emoji"),
+                               QStringLiteral("Apple Color Emoji"),
+                               QStringLiteral("Noto Color Emoji")};
+    const QStringList clusters{QString::fromUtf8("❤️"), QString::fromUtf8("1️⃣"),
+                               QString::fromUtf8("😀")};
+    bool foundColor = false;
+    for (const auto& family : families) {
+        if (!QFontDatabase::families().contains(family))
+            continue;
+        QFont font(family);
+        font.setPixelSize(24);
+        for (const auto& cluster : clusters) {
+            NovaTerm::GlyphKey key;
+            key.cluster = cluster;
+            key.cellSpan = 2;
+            const auto result = NovaTerm::GlyphRasterizer().rasterize(key, font, 24, 32);
+            QVERIFY(!result.image.isNull());
+            bool colored = false;
+            for (int y = 0; y < result.image.height(); ++y)
+                for (int x = 0; x < result.image.width(); ++x) {
+                    const auto pixel = result.image.pixelColor(x, y);
+                    if (pixel.alpha() && (pixel.red() != pixel.green()
+                                          || pixel.green() != pixel.blue()))
+                        colored = true;
+                }
+            if (!colored)
+                continue;
+            foundColor = true;
+            QVERIFY(result.key == key);
+            NovaTerm::GlyphAtlas atlas;
+            const auto location = atlas.insert(result, 1);
+            QVERIFY(location);
+            QCOMPARE(location->format, NovaTerm::GlyphPixelFormat::Rgba8);
+        }
+    }
+    if (!foundColor)
+        QSKIP("当前平台未提供可由 QPainter 绘制彩色像素的 emoji 字体");
 }
 
 void RendererP5Tests::rasterizedQuadStartsAtCellLocalOrigin()

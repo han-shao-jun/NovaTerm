@@ -125,7 +125,7 @@ std::optional<GlyphLocation> GlyphAtlas::insert(const GlyphBitmap& bitmap,
         ++_statistics.allocationFailures;
         return std::nullopt;
     }
-    const GlyphPixelFormat format = bitmap.key.format;
+    const GlyphPixelFormat format = bitmap.actualFormat.value_or(bitmap.key.format);
     // 优先在现有同格式页中尝试分配。
     int target = -1;
     std::optional<QRect> rect;

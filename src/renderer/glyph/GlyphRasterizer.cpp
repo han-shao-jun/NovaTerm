@@ -90,11 +90,24 @@ GlyphBitmap GlyphRasterizer::rasterize(const GlyphKey& key, const QFont& font,
     QPainter painter(&image);
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setFont(rasterFont);
-    // 用白色绘制：灰度字形在着色阶段再以前景色 tinting，彩色字形（emoji）
-    // 由调用方单独处理。
+    // 白笔绘制的普通字形只需要 alpha；字体自身的非白像素必须保留 RGB，
+    // 包括彩色字体中的黑白图案。以像素判断，避免 Unicode 范围误分类。
     painter.setPen(Qt::white);
     painter.drawText(QPointF(-result.logicalRect.left(), result.baseline), key.cluster);
     painter.end();
+    result.actualFormat = GlyphPixelFormat::Alpha8;
+    for (int y = 0; y < image.height(); ++y) {
+        const uchar* pixel = image.constScanLine(y);
+        for (int x = 0; x < image.width(); ++x, pixel += 4) {
+            // Format_RGBA8888 使用直 alpha，白笔边缘的 RGB 仍为白色。
+            if (pixel[3] && (pixel[0] != 255 || pixel[1] != 255 || pixel[2] != 255)) {
+                result.actualFormat = GlyphPixelFormat::Rgba8;
+                break;
+            }
+        }
+        if (result.actualFormat == GlyphPixelFormat::Rgba8)
+            break;
+    }
     result.image = std::move(image);
     return result;
 }
@@ -176,7 +189,7 @@ bool AsyncGlyphRasterizer::enqueue(Task task)
     if (_stopped || task.key.fontGeneration < _generation
         || task.key.cluster.size() > MaxClusterUnits)
         return false;
-    if (_pending.contains(task.key))
+    if (_pending.contains(task.key) || _failed.contains(task.key))
         return true;
     if (_pending.size() >= MaxPendingTasks)
         return false;
@@ -228,11 +241,14 @@ std::deque<GlyphBitmap> AsyncGlyphRasterizer::takeResults()
     std::deque<GlyphBitmap> result;
     result.swap(_results);
     for (const auto& bitmap : result) {
-        // 失败结果保留去重标记，直到 generation 变化；防止每帧重试耗尽 CPU。
-        if (!bitmap.image.isNull())
-            _pending.remove(bitmap.key);
-        else
-            _pending[bitmap.key] = false;
+        _pending.remove(bitmap.key);
+        if (bitmap.image.isNull()) {
+            // 负缓存独立于活动请求。回收最早失败项，避免永久堵塞正常字形。
+            if (_failed.size() >= MaxFailedGlyphs)
+                _failed.remove(_failedOrder.dequeue());
+            _failed.insert(bitmap.key);
+            _failedOrder.enqueue(bitmap.key);
+        }
     }
     _notified = false;
     _changed.notify_one();
@@ -250,6 +266,15 @@ void AsyncGlyphRasterizer::cancelBeforeGeneration(quint64 generation)
         else
             ++it;
     }
+    QQueue<GlyphKey> keptFailures;
+    while (!_failedOrder.isEmpty()) {
+        auto key = _failedOrder.dequeue();
+        if (key.fontGeneration < generation)
+            _failed.remove(key);
+        else
+            keptFailures.enqueue(std::move(key));
+    }
+    _failedOrder.swap(keptFailures);
     _results.erase(std::remove_if(_results.begin(), _results.end(),
         [generation](const GlyphBitmap& bitmap) {
             return bitmap.sourceGeneration < generation;
@@ -265,6 +290,8 @@ void AsyncGlyphRasterizer::stop()
         _stopped = true;
         _queue.stop();
         _pending.clear();
+        _failed.clear();
+        _failedOrder.clear();
         _results.clear();
     }
     _changed.notify_one();
@@ -275,7 +302,7 @@ void AsyncGlyphRasterizer::stop()
 qsizetype AsyncGlyphRasterizer::size() const
 {
     const std::lock_guard<std::mutex> lock(_mutex);
-    return std::count(_pending.cbegin(), _pending.cend(), true);
+    return _pending.size();
 }
 
 AsyncGlyphRasterizer::Statistics AsyncGlyphRasterizer::statistics() const

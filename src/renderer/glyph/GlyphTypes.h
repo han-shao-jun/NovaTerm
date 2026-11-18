@@ -13,6 +13,8 @@
 #include <QString>
 #include <QtGlobal>
 
+#include <optional>
+
 namespace NovaTerm {
 
 // 字体面 ID（由 FontManager 计算的哈希），用于唯一标识一个字体配置。
@@ -86,6 +88,9 @@ struct GlyphBitmap
     int cellSpan{1};
     quint64 sourceGeneration{0};  // 栅格化时的字体 generation
     QString diagnostic;
+    // 实际像素决定 tinting；保留原请求键供缓存和任务队列去重。
+    // 未指定时兼容外部构造的位图，沿用 key.format。
+    std::optional<GlyphPixelFormat> actualFormat;
 };
 
 // 字形在 GlyphAtlas 中的位置：页 ID + 页内像素矩形。

@@ -967,6 +967,7 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
 
     // 仅渲染线程访问 atlas/缓存；worker 只生成不可变 QImage 位图。
     bool glyphsReady = false;
+    const quint64 previousAtlasGeneration = _atlasGeneration;
     std::deque<NovaTerm::GlyphBitmap> readyBitmaps =
         _glyphRasterQueue.takeResults();
     for (const auto& bitmap : readyBitmaps) {
@@ -977,6 +978,7 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         ++_renderStatistics.glyphRasters;
     }
     _atlasGeneration = _glyphCache.atlas().generation();
+    const bool atlasInvalidated = _atlasGeneration != previousAtlasGeneration;
 
     // Take ownership of this frame's requests up front. New requests arriving
     // while commands are built remain queued for the next frame instead of
@@ -989,14 +991,16 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     {
         const QMutexLocker lock(&_pendingFrameMutex);
         pendingDirtyRegions.swap(_pendingDirtyRegions);
-        fullFramePending = std::exchange(_fullFramePending, false);
+        // 迟到位图也可能回收正在使用的页。即使本次仅有叠加请求，也必须
+        // 在绘制前重建旧 UV，不能等到下一次终端正文更新。
+        fullFramePending = std::exchange(_fullFramePending, false) || atlasInvalidated;
         // requestFullFrame() and RenderScheduler::frameRequested() are
         // asynchronous. An already queued incremental QRhi frame can render
         // between them; retire the explicit-intent flag only together with an
         // actual full frame.
         if (fullFramePending)
             _explicitFullPending = false;
-        overlayPending = std::exchange(_overlayPending, false);
+        overlayPending = std::exchange(_overlayPending, false) || atlasInvalidated;
         pendingLiveScrollRows = _scrollDamageHandoff.takePending();
         requestedContentRevision = std::exchange(_pendingContentRevision, 0);
     }
@@ -1213,6 +1217,16 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         }
 
         }
+    }
+
+    if (screen.historyPending
+        && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration)) {
+        // 冷历史未就绪时不能提交回收后的图集并继续采样旧 UV。保留上一帧
+        // GPU 内容及重建意图，等待 historyDataReady 唤醒，避免主动忙重试。
+        const QMutexLocker lock(&_pendingFrameMutex);
+        _fullFramePending = true;
+        _overlayPending = true;
+        return;
     }
 
     QElapsedTimer commandTimer;
@@ -2265,27 +2279,12 @@ void TerminalRenderer::ensurePipeline()
 NovaTerm::GlyphLocation TerminalRenderer::ensureGlyph(
     const QString& text, bool bold, int cellSpan, bool italic)
 {
-    // 彩色 emoji 全部位于 BMP 之外（U+1F000 以上），在 UTF-16 中必然表现为
-    // 代理对；逐 QChar 扫描即可判定，避免旧实现每 Cell 一次 text.toUcs4()
-    // 的堆分配。
-    bool emoji = false;
-    for (qsizetype index = 0; index < text.size(); ++index) {
-        const QChar unit = text.at(index);
-        if (!unit.isHighSurrogate())
-            continue;
-        const QChar low =
-            index + 1 < text.size() ? text.at(index + 1) : QChar();
-        if (QChar::surrogateToUcs4(unit, low) >= 0x1f000) {
-            emoji = true;
-            break;
-        }
-    }
+    // 实际栅格像素决定是否保留彩色；码点范围不能区分 emoji 与扩展汉字。
     // 一次字体选择同时得到 GlyphKey 与 FontSelection：命中缓存直接返回，
     // miss 时复用同一个 selection 入队栅格化，不再重复 select()。
     auto keyAndSelection = _fontManager.makeKeyAndSelection(
         text, bold, italic, cellSpan, devicePixelRatioF(),
-        emoji ? NovaTerm::GlyphRenderMode::Color
-              : NovaTerm::GlyphRenderMode::Grayscale);
+        NovaTerm::GlyphRenderMode::Grayscale);
     keyAndSelection.key.cellBaseline1024 = _cellBaseline1024;
     if (auto found = _glyphCache.find(keyAndSelection.key, _frameNumber))
         return *found;
@@ -2520,7 +2519,7 @@ void TerminalRenderer::appendCellCommands(
 
     if (cell.attributes.conceal)
         return;
-    if (cell.chars[0] != 0 && cell.chars[0] != ' ') {
+    if (cell.chars[0] != 0 && (cell.chars[0] != ' ' || cell.chars[1] != 0)) {
         const QString text = cellCharsToString(cell.chars.data(),
                                                NovaTerm::MaxCharsPerCell);
         if (!text.isEmpty()) {
@@ -2570,22 +2569,21 @@ void TerminalRenderer::appendCellCommands(
 bool TerminalRenderer::rebuildCommandRows(
     const NovaTerm::RendererSnapshot& screen,
     const std::vector<bool>& dirtyRows,
-    const QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,
+    QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,
     quint64& commandsGenerated)
 {
     const quint64 generationBefore = _atlasGeneration;
+    dirtySpans.resize(qsizetype(dirtyRows.size()));
     for (int row = 0; row < int(dirtyRows.size()); ++row) {
         if (!dirtyRows[row])
             continue;
-        const QVector<NovaTerm::DirtyColumnSpan> emptySpans;
-        const auto& spans = row < dirtySpans.size() ? dirtySpans.at(row) : emptySpans;
-        rebuildCommandRow(row, screen, spans);
+        rebuildCommandRow(row, screen, dirtySpans[row]);
         const auto& commands = _commandBuffer.row(row);
         commandsGenerated += quint64(commands.backgrounds.size()
                                      + commands.contents.size());
         ++_renderStatistics.rowsRebuilt;
         _renderStatistics.dirtyBlocksRebuilt += quint64(
-            std::max<qsizetype>(1, spans.size()));
+            std::max<qsizetype>(1, dirtySpans[row].size()));
     }
     return _atlasGeneration != generationBefore;
 }
@@ -2593,14 +2591,17 @@ bool TerminalRenderer::rebuildCommandRows(
 void TerminalRenderer::rebuildCommandRow(
     int widgetRow,
     const NovaTerm::RendererSnapshot& screen,
-    const QVector<NovaTerm::DirtyColumnSpan>& dirtySpans)
+    QVector<NovaTerm::DirtyColumnSpan>& dirtySpans)
 {
     NovaTerm::RenderCommandRow& target =
         _commandBuffer.mutableRow(widgetRow);
     const QVector<int> roles = rowHighlightRoles(widgetRow, screen);
-    const bool replaceAll = roles != target.highlightRoles || dirtySpans.isEmpty()
+    const bool replaceAll = target.atlasGeneration != _atlasGeneration
+        || roles != target.highlightRoles || dirtySpans.isEmpty()
         || (dirtySpans.size() == 1 && dirtySpans.front().startColumn <= 0
             && dirtySpans.front().endColumn >= screen.columns);
+    if (replaceAll)
+        setFullRowSpan(dirtySpans, screen.columns);
     _glyphPendingRows.resize(std::size_t(screen.rows), false);
     _buildingGlyphRow = widgetRow;
     if (replaceAll)
@@ -2951,12 +2952,29 @@ QVector<QString> TerminalRenderer::highlightRequiredLiterals(
     // 放弃比写一个半个正则解析器更可靠。
     QVector<QString> literals;
     // 从 open 处的 '(' 起找到配对的 ')'，返回其后的下标；找不到返回 -1。
-    // 字符类里出现的括号会计错深度，此时返回错误结果并让调用方放弃过滤，
-    // 不会漏掉命中。
+    // 忽略普通字符类内的括号；转义与嵌套字符类无法证明时放弃过滤。
     const auto groupEnd = [&pattern](int open) -> int {
         int depth = 0;
+        int classStart = -1;
         for (int scan = open; scan < pattern.size(); ++scan) {
             const QChar unit = pattern.at(scan);
+            // 转义还可能引入 \Q...\E 等语法；无法证明时放弃预过滤。
+            if (unit == QLatin1Char('\\'))
+                return -1;
+            if (classStart >= 0) {
+                // 嵌套字符类（如 POSIX 类）交还完整正则引擎处理。
+                if (unit == QLatin1Char('['))
+                    return -1;
+                const int firstMember = classStart + 1
+                    + int(pattern.at(classStart + 1) == QLatin1Char('^'));
+                if (unit == QLatin1Char(']') && scan > firstMember)
+                    classStart = -1;
+                continue;
+            }
+            if (unit == QLatin1Char('[')) {
+                classStart = scan;
+                continue;
+            }
             if (unit == QLatin1Char('(')) {
                 ++depth;
             } else if (unit == QLatin1Char(')')) {

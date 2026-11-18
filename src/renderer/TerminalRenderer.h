@@ -372,11 +372,12 @@ private:
 
     bool rebuildCommandRows(const NovaTerm::RendererSnapshot& screen,
                             const std::vector<bool>& dirtyRows,
-                            const QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,
+                            QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,
                             quint64& commandsGenerated);
+    // dirtySpans 同时输出实际重建范围，供 GPU 上传使用。
     void rebuildCommandRow(int widgetRow,
                            const NovaTerm::RendererSnapshot& screen,
-                           const QVector<NovaTerm::DirtyColumnSpan>& dirtySpans);
+                           QVector<NovaTerm::DirtyColumnSpan>& dirtySpans);
     quint64 rebuildOverlays(const NovaTerm::CursorState& cursor);
     void appendCellCommands(qreal x, qreal y, const NovaTerm::Cell& cell,
                             const QColor* defaultForegroundOverride,
