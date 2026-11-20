@@ -1467,7 +1467,7 @@ Live 块 charge 含容量和元数据，压缩必须节省至少 12.5% 和 4 KiB
 压缩任务及额外一个冷读槽。单 worker 同级按存储轮转、冷视口优先。完成 payload
 合计最多 1 MiB，包含于 4 MiB worker 峰值工作区。共享解码额度 32 MiB/进程、
 8 MiB/存储，已 pin 以及序列化临时空间也保守计入，满即 Busy，不旁路分配。
-工作区共 16 MiB，含每获准 Core 的 3 MiB Parser 槽，故默认最多 4 个 Core
+工作区共 64 MiB，含每获准 Core 的 3 MiB Parser 槽，故默认最多 20 个 Core
 获准创建压缩历史；申请失败保留 Raw 并提示，不能把降级会话列为 ON 成绩。
 
 `terminal.historyCompression.enabled` 默认 false，切换不清历史、不重置 ID、不重连。

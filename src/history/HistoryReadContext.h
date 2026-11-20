@@ -12,7 +12,7 @@ enum class HistoryReadMode { Synchronous, CacheOnly, Parser, Sequential };
 struct HistoryResourceLimits {
     std::size_t processDecodedBytes{32 * 1024 * 1024};
     std::size_t storeDecodedBytes{8 * 1024 * 1024};
-    std::size_t temporaryBytes{16 * 1024 * 1024};
+    std::size_t temporaryBytes{64 * 1024 * 1024};
     std::size_t parserSlotBytes{3 * 1024 * 1024};
     std::size_t workerSlotBytes{4 * 1024 * 1024};
 };

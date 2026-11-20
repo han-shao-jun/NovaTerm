@@ -150,10 +150,11 @@ void multiStoreAndCancellationTests() {
     auto runtime = std::make_shared<HistoryCompressionService>();
     std::vector<std::shared_ptr<HistoryRegistration>> stores;
     std::mutex mutex; std::condition_variable changed; unsigned notices = 0;
-    for (int i = 0; i < 8; ++i) stores.push_back(runtime->registerStore([&] { std::lock_guard<std::mutex> lock(mutex); ++notices; changed.notify_all(); }));
+    for (int i = 0; i < 24; ++i) stores.push_back(runtime->registerStore([&] { std::lock_guard<std::mutex> lock(mutex); ++notices; changed.notify_all(); }));
     const auto admitted = std::count_if(stores.begin(), stores.end(), [](const auto& item) { return bool(item); });
-    require(admitted == 4, "workspace admission did not enforce process cap");
-    std::cout << "8 requested stores, " << admitted << " admitted by parser workspace cap\n";
+    require(admitted == 20, "workspace admission did not enforce process cap");
+    require(bool(stores[19]) && !stores[20], "default workspace admission boundary is incorrect");
+    std::cout << "24 requested stores, " << admitted << " admitted by parser workspace cap\n";
     auto raw = std::make_shared<ScrollbackChunk>(); raw->id = 1;
     for (int i = 0; i < 64; ++i) { LogicalLine line; line.id = u64(i + 1); line.cells.resize(80); raw->lines.push_back(line); }
     raw->sealed = true;
