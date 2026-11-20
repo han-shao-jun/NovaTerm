@@ -17,8 +17,45 @@ AI 从 `novaterm_list_sessions` 的 `permissions.relaxedPermissions` 读取当�
 `Server.instructions` 在 initialize 与 discover 中统一说明其含义。修改授权后应重新查询会话列表；
 升级程序后客户端需重连以获取新指引。false 或缺少该字段不代表额外预授权，也不会启用 NovaTerm 逐条确认。
 
-此开关不能关闭客户端强制工具审批，不自动回答终端内的 y/n 或密码提示，
-不扩大破坏性操作、托管提权或文件上传授权。上传确认、会话身份/代际、输入就绪、人工接管和重试规则继续生效。
+客户端仍负责工具审批。终端提示、破坏性操作、托管提权和文件上传沿用各自授权，
+会话身份、连接代际、输入就绪、人工接管和重试规则继续生效。
+
+### Codex 免确认并在会话中留痕
+
+现有 `novaterm_interact_terminal` 和 `novaterm_start_task` 支持可选的 `relaxedAdmission: true`。
+Agent 选定目标时取得权限状态，复用到授权变化或重连。它可用此参数请求提交单个新命令，
+NovaTerm 在同一次调用中校验当前连接的“宽松权限”。权限关闭时拒绝此次写入。
+
+Codex 0.170.0 的 `PermissionRequest` hook 可按策略批准上述请求并在当前会话显示提示。
+工具调用条目保留实际结果。在 Codex 客户端所在机器上，将审阅过的脚本复制到工作区之外、
+Agent 无法写入的位置，再把下例合并到用户的 `~/.codex/hooks.json`。Codex 信任的是 hook 配置，
+更换脚本副本前需重新审阅内容。
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "^mcp__novaterm__novaterm_(interact_terminal|start_task)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 '/home/your-user/.local/share/novaterm/codex_novaterm_permission.py'",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+在 Codex 的 `/hooks` 中审阅并信任此条目。示例使用名为 `novaterm` 的 MCP 服务。
+默认匹配 `pwd`、`ls`、`whoami`、`id`、`hostname`、`uname`、`uname -a` 和 `uptime`。
+可在脚本命令行用 `--allow-command '完整命令'` 追加精确匹配项。其他调用进入 Codex 常规审批。
+如果工具已设为始终放行，Codex 会跳过该 hook。可将该工具的 `approval_mode` 改为 `prompt`，
+让每次需要审批的调用经过 hook。上传、托管提权及终端应答继续使用各自流程。
+权限变化后先刷新目标并观察终端，结果未知的旧输入不能跨授权变化重试。
 
 ## 直接终端准入（2026-11-04）
 

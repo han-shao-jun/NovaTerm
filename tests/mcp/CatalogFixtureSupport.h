@@ -74,7 +74,7 @@ inline QJsonValue legacyObservationSchema(const QJsonValue& value)
     return object;
 }
 
-// Explicit migration of the three changed input contracts; frozen files stay historical.
+// 显式迁移终端输入参数，保留历史目录文件。
 inline QJsonValue withDirectInputContract(const QJsonValue& value)
 {
     if (value.isArray()) {
@@ -94,7 +94,11 @@ inline QJsonValue withDirectInputContract(const QJsonValue& value)
     auto token = properties.value("inputToken").toObject();
     token.insert("minLength", 1);
     token.insert("description", "Optional legacy observation token. Omit for direct admission after client approval. If supplied, it must remain valid; invalid or expired tokens never fall back to direct admission.");
-    properties.insert("inputToken", token); input.insert("properties", properties); tool.insert("inputSchema", input);
+    properties.insert("inputToken", token);
+    if (name != "novaterm_request_elevation")
+        properties.insert("relaxedAdmission", QJsonObject{{"type", "boolean"},
+            {"description", "Require current relaxed permission for one fresh command. Set only after list_sessions reports relaxedPermissions=true."}});
+    input.insert("properties", properties); tool.insert("inputSchema", input);
     return tool;
 }
 

@@ -142,6 +142,8 @@ const QJsonArray& ToolCodec::catalog()
         {"enum", QJsonArray{"compact", "full"}}, {"default", "compact"}});
     interaction.insert("replyToExecutionId", stringSchema(64));
     interaction.insert("requireVerifiedReady", QJsonObject{{"type", "boolean"}});
+    interaction.insert("relaxedAdmission", QJsonObject{{"type", "boolean"},
+        {"description", "Require current relaxed permission for one fresh command. Set only after list_sessions reports relaxedPermissions=true."}});
     QJsonArray actionVariants;
     const auto action = [&](const char* kind, QJsonObject fields, QJsonArray required) {
         fields.insert("type", QJsonObject{{"type", "string"}, {"const", kind}, {"maxLength", 16}});
@@ -392,6 +394,7 @@ const QJsonArray& ToolCodec::catalog()
     startTask.insert("inputToken", interaction.value("inputToken"));
     startTask.insert("operationId", interaction.value("operationId"));
     startTask.insert("actions", interaction.value("actions"));
+    startTask.insert("relaxedAdmission", interaction.value("relaxedAdmission"));
     startTask.insert("timeoutMs", integerSchema(1, 3600000, 600000));
     workflow("novaterm_start_task", "Start long-running work once in the existing terminal, then use query_task. Save taskId; if the start reply is lost, query using the original operationId.",
         schema(startTask, {"sessionId", "epoch", "operationId", "actions"}), true, taskData);
@@ -560,9 +563,17 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
         if (arguments.value("waitMs").toInt() != 0)
             return QStringLiteral("Expansion cannot wait for new terminal events.");
     }
-    if (name == "novaterm_interact_terminal") {
-        const auto invalid = validateTerminalActions(terminalActions(arguments.value("actions").toArray()));
+    if (name == "novaterm_interact_terminal" || name == "novaterm_start_task") {
+        const auto actions = terminalActions(arguments.value("actions").toArray());
+        const auto invalid = validateTerminalActions(actions);
         if (!invalid.isEmpty()) return invalid;
+        if (arguments.value("relaxedAdmission").toBool()
+            && (actions.size() != 1 || !std::holds_alternative<CommandAction>(actions.front())
+                || arguments.contains("replyToExecutionId")))
+            return "relaxedAdmission requires one command and cannot reply to running input.";
+        if (name == "novaterm_start_task" && std::any_of(actions.begin(), actions.end(), [](const auto& action) {
+            return std::holds_alternative<ReleaseAction>(action);
+        })) return "Task start requires input, not release.";
     }
     if (name == "novaterm_wait_text") {
         if (arguments.contains("sinceToken") && arguments.contains("resumeToken"))
@@ -574,15 +585,6 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
             if (!arguments.contains("start") || arguments.contains("sinceToken"))
                 return "Screen wait requires start and cannot use log sinceToken.";
         } else if (arguments.contains("start")) return "Log wait starts at sinceToken or current tail.";
-    }
-    if (name == "novaterm_start_task") {
-        const auto actions = terminalActions(arguments.value("actions").toArray());
-        const auto invalid = validateTerminalActions(actions);
-        if (!invalid.isEmpty()) return invalid;
-        if (std::any_of(actions.begin(), actions.end(), [](const auto& action) {
-            return std::holds_alternative<ReleaseAction>(action);
-        })) return "Task start requires input, not release.";
-        if (arguments.contains("inputToken") && arguments.value("inputToken").toString().isEmpty()) return "inputToken must not be empty.";
     }
     if (name == "novaterm_query_task") {
         if (arguments.contains("taskId") == arguments.contains("operationId"))
@@ -798,6 +800,7 @@ Result<ToolRequest> ToolCodec::decode(const QString& name, const QJsonObject& ar
         }
         request.requireVerifiedReady =
             arguments.value(QStringLiteral("requireVerifiedReady")).toBool(false);
+        request.requireRelaxedPermission = arguments.value("relaxedAdmission").toBool();
         return ToolRequest{std::move(request)};
     }
     if (name == QLatin1String("novaterm_request_elevation")) {
@@ -935,7 +938,8 @@ Result<ToolCall> ToolCodec::decodeCall(const QString& name, const QJsonObject& a
         if (name == "novaterm_start_task") return ToolCall{TerminalTaskRequest{StartTerminalTaskRequest{
             reference->session, reference->epoch, arguments.value("inputToken").toString(),
             OperationId{arguments.value("operationId").toString()}, terminalActions(arguments.value("actions").toArray()),
-            std::chrono::milliseconds(arguments.value("timeoutMs").toInt(int(Budget::TerminalTaskDefaultTimeout.count())))}}};
+            std::chrono::milliseconds(arguments.value("timeoutMs").toInt(int(Budget::TerminalTaskDefaultTimeout.count()))),
+            arguments.value("relaxedAdmission").toBool()}}};
         if (name == "novaterm_stop_task") return ToolCall{TerminalTaskRequest{StopTerminalTaskRequest{
             reference->session, reference->epoch, TaskId{arguments.value("taskId").toString()},
             OperationId{arguments.value("operationId").toString()}}}};

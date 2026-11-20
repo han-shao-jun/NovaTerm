@@ -97,6 +97,25 @@ class ContractsTests : public QObject
 {
     Q_OBJECT
 private slots:
+    void relaxedAdmissionAcceptsOnlyOneCommand()
+    {
+        auto args = identity();
+        args.insert("operationId", OperationUuid);
+        args.insert("relaxedAdmission", true);
+        const QJsonObject command{{"type", "command"}, {"command", "pwd"}};
+        for (const auto* name : {"novaterm_interact_terminal", "novaterm_start_task"}) {
+            args.insert("actions", QJsonArray{command});
+            const auto invalid = validateBusinessArguments(name, args);
+            QVERIFY2(invalid.isEmpty(), qPrintable(invalid));
+            args.insert("actions", QJsonArray{command, command});
+            QVERIFY(isError(decodeBusinessCall(name, args)));
+            args.insert("actions", QJsonArray{QJsonObject{{"type", "key"}, {"key", "Enter"}}});
+            QVERIFY(isError(decodeBusinessCall(name, args)));
+        }
+        args.insert("actions", QJsonArray{command});
+        args.insert("replyToExecutionId", "execution");
+        QVERIFY(isError(decodeBusinessCall("novaterm_interact_terminal", args)));
+    }
     void chinesePresentationIsRequiredAndOccupiesFirstThreeRows()
     {
         const QStringList fields{"1_操作", "2_目标", "3_内容"};

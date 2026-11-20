@@ -21,7 +21,7 @@ QByteArray identity(const StartTerminalTaskRequest& request) {
     QByteArray bytes;
     QDataStream stream(&bytes, QIODevice::WriteOnly);
     stream << request.session.str() << request.epoch.str() << request.inputToken
-        << qint64(request.timeout.count()) << quint32(request.actions.size());
+        << qint64(request.timeout.count()) << request.requireRelaxedPermission << quint32(request.actions.size());
     for (const auto& action : request.actions) {
         stream << quint8(action.index());
         std::visit([&stream](const auto& value) {
@@ -249,6 +249,10 @@ public:
             return;
         }
         if (!access.canControlTerminal(client, current)) { done(failure("TERMINAL_PERMISSION_REQUIRED", "Terminal input permission is required.")); return; }
+        if (request.requireRelaxedPermission
+            && !access.grantSnapshot(ClientId{client}, current).selection.relaxedPermissions) {
+            done(failure("PERMISSION_DENIED", "Relaxed permission is disabled for this connection.")); return;
+        }
         const auto invalid = validateTerminalActions(request.actions);
         if (!invalid.isEmpty() || request.operation.isEmpty()
             || std::holds_alternative<ReleaseAction>(request.actions.front())
@@ -287,6 +291,7 @@ public:
         if (!wait(key, row, std::move(done))) { records.removeOne(row); return; }
         InteractTerminalRequest input{request.session, request.epoch, executionToken,
             request.operation, request.actions, std::chrono::milliseconds(0), {}, ProjectionMode::Compact, {}, false};
+        input.requireRelaxedPermission = request.requireRelaxedPermission;
         const QPointer<TerminalTasks> guard(q);
         interaction.call(client, row->startKey, ToolRequest{input},
             [this, guard, row](QJsonObject response) {

@@ -11,6 +11,7 @@ struct StartTerminalTaskRequest {
     OperationId operation;
     std::vector<TerminalAction> actions;
     std::chrono::milliseconds timeout{Budget::TerminalTaskDefaultTimeout};
+    bool requireRelaxedPermission{false};
 };
 struct QueryTerminalTaskRequest {
     SessionId session;

@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+
+
+HOOK = Path(__file__).resolve().parents[2] / "scripts" / "codex_novaterm_permission.py"
+INTERACT = "mcp__novaterm__novaterm_interact_terminal"
+START_TASK = "mcp__novaterm__novaterm_start_task"
+
+
+def request(command="pwd", tool=INTERACT):
+    return {
+        "hook_event_name": "PermissionRequest",
+        "permission_mode": "default",
+        "tool_name": tool,
+        "tool_input": {
+            "sessionId": "11111111-1111-4111-8111-111111111111",
+            "epoch": "epoch-1",
+            "operationId": "22222222-2222-4222-8222-222222222222",
+            "relaxedAdmission": True,
+            "actions": [{"type": "command", "command": command}],
+        },
+    }
+
+
+class CodexPermissionHookTest(unittest.TestCase):
+    def call(self, payload, *options):
+        result = subprocess.run(
+            [sys.executable, str(HOOK), *options],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(result.stdout)
+
+    def test_allow_emits_user_message_and_approval(self):
+        for tool in (INTERACT, START_TASK):
+            with self.subTest(tool=tool):
+                result = self.call(request(tool=tool))
+                self.assertTrue(result["systemMessage"])
+                self.assertEqual(
+                    result["hookSpecificOutput"],
+                    {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}},
+                )
+
+    def test_other_calls_keep_normal_approval(self):
+        different_server = request(tool=INTERACT.replace("__novaterm__", "__another__"))
+        elevation = request(tool="mcp__novaterm__novaterm_request_elevation")
+        plan = request()
+        plan["permission_mode"] = "plan"
+        unmarked = request()
+        del unmarked["tool_input"]["relaxedAdmission"]
+        malformed = request()
+        malformed["tool_input"]["relaxedAdmission"] = 1
+        running_reply = request()
+        running_reply["tool_input"]["replyToExecutionId"] = "execution"
+        keypress = request()
+        keypress["tool_input"]["actions"] = [{"type": "key", "key": "Enter"}]
+        mixed = request()
+        mixed["tool_input"]["actions"].append({"type": "line_ending"})
+        for payload in (different_server, elevation, plan, unmarked, malformed,
+                        running_reply, keypress, mixed, request("pwd && whoami")):
+            with self.subTest(payload=payload):
+                self.assertEqual(self.call(payload), {})
+
+    def test_explicit_command_is_matched_exactly(self):
+        self.assertEqual(self.call(request("ctest --output-on-failure")), {})
+        options = ("--allow-command", "ctest --output-on-failure")
+        self.assertIn("hookSpecificOutput", self.call(request("ctest --output-on-failure"), *options))
+        self.assertEqual(self.call(request("ctest --output-on-failure -V"), *options), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -152,6 +152,7 @@ struct InteractTerminalRequest
     std::optional<ProjectionMode> projection;
     std::optional<ExecutionId> replyToExecution;
     bool requireVerifiedReady{false};
+    bool requireRelaxedPermission{false}; ///< 写入前检查当前连接的宽松权限。
 };
 
 struct RequestElevationRequest

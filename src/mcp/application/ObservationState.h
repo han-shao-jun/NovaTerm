@@ -53,6 +53,7 @@ struct TerminalControlFacts
     int controlledSessions{0};
     std::optional<ErrorCode> unavailable;
     quint64 cacheGeneration{0};
+    bool relaxedPermission{false};
 };
 
 struct InputClaims

@@ -54,7 +54,8 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - 接入文件采用单 access 记录；旧多客户端令牌不继续认证，旧授权不合并。重置令牌或停用会使旧身份、旧请求和资源绑定失效。
 - `novaterm_list_sessions` 只列当前已连接且获准读取的会话。MCP 不打开、查询或关闭保存连接；本机手动保存会话界面继续保留。
 - 每个新就绪连接默认授予读取、文件传输、完整输入、托管提权和清空五项权限。同一绑定内手动撤权不会被状态刷新恢复，重连建立新绑定后重新应用默认选择；旧窗口仍按身份、连接代际和行版本拒绝。文件传输是独立执行类权限：不要求读取或完整输入，可只授权传输而不共享终端内容；读取撤销不级联撤销传输，传输撤销立即拒绝新请求并停止活动传输。
-- 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true；表示当前任务内普通命令已预授权，AI 无需逐条对话确认。false/缺失不额外授权，也不恢复旧确认链路。共享 instructions 在 initialize/discover 中说明此语义，授权变化后须重新查询会话列表。客户端强制审批、破坏性操作、提权、上传确认与终端交互提示均不因此放宽。
+- 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
+- `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 只接受单个新 `command` 动作。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
 - 托管提权的默认勾选只代表授权，可信目标、认证适配器及实际就绪检查保持。当前适配器不可用，不能因默认授权而读取或发送密码。
 - 目录/UART目标预授权及独立文件授权窗口已移除，改为会话级“允许文件传输”单项授权。上传下载直接指定路径，首次上传通过工具响应要求Agent询问用户一次，再携带一次性凭据确认；同路径/目标/覆盖组合持久记忆。已有录制在MCP启用后即可读取，无逐条范围授权；录制仍手动启动。
 
@@ -128,7 +129,7 @@ UART结果中的protocolCompleted只表示协议完整结束，fileConfirmed表�
 | 工具 | 参数与权限 |
 | --- | --- |
 | novaterm_wait_text | sessionId/epoch、source=log/screen、texts 必填；仅读取授权，不取得输入控制 |
-| novaterm_start_task | sessionId/epoch、规范 UUID operationId、actions 必填；inputToken 可选（省略为直接准入，显式提供严格校验）；独立完整终端输入授权；timeoutMs 默认600000，1..3600000 |
+| novaterm_start_task | sessionId/epoch、规范 UUID operationId、actions 必填；inputToken 可选（省略为直接准入，显式提供严格校验）；relaxedAdmission 可选，true 要求当前连接已授予宽松权限；独立完整终端输入授权；timeoutMs 默认600000，1..3600000 |
 | novaterm_query_task | sessionId/epoch；taskId 与原启动 operationId 严格二选一；可选日志 sinceToken；仅读取，不续租输入 |
 | novaterm_stop_task | sessionId/epoch、taskId、独立停止 operationId 必填；完整终端输入授权，且原任务控制仍有效 |
 
@@ -357,6 +358,7 @@ Observe the target for context, then omit inputToken for direct admission after 
 | epoch | string | 是 | maxLength=64 |
 | inputToken | string | 否 | minLength=1,maxLength=4096；省略直接准入，显式值严格校验 |
 | operationId | string | 是 | maxLength=36 |
+| relaxedAdmission | boolean | 否 | true 要求当前连接已授予宽松权限，只接受单个 command |
 | replyToExecutionId | string | 否 | maxLength=64 |
 | requireVerifiedReady | boolean | 否 | — |
 | responseMode | string | 否 | enum=compact/full；default="compact" |

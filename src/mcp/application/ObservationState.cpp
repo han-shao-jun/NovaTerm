@@ -40,7 +40,7 @@ QByteArray inputIdentity(const InteractTerminalRequest& request)
     }
     stream << request.replyToExecution.has_value();
     if (request.replyToExecution) stream << request.replyToExecution->str();
-    stream << request.requireVerifiedReady;
+    stream << request.requireVerifiedReady << request.requireRelaxedPermission;
     return QCryptographicHash::hash(encoded, QCryptographicHash::Sha256);
 }
 
@@ -208,6 +208,8 @@ Result<InputAdmission> ObservationState::prepareInput(const ClientId& client,
     if (known != _inputs->records.cend())
         return Error{ErrorCode::InputSequenceConflict,
             "operationId already identifies an earlier accepted input; use a new ID for a new intent."};
+    if (request.requireRelaxedPermission && !facts.relaxedPermission)
+        return Error{ErrorCode::PermissionDenied, "Relaxed permission is disabled for this connection."};
     if (const auto error = validateInput(claims, client, facts)) return *error;
     const bool release = !request.actions.empty() && std::holds_alternative<ReleaseAction>(request.actions.front());
     const bool command = !request.actions.empty() && std::holds_alternative<CommandAction>(request.actions.front());

@@ -414,6 +414,69 @@ class McpTests final : public QObject
 {
     Q_OBJECT
 private slots:
+    void relaxedAdmissionUsesCurrentSessionPermission_data()
+    {
+        QTest::addColumn<QString>("version");
+        QTest::addColumn<bool>("startTask");
+        for (const auto& version : {QString(ProtocolVersion), QString("2026-07-28")}) {
+            QTest::newRow(qPrintable(version + "-interactive")) << version << false;
+            QTest::newRow(qPrintable(version + "-task")) << version << true;
+        }
+    }
+    void relaxedAdmissionUsesCurrentSessionPermission()
+    {
+        QFETCH(QString, version);
+        QFETCH(bool, startTask);
+        Fixture f;
+        QVERIFY(f.makeIntegratedLocal());
+        QVERIFY(f.enable());
+        QVERIFY(TestSupport::setTerminalGrant(f.service.access(), f.client,
+            f.service.directory().entries().first(), true));
+        Host host;
+        QVERIFY(host.start(f.runtime(), f.token(), {}, false, version));
+        emit f.local.readyRead(QByteArrayLiteral("\x1b]633;NT;PROMPT;1;0\a"));
+        QTRY_VERIFY(f.session.terminalController()->readyForCommand());
+        const auto tool = startTask ? "novaterm_start_task" : "novaterm_interact_terminal";
+        auto args = f.identity();
+        args.insert("operationId", newId());
+        args.insert("actions", QJsonArray{QJsonObject{{"type", "command"}, {"command", "pwd"}}});
+        args.insert("relaxedAdmission", true);
+        if (!startTask) args.insert("waitMs", 0);
+        const auto grant = [&](bool enabled) {
+            return TestSupport::setKind(f.service.access(), f.client,
+                f.service.directory().entries().first(), PermissionKind::RelaxedPermissions, enabled);
+        };
+        auto rejected = host.call(tool, args);
+        QCOMPARE(rejected.value("error").toObject().value("code").toString(), QString("PERMISSION_DENIED"));
+        QVERIFY(f.local.written.isEmpty());
+
+        QVERIFY(grant(true));
+        const auto accepted = host.call(tool, args);
+        QVERIFY2(accepted.value("ok").toBool(), qPrintable(QString::fromUtf8(QJsonDocument(accepted).toJson())));
+        QTRY_COMPARE(f.local.written, QByteArray("pwd\r"));
+
+        QVERIFY(grant(false));
+        args.insert("operationId", newId());
+        rejected = host.call(tool, args);
+        QCOMPARE(rejected.value("error").toObject().value("code").toString(), QString("PERMISSION_DENIED"));
+        QCOMPARE(f.local.written, QByteArray("pwd\r"));
+
+        QVERIFY(grant(true));
+        f.local.disconnect();
+        QCOMPARE(f.session.state(), SessionState::Failed);
+        QVERIFY(f.session.start());
+        QVERIFY(TestSupport::setTerminalGrant(f.service.access(), f.client,
+            f.service.directory().entries().first(), true));
+        const auto reconnected = f.identity();
+        QCOMPARE(reconnected.value("sessionId"), args.value("sessionId"));
+        QVERIFY(reconnected.value("epoch") != args.value("epoch"));
+        rejected = host.call(tool, args);
+        QCOMPARE(rejected.value("error").toObject().value("code").toString(), QString("STALE_SESSION_EPOCH"));
+        args.insert("epoch", reconnected.value("epoch"));
+        rejected = host.call(tool, args);
+        QCOMPARE(rejected.value("error").toObject().value("code").toString(), QString("PERMISSION_DENIED"));
+        QCOMPARE(f.local.written, QByteArray("pwd\r"));
+    }
     void directInputQueueGuardsAndReplay_data() {
         QTest::addColumn<QString>("version"); QTest::addColumn<int>("change");
         for (const auto& version : {QString(ProtocolVersion), QString("2026-07-28")})

@@ -163,6 +163,7 @@ public:
         facts.pending = ctrl->pending();
         if (admission) {
             const auto capability = sessionCapabilities(entry, client, *access);
+            facts.relaxedPermission = capability.permissions.relaxedPermissions;
             if (!capability.terminalInputDisabledReason.isEmpty())
                 facts.unavailable = errorCodeFromName(capability.terminalInputDisabledReason)
                     .value_or(ErrorCode::ControlInvalid);
@@ -375,6 +376,8 @@ public:
         const auto entry = sessions->find(request.session.str());
         if (!entry || !entry->session || entry->epoch != request.epoch.str()
             || !access->canControlTerminal(client.str(), *entry)) return false;
+        if (request.requireRelaxedPermission
+            && !access->grantSnapshot(client, *entry).selection.relaxedPermissions) return false;
         if (inputClaims(request.inputToken).cacheGeneration != entry->session->core()->cacheGeneration())
             return false;
         auto* controller = entry->session->terminalController();
