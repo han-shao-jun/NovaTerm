@@ -51,6 +51,9 @@ private:
     ElaText* _titleLabel{nullptr};
     QLabel* _iconLabel{nullptr};
     qint64 _currentWinID{0};
+#ifdef Q_OS_WIN
+    bool _isInSizeMove{false};
+#endif
     int _lastMinTrackWidth{0};
     quint64 _clickTimer{0};
     int _edges{0};

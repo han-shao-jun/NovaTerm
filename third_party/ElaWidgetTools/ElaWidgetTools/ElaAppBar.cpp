@@ -7,9 +7,10 @@
 #include "ElaToolButton.h"
 #include "ElaWinShadowHelper.h"
 
-#ifndef Q_OS_WIN
+#ifdef Q_OS_WIN
+#include <QPointer>
+#else
 #include <QDateTime>
-#include <QWindow>
 #endif
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -20,6 +21,7 @@
 #include <QScreen>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWindow>
 
 #include "ElaDef.h"
 #include "ElaEventBus.h"
@@ -406,6 +408,12 @@ int ElaAppBar::takeOverNativeEvent(const QByteArray& eventType, void* message, l
     const LPARAM lParam = msg->lParam;
     switch (uMsg)
     {
+    case WM_ENTERSIZEMOVE:
+        d->_isInSizeMove = true;
+        return 0;
+    case WM_EXITSIZEMOVE:
+        d->_isInSizeMove = false;
+        return 0;
     case WM_WINDOWPOSCHANGING:
     {
         WINDOWPOS* wp = reinterpret_cast<WINDOWPOS*>(lParam);
@@ -416,6 +424,29 @@ int ElaAppBar::takeOverNativeEvent(const QByteArray& eventType, void* message, l
             return 1;
         }
         return 0;
+    }
+    case WM_WINDOWPOSCHANGED:
+    {
+        const auto* pos = reinterpret_cast<const WINDOWPOS*>(lParam);
+        if (!d->_isInSizeMove || !pos || (pos->flags & (SWP_NOSIZE | SWP_NOREDRAW)))
+        {
+            return 0;
+        }
+        const auto* nativeWindow = window()->windowHandle();
+        if (!nativeWindow || nativeWindow->surfaceType() != QSurface::RasterSurface)
+        {
+            // GPU 合成沿用 Qt 的绘制调度，避免在每次调整大小时同步提交整窗。
+            return 0;
+        }
+        const QPointer<QWidget> target = window();
+        // 先发送 WM_MOVE / WM_SIZE，再让 Qt 绘制已扩大的客户区，避免拖动边框时露出黑边。
+        *result = ::DefWindowProcW(hwnd, uMsg, wParam, lParam);
+        if (target && target->internalWinId() == reinterpret_cast<WId>(hwnd)
+            && ::IsWindowVisible(hwnd) && !::IsIconic(hwnd))
+        {
+            ::UpdateWindow(hwnd);
+        }
+        return 1;
     }
     case WM_NCPAINT:
     {
