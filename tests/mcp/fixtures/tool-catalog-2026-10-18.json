@@ -2166,6 +2166,7 @@
                             {
                                 "additionalProperties": false,
                                 "properties": {
+                                    "description": "Send raw text to the terminal (usually followed by a separate line_ending action). Preferred way to run a shell command: works whenever canInteract=true, even when canSubmitCommand=false (e.g. serial sessions without a prompt pattern).",
                                     "text": {
                                         "maxLength": 16384,
                                         "type": "string"
@@ -2185,6 +2186,7 @@
                             {
                                 "additionalProperties": false,
                                 "properties": {
+                                    "description": "Paste text without shell-history expansion; same readiness as text.",
                                     "text": {
                                         "maxLength": 16384,
                                         "type": "string"
@@ -2251,6 +2253,7 @@
                                 "additionalProperties": false,
                                 "properties": {
                                     "command": {
+                                        "description": "Submit as a discrete command action. Requires canSubmitCommand=true (shell integration or a configured prompt pattern). When canSubmitCommand is false or this returns CONTEXT_NOT_READY, resend the same command as text + line_ending instead.",
                                         "maxLength": 16384,
                                         "minLength": 1,
                                         "type": "string"

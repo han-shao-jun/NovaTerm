@@ -150,15 +150,22 @@ const QJsonArray& ToolCodec::catalog()
         required.append("type");
         actionVariants.append(schema(fields, required));
     };
-    action("text", {{"text", stringSchema(int(Budget::MaxTerminalActionTextBytes))}}, {"text"});
-    action("paste", {{"text", stringSchema(int(Budget::MaxTerminalActionTextBytes))}}, {"text"});
+    action("text", {{"text", stringSchema(int(Budget::MaxTerminalActionTextBytes))},
+        {"description", "Send raw text to the terminal (usually followed by a separate line_ending action). "
+                        "Preferred way to run a shell command: works whenever canInteract=true, even when "
+                        "canSubmitCommand=false (e.g. serial sessions without a prompt pattern)."}}, {"text"});
+    action("paste", {{"text", stringSchema(int(Budget::MaxTerminalActionTextBytes))},
+        {"description", "Paste text without shell-history expansion; same readiness as text."}}, {"text"});
     const QJsonObject modifierItem{{"type", "string"}, {"enum", QJsonArray{"Shift", "Alt", "Ctrl"}}};
     const QJsonObject modifiers{{"type", "array"}, {"maxItems", 3},
         {"uniqueItems", true}, {"items", modifierItem}};
     action("key", {{"key", stringSchema(16)}, {"modifiers", modifiers}}, {"key"});
     action("line_ending", {}, {});
     action("command", {{"command", QJsonObject{{"type", "string"}, {"minLength", 1},
-        {"maxLength", int(Budget::MaxTerminalActionTextBytes)}}}}, {"command"});
+        {"maxLength", int(Budget::MaxTerminalActionTextBytes)},
+        {"description", "Submit as a discrete command action. Requires canSubmitCommand=true "
+                        "(shell integration or a configured prompt pattern). When canSubmitCommand is false "
+                        "or this returns CONTEXT_NOT_READY, resend the same command as text + line_ending instead."}}}}, {"command"});
     action("release", {}, {});
     interaction.insert("actions", QJsonObject{{"type", "array"}, {"minItems", 1},
         {"maxItems", Budget::MaxTerminalActions}, {"items", QJsonObject{{"oneOf", actionVariants}}}});
@@ -312,7 +319,7 @@ const QJsonArray& ToolCodec::catalog()
     add("terminal.context.read", "Inspect the screen and interaction state before input; responseMode=compact keeps replies small. For committed scrollback use source=log with start=tail/oldest or sinceToken, without viewport or wait options.", schema(read, requiredIdentity));
     add("terminal.context.search", "Find literal text within a read_context captureId. Use wait_text for future output or search_history for saved recordings.",
         schema(search, {"sessionId", "epoch", "captureId", "query"}));
-    add("terminal.interact", "Send a short command or text/paste/key actions to an observed terminal, then read_context. Use start_task for long-running work; command actions require ready input.",
+    add("terminal.interact", "Send actions to an observed terminal, then read_context. To run a shell command, prefer {type:text}+{type:line_ending}: it works whenever canInteract=true. Use {type:command} only when canSubmitCommand=true (shell integration or a configured prompt pattern); otherwise it fails with CONTEXT_NOT_READY — then resend as text+line_ending. Use start_task for long-running work.",
         schema(interaction, {"sessionId", "epoch", "operationId", "actions"}), true, true);
     auto elevationInput = schema(elevation, {"sessionId", "epoch", "operationId", "method", "mode"});
     elevationInput.insert("oneOf", QJsonArray{
@@ -396,7 +403,7 @@ const QJsonArray& ToolCodec::catalog()
     startTask.insert("actions", interaction.value("actions"));
     startTask.insert("relaxedAdmission", interaction.value("relaxedAdmission"));
     startTask.insert("timeoutMs", integerSchema(1, 3600000, 600000));
-    workflow("novaterm_start_task", "Start long-running work once in the existing terminal, then use query_task. Save taskId; if the start reply is lost, query using the original operationId.",
+    workflow("novaterm_start_task", "Start long-running work once in the existing terminal, then use query_task. Its actions follow the SAME rule as interact_terminal: prefer text+line_ending; use command only when canSubmitCommand=true, otherwise it fails with CONTEXT_NOT_READY. Save taskId; if the start reply is lost, query using the original operationId.",
         schema(startTask, {"sessionId", "epoch", "operationId", "actions"}), true, taskData);
     auto queryTask = identity;
     queryTask.insert("taskId", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 64}});

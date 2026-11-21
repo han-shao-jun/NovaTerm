@@ -217,7 +217,10 @@ Result<InputAdmission> ObservationState::prepareInput(const ClientId& client,
         || (facts.commandActive && !release && !request.replyToExecution))
         return Error{ErrorCode::CommandContextChanged};
     if (command && (!facts.readyForCommand || (request.requireVerifiedReady && !facts.integrated)))
-        return Error{ErrorCode::ContextNotReady};
+        return Error{ErrorCode::ContextNotReady,
+            QStringLiteral("Terminal is not prompt-ready (canSubmitCommand=false; serial sessions often "
+                           "lack a prompt pattern). Resend the same command as text+line_ending instead of a "
+                           "command action, or configure interactivePromptPattern for this session.")};
     if (facts.pending)
         return Error{ErrorCode::InputBusy, {}, RetryHint{true, std::chrono::milliseconds(50)}};
     if (!facts.owner.isEmpty() && facts.owner != client)
