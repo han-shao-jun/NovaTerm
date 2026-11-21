@@ -21,6 +21,12 @@ NovaTerm 是基于 Qt 6 的跨平台终端模拟器和 SSH 客户端，适用于
 
 ## 使用说明
 
+Windows 上，主窗口在首次显示前准备终端所需的 GPU 合成，普通弹窗默认使用光栅绘制。
+需要对照排查时，可在启动前设置 `QT_WIDGETS_RHI=1` 对所有窗口启用 GPU 合成。
+此时若覆盖图形后端，
+NovaTerm 优先采用有效的 `NOVATERM_RHI_API`，其次采用有效的 `QT_WIDGETS_RHI_BACKEND`，
+并让终端和普通界面使用同一个后端。
+
 ### 连接与文件传输
 
 在会话界面选择本地 Shell、SSH、Telnet 或串口并填写连接参数。

@@ -15,10 +15,13 @@
  * - Linux：启用 Core Dump 以便崩溃后调试
  */
 
+#include "renderer/RhiBackend.h"
 #include "ui/app/Application.h"
 #include "ui/app/MainWindow.h"
 #include <QApplication>
+#include <QDebug>
 #include <QOperatingSystemVersion>
+#include <memory>
 
 #ifdef Q_OS_LINUX
 #include <QOffscreenSurface>
@@ -206,6 +209,57 @@ int probeLinuxGraphics(int argc, char* argv[])
 } // namespace
 #endif
 
+namespace {
+
+bool supportsWidgetRhiBackend(const QByteArray& backend)
+{
+#ifdef Q_OS_WIN
+    if (backend == "d3d11" || backend == "d3d12")
+        return true;
+#endif
+#if QT_CONFIG(metal)
+    if (backend == "metal")
+        return true;
+#endif
+#if QT_CONFIG(vulkan)
+    if (backend == "vulkan")
+        return true;
+#endif
+    return QT_CONFIG(opengl) && backend == "opengl";
+}
+
+bool widgetRhiForced()
+{
+    // Qt 的高 DPI 降采样开关也会强制启用 QWidget RHI。
+    return qEnvironmentVariableIntValue("QT_WIDGETS_RHI")
+        || qEnvironmentVariableIntValue("QT_WIDGETS_HIGHDPI_DOWNSCALE");
+}
+
+void configureRhiBackends(const char* defaultBackend)
+{
+    const auto terminal = NovaTerm::normalizedRhiBackend(qgetenv("NOVATERM_RHI_API"));
+    if (!widgetRhiForced()) {
+        if (terminal.isEmpty())
+            qputenv("NOVATERM_RHI_API", defaultBackend);
+        return;
+    }
+
+    const auto widgets = NovaTerm::normalizedRhiBackend(qgetenv("QT_WIDGETS_RHI_BACKEND"));
+    QByteArray selected = defaultBackend;
+    if (supportsWidgetRhiBackend(terminal))
+        selected = terminal;
+    else if (supportsWidgetRhiBackend(widgets))
+        selected = widgets;
+
+    if ((!terminal.isEmpty() && terminal != selected) || (!widgets.isEmpty() && widgets != selected))
+        qWarning() << "Incompatible RHI backend overrides. Using" << selected << "for Widgets and terminal.";
+
+    qputenv("QT_WIDGETS_RHI_BACKEND", selected);
+    qputenv("NOVATERM_RHI_API", selected);
+}
+
+} // namespace
+
 /**
  * @brief NovaTerm 应用程序入口点
  *
@@ -307,17 +361,12 @@ int main(int argc, char *argv[])
     }
 #endif
 
-    // TerminalRenderer 是按需创建的 QRhiWidget。若主窗口显示后才让 Qt
-    // 第一次启用 QWidget RHI 合成，顶层 backing store 会在新建会话时
-    // 重新创建，表现为整个程序窗口闪烁一次。必须在 QApplication 初始化
-    // 平台插件之前启用，并让 backing store 与终端使用相同的图形后端。
-    // 各平台默认采用其稳定后端；显式环境变量覆盖始终有效，方便驱动排障。
+    // Windows 按顶层窗口启用 RHI。其他平台继续在启动时为所有窗口启用合成。
+#ifndef Q_OS_WIN
     if (qEnvironmentVariableIsEmpty("QT_WIDGETS_RHI"))
         qputenv("QT_WIDGETS_RHI", "1");
-    if (qEnvironmentVariableIsEmpty("QT_WIDGETS_RHI_BACKEND"))
-        qputenv("QT_WIDGETS_RHI_BACKEND", defaultRhiBackend);
-    if (qEnvironmentVariableIsEmpty("NOVATERM_RHI_API"))
-        qputenv("NOVATERM_RHI_API", defaultRhiBackend);
+#endif
+    configureRhiBackends(defaultRhiBackend);
 
     // 高 DPI 处理。Qt 6 默认启用高 DPI 缩放，以下属性仅在 Qt 5 上需要。
     // PassThrough 保留分数缩放比例（如 150%）而非取整，确保渲染清晰。
@@ -341,6 +390,17 @@ int main(int argc, char *argv[])
 
 #ifdef Q_OS_WIN
     enableMiniDump();  // 注册崩溃处理：程序崩溃时自动生成 .dmp 文件
+
+    const auto terminalApi = NovaTerm::preferredRhiApi();
+    if (!widgetRhiForced() && terminalApi != QRhiWidget::Api::Null) {
+        // 在创建 HWND 前为主窗口声明终端使用的后端，避免首个终端加入时重建窗口。
+        // 隐藏的控件只提供合成配置，所有权由主窗口管理。
+        auto rhiConfiguration = std::make_unique<QRhiWidget>();
+        rhiConfiguration->setApi(terminalApi);
+        rhiConfiguration->hide();
+        rhiConfiguration->setParent(&w);
+        rhiConfiguration.release();
+    }
 
     // ── 防止深色主题启动时的白底闪烁 ───────────────────
     // 策略：在窗口首次变为可见之前，用 DWMWA_CLOAK 将其从 DWM

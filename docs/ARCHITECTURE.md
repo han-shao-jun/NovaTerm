@@ -410,6 +410,14 @@ Qt HTTP Server 6.8.3 安装头标记 `LicenseRef-Qt-Commercial OR GPL-3.0-only`�
 
 ### 3.5 Renderer
 
+通用界面使用 QWidget / ElaWidgetTools。终端的 `TerminalRenderer` 是 `QRhiWidget`，
+它把终端画到 GPU 纹理，由 Qt 与该顶层窗口的 QWidget 内容合成。Windows 在创建主窗口
+的 HWND 前，通过隐藏的 `QRhiWidget` 声明终端使用的后端。首个终端沿用该窗口及其
+图形后端，独立的纯 QWidget 弹窗默认使用光栅绘制。
+启用全局合成时，启动代码为 Qt 和终端统一选择后端，优先使用有效的终端配置。
+Windows 上，Ela 的交互缩放同步刷新只用于光栅窗口。启用 RHI 的窗口由 Qt
+调度重绘，可以合并连续尺寸变化引起的绘制请求。
+
 Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell block 缓存的 Render Command，仅上传变化的 GPU Buffer 区间。P5 Renderer 使用完整 cluster GlyphKey、字体 fallback、灰度/彩色多页 Atlas、局部纹理上传、实例化 Quad、material batch 和 GPU 行槽位环；Glyph Atlas 和 GPU 资源只属于 Renderer。
 
 历史显示行布局（`TerminalRenderer::_historyLayout`）**常驻有效**，不再按是否回看丢弃：
@@ -428,8 +436,8 @@ Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell b
 不再缩放容器后 append/takeLast。Glyph 位图由 `AsyncGlyphRasterizer` 专用线程
 生成，请求/去重上限 512，结果上限 32，每个位图上限 256 KiB；结果与在途位图
 最多约 8.25 MiB（不含字体后端缓存）。字体 generation 取消旧任务，析构停止并
-join；结果通知合并，渲染线程消费位图并重建仍缺字形的行。Atlas、缓存插入和
-QRhi 创建/上传始终在渲染线程，异步结果不持有 QRhi 对象。
+join。结果通知合并，由 GUI 线程上的 `QRhiWidget` 绘制回调消费位图、重建仍缺字形的行，
+并维护 Atlas 和 QRhi 资源。字形 worker 的异步结果只携带位图，不持有 QRhi 对象。
 
 ### 3.6 Transport
 

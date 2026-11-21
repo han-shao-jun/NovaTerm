@@ -1,4 +1,5 @@
 #include "TerminalRenderer.h"
+#include "RhiBackend.h"
 #include "core/terminal/TerminalCore.h"
 #include <QPainter>
 #include <QFutureWatcher>
@@ -58,29 +59,6 @@ void setFullRowSpan(QVector<NovaTerm::DirtyColumnSpan>& spans, int columns)
 
 } // namespace
 
-static QRhiWidget::Api preferredRhiApi()
-{
-    const QByteArray api = qgetenv("NOVATERM_RHI_API").trimmed().toLower();
-    if (api == "d3d11" || api == "direct3d11")
-        return QRhiWidget::Api::Direct3D11;
-    if (api == "d3d12" || api == "direct3d12")
-        return QRhiWidget::Api::Direct3D12;
-    if (api == "opengl" || api == "gl")
-        return QRhiWidget::Api::OpenGL;
-    if (api == "vulkan")
-        return QRhiWidget::Api::Vulkan;
-    if (api == "null")
-        return QRhiWidget::Api::Null;
-
-#ifdef Q_OS_WIN
-    return QRhiWidget::Api::Direct3D11;
-#elif defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    return QRhiWidget::Api::Metal;
-#else
-    return QRhiWidget::Api::OpenGL;
-#endif
-}
-
 static const char* rhiApiName(QRhiWidget::Api api)
 {
     switch (api) {
@@ -108,7 +86,7 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
         QMetaObject::invokeMethod(this, [this] { requestOverlayFrame(); },
                                   Qt::QueuedConnection);
     });
-    setApi(preferredRhiApi());
+    setApi(NovaTerm::preferredRhiApi());
 
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_InputMethodEnabled);
