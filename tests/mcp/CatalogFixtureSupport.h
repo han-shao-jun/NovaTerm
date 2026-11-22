@@ -97,7 +97,7 @@ inline QJsonValue withDirectInputContract(const QJsonValue& value)
     properties.insert("inputToken", token);
     if (name != "novaterm_request_elevation")
         properties.insert("relaxedAdmission", QJsonObject{{"type", "boolean"},
-            {"description", "Require current relaxed permission for one fresh command. Set only after list_sessions reports relaxedPermissions=true."}});
+            {"description", "Require current relaxed permission. Use true only with a single type=command action after list_sessions reports relaxedPermissions=true. Omit for text+line_ending and terminal replies."}});
     input.insert("properties", properties); tool.insert("inputSchema", input);
     return tool;
 }

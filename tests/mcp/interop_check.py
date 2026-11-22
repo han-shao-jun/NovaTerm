@@ -32,6 +32,33 @@ RETIRED_TOOLS = ("novaterm_list_commands", "novaterm_execute_command", "novaterm
 from jsonschema import Draft202012Validator
 
 
+
+def check_terminal_input_examples(input_schemas: dict) -> None:
+    interact = "novaterm_interact_terminal"
+    start = "novaterm_start_task"
+    examples = [
+        [{"type": "text", "text": "pwd"}, {"type": "line_ending"}],
+        [{"type": "command", "command": "pwd"}],
+        [{"type": "key", "key": "c", "modifiers": ["Ctrl"]}],
+    ]
+    for name in (interact, start):
+        schema = input_schemas[name]
+        validator = Draft202012Validator(schema)
+        base = {
+            "1_操作": schema["properties"]["1_操作"]["const"],
+            "2_目标": "测试终端",
+            "3_内容": "验证动作参数",
+            "sessionId": str(uuid.uuid4()),
+            "epoch": "fixture",
+            "operationId": str(uuid.uuid4()),
+        }
+        for actions in examples:
+            validator.validate({**base, "actions": actions})
+        assert not validator.is_valid({**base, "operationId": "probe-1", "actions": examples[0]})
+        release = {**base, "actions": [{"type": "release"}]}
+        assert validator.is_valid(release) == (name == interact)
+
+
 async def check(config: dict) -> None:
     settings = config["mcpServers"]["novaterm"]
     async with streamablehttp_client(settings["url"], headers=settings["headers"]) as (read, write, _):
@@ -50,6 +77,7 @@ async def check(config: dict) -> None:
                 assert set(fields) <= set(tool.inputSchema["required"])
                 assert sorted(tool.inputSchema["properties"])[:3] == fields
                 assert tool.inputSchema["properties"]["1_操作"]["const"] == tool.title
+            check_terminal_input_examples({tool.name: tool.inputSchema for tool in catalog.tools})
             missing_display = await session.call_tool("novaterm_list_sessions", {})
             assert missing_display.structuredContent["error"]["code"] == "INVALID_ARGUMENT"
 
@@ -249,6 +277,7 @@ async def check_modern(settings: dict) -> None:
         assert listed["result"]["ttlMs"] == 0
         assert listed["result"]["cacheScope"] in ("public", "private")
         assert len(listed["result"]["tools"]) == 20
+        check_terminal_input_examples({tool["name"]: tool["inputSchema"] for tool in listed["result"]["tools"]})
         schemas = {tool["name"]: tool["outputSchema"] for tool in listed["result"]["tools"]}
         presentation_titles = {tool["name"]: tool["title"] for tool in listed["result"]["tools"]}
         assert not set(RETIRED_TOOLS) & set(schemas)

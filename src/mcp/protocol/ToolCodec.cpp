@@ -135,7 +135,10 @@ const QJsonArray& ToolCodec::catalog()
     inputToken.insert("minLength", 1);
     inputToken.insert("description", "Optional legacy observation token. Omit for direct admission after client approval. If supplied, it must remain valid; invalid or expired tokens never fall back to direct admission.");
     interaction.insert("inputToken", inputToken);
-    interaction.insert("operationId", QJsonObject{{"type", "string"}, {"format", "uuid"}, {"maxLength", 36}});
+    const QJsonObject operationId{{"type", "string"}, {"format", "uuid"}, {"minLength", 36}, {"maxLength", 36},
+        {"pattern", "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        {"description", "Generate a new nonzero lowercase UUID without braces for a new operation. Reuse it only for an identical retry or confirmation."}};
+    interaction.insert("operationId", operationId);
     interaction.insert("waitMs", QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", Budget::MaxTerminalWaitMs}});
     interaction.insert("waitFor", waitFor);
     interaction.insert("responseMode", QJsonObject{{"type", "string"},
@@ -143,32 +146,47 @@ const QJsonArray& ToolCodec::catalog()
     interaction.insert("replyToExecutionId", stringSchema(64));
     interaction.insert("requireVerifiedReady", QJsonObject{{"type", "boolean"}});
     interaction.insert("relaxedAdmission", QJsonObject{{"type", "boolean"},
-        {"description", "Require current relaxed permission for one fresh command. Set only after list_sessions reports relaxedPermissions=true."}});
+        {"description", "Require current relaxed permission. Use true only with a single type=command action after list_sessions reports relaxedPermissions=true. Omit for text+line_ending and terminal replies."}});
     QJsonArray actionVariants;
     const auto action = [&](const char* kind, QJsonObject fields, QJsonArray required) {
         fields.insert("type", QJsonObject{{"type", "string"}, {"const", kind}, {"maxLength", 16}});
         required.append("type");
         actionVariants.append(schema(fields, required));
     };
-    action("text", {{"text", stringSchema(int(Budget::MaxTerminalActionTextBytes))},
-        {"description", "Send raw text to the terminal (usually followed by a separate line_ending action). "
-                        "Preferred way to run a shell command: works whenever canInteract=true, even when "
-                        "canSubmitCommand=false (e.g. serial sessions without a prompt pattern)."}}, {"text"});
-    action("paste", {{"text", stringSchema(int(Budget::MaxTerminalActionTextBytes))},
-        {"description", "Paste text without shell-history expansion; same readiness as text."}}, {"text"});
+    auto actionText = stringSchema(int(Budget::MaxTerminalActionTextBytes));
+    actionText.insert("description",
+        "Text to type, without CR, LF or other C0/DEL control characters. Add a separate line_ending action to submit a shell command.");
+    action("text", {{"text", actionText}}, {"text"});
+
+    auto actionPaste = stringSchema(int(Budget::MaxTerminalActionTextBytes));
+    actionPaste.insert("description",
+        "Text to send through terminal paste handling. May contain line breaks.");
+    action("paste", {{"text", actionPaste}}, {"text"});
     const QJsonObject modifierItem{{"type", "string"}, {"enum", QJsonArray{"Shift", "Alt", "Ctrl"}}};
     const QJsonObject modifiers{{"type", "array"}, {"maxItems", 3},
         {"uniqueItems", true}, {"items", modifierItem}};
-    action("key", {{"key", stringSchema(16)}, {"modifiers", modifiers}}, {"key"});
+    auto actionKey = stringSchema(16);
+    actionKey.insert("description",
+        "One printable character or a named terminal key such as Enter. For Ctrl+C, use key=c and modifiers=[\"Ctrl\"]; do not put Ctrl+C in key.");
+    action("key", {{"key", actionKey}, {"modifiers", modifiers}}, {"key"});
     action("line_ending", {}, {});
     action("command", {{"command", QJsonObject{{"type", "string"}, {"minLength", 1},
         {"maxLength", int(Budget::MaxTerminalActionTextBytes)},
-        {"description", "Submit as a discrete command action. Requires canSubmitCommand=true "
-                        "(shell integration or a configured prompt pattern). When canSubmitCommand is false "
-                        "or this returns CONTEXT_NOT_READY, resend the same command as text + line_ending instead."}}}}, {"command"});
+        {"description", "One shell command line without control characters. Use only when canSubmitCommand=true. This action submits the line itself and must be the only action."}}}}, {"command"});
+    const auto actionList = [&](bool allowRelease) {
+        auto description = QStringLiteral(
+            "For a confirmed idle shell prompt with canInteract=true, use "
+            "[{\"type\":\"text\",\"text\":\"pwd\"},{\"type\":\"line_ending\"}]. "
+            "Use command alone only when canSubmitCommand=true. Total action text is limited to 16 KiB of UTF-8.");
+        if (allowRelease)
+            description += QStringLiteral(" Use release alone to relinquish input control.");
+        return QJsonObject{{"type", "array"}, {"minItems", 1},
+            {"maxItems", Budget::MaxTerminalActions}, {"items", QJsonObject{{"oneOf", actionVariants}}},
+            {"description", description}};
+    };
+    const auto taskActions = actionList(false);
     action("release", {}, {});
-    interaction.insert("actions", QJsonObject{{"type", "array"}, {"minItems", 1},
-        {"maxItems", Budget::MaxTerminalActions}, {"items", QJsonObject{{"oneOf", actionVariants}}}});
+    interaction.insert("actions", actionList(true));
     QJsonObject elevation = identity;
     elevation.insert("inputToken", interaction.value("inputToken"));
     elevation.insert("operationId", interaction.value("operationId"));
@@ -316,10 +334,10 @@ const QJsonArray& ToolCodec::catalog()
     };
     add("session.list", "Find connected terminals and their sessionId, epoch and targetLabel before using session tools; list again after reconnect. Does not open saved connections.",
         schema({{"limit", integerSchema(1, 200, 50)}, {"cursor", stringSchema()}}, {}));
-    add("terminal.context.read", "Inspect the screen and interaction state before input; responseMode=compact keeps replies small. For committed scrollback use source=log with start=tail/oldest or sinceToken, without viewport or wait options.", schema(read, requiredIdentity));
+    add("terminal.context.read", "Inspect the screen before input. For source=log, choose exactly one of start (tail/oldest) or sinceToken. Omit viewport, expansion and wait options for log reads.", schema(read, requiredIdentity));
     add("terminal.context.search", "Find literal text within a read_context captureId. Use wait_text for future output or search_history for saved recordings.",
         schema(search, {"sessionId", "epoch", "captureId", "query"}));
-    add("terminal.interact", "Send actions to an observed terminal, then read_context. To run a shell command, prefer {type:text}+{type:line_ending}: it works whenever canInteract=true. Use {type:command} only when canSubmitCommand=true (shell integration or a configured prompt pattern); otherwise it fails with CONTEXT_NOT_READY — then resend as text+line_ending. Use start_task for long-running work.",
+    add("terminal.interact", "Send input to an observed terminal. Follow the actions examples for an idle shell. Use start_task for long-running work.",
         schema(interaction, {"sessionId", "epoch", "operationId", "actions"}), true, true);
     auto elevationInput = schema(elevation, {"sessionId", "epoch", "operationId", "method", "mode"});
     elevationInput.insert("oneOf", QJsonArray{
@@ -390,24 +408,34 @@ const QJsonArray& ToolCodec::catalog()
         {"uniqueItems", true}, {"items", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 256}}}});
     waitText.insert("match", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"any", "all"}}, {"default", "any"}});
     waitText.insert("caseSensitive", QJsonObject{{"type", "boolean"}, {"default", true}});
-    waitText.insert("sinceToken", stringSchema(1024));
-    waitText.insert("resumeToken", stringSchema(1024));
-    waitText.insert("start", enumeration({"current", "next"}));
-    waitText.insert("waitMs", integerSchema(0, 30000, 0));
+    auto waitSinceToken = stringSchema(1024);
+    waitSinceToken.insert("description", "Log cursor only. Omit both tokens to start at the current log tail. Use either sinceToken or resumeToken.");
+    waitText.insert("sinceToken", waitSinceToken);
+    auto waitResumeToken = stringSchema(1024);
+    waitResumeToken.insert("description", "Use a returned resumeToken and omit sinceToken. Keep the original source, texts, match, caseSensitive and screen start.");
+    waitText.insert("resumeToken", waitResumeToken);
+    auto waitStart = enumeration({"current", "next"});
+    waitStart.insert("description", "Required for screen waits, including resume: scan the current screen or wait for the next screen change. Omit for log waits.");
+    waitText.insert("start", waitStart);
+    auto waitDuration = integerSchema(0, 30000, 0);
+    waitDuration.insert("description", "Milliseconds to wait. Omission or 0 checks once; use a positive value to wait for future output.");
+    waitText.insert("waitMs", waitDuration);
     waitText.insert("scanBytes", integerSchema(1, 1048576, 262144));
-    workflow("novaterm_wait_text", "Wait for literal text without sending input: use log with sinceToken or screen with start=current/next. Resume timeout or scan-budget exhaustion with resumeToken; a match does not prove success.",
+    workflow("novaterm_wait_text", "Observe literal text without sending input. Use a positive waitMs to wait; follow the source-specific cursor rules. A match does not prove command success.",
         schema(waitText, {"sessionId", "epoch", "source", "texts"}), false, waitData);
     auto startTask = identity;
     startTask.insert("inputToken", interaction.value("inputToken"));
     startTask.insert("operationId", interaction.value("operationId"));
-    startTask.insert("actions", interaction.value("actions"));
+    startTask.insert("actions", taskActions);
     startTask.insert("relaxedAdmission", interaction.value("relaxedAdmission"));
     startTask.insert("timeoutMs", integerSchema(1, 3600000, 600000));
-    workflow("novaterm_start_task", "Start long-running work once in the existing terminal, then use query_task. Its actions follow the SAME rule as interact_terminal: prefer text+line_ending; use command only when canSubmitCommand=true, otherwise it fails with CONTEXT_NOT_READY. Save taskId; if the start reply is lost, query using the original operationId.",
+    workflow("novaterm_start_task", "Start long-running input once in the selected terminal, then use query_task with the returned taskId or the original operationId.",
         schema(startTask, {"sessionId", "epoch", "operationId", "actions"}), true, taskData);
     auto queryTask = identity;
     queryTask.insert("taskId", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 64}});
-    queryTask.insert("operationId", interaction.value("operationId"));
+    auto startOperationId = operationId;
+    startOperationId.insert("description", "Reuse the original start_task operationId to look up a task when taskId is unavailable. Supply exactly one of operationId or taskId.");
+    queryTask.insert("operationId", startOperationId);
     queryTask.insert("sinceToken", stringSchema(1024));
     auto queryInput = schema(queryTask, requiredIdentity);
     queryInput.insert("oneOf", QJsonArray{QJsonObject{{"required", QJsonArray{"taskId"}},
@@ -421,6 +449,11 @@ const QJsonArray& ToolCodec::catalog()
         schema(stopTask, {"sessionId", "epoch", "taskId", "operationId"}), true, taskData);
     const QJsonObject transferUuid{{"type", "string"}, {"format", "uuid"}, {"minLength", 36}, {"maxLength", 36}};
     const QJsonObject transferPath{{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}};
+    auto localTransferPath = transferPath;
+    localTransferPath.insert("description", "Absolute file path on the NovaTerm host, including the filename.");
+    auto remoteTransferPath = transferPath;
+    remoteTransferPath.insert("description",
+        "Absolute file path on the SSH host, including the filename. Use a trusted existing parent directory that is not group- or world-writable; a path directly under /tmp is rejected.");
     const auto transferBytes = QJsonObject{{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0}};
     auto nullableTransferBytes = transferBytes;
     nullableTransferBytes.insert("type", QJsonArray{"integer", "null"});
@@ -439,7 +472,7 @@ const QJsonArray& ToolCodec::catalog()
         return QJsonObject{{"oneOf", QJsonArray{data, confirmationData}}};
     };
     const auto fileTransferInput = schema({{"sessionId", transferUuid}, {"epoch", stringSchema(64)},
-        {"localPath", transferPath}, {"remotePath", transferPath}, {"operationId", transferUuid},
+        {"localPath", localTransferPath}, {"remotePath", remoteTransferPath}, {"operationId", operationId},
         {"overwrite", QJsonObject{{"type", "boolean"}, {"default", false}}}},
         {"sessionId", "epoch", "localPath", "remotePath", "operationId"});
     auto uploadInput = fileTransferInput;
@@ -457,8 +490,11 @@ const QJsonArray& ToolCodec::catalog()
         transferInput, false, sharedTransferData);
     workflow("novaterm_cancel_transfer", "Cancel an SSH upload/download by transferId, then query_transfer until terminal. Cancellation does not undo an already published file.",
         transferInput, true, sharedTransferData);
+    auto serialRemoteName = stringSchema(255);
+    serialRemoteName.insert("minLength", 1);
+    serialRemoteName.insert("description", "Optional filename only, with no directory or path separators. Omit to use the local basename. The receiver chooses the destination directory.");
     auto serialUploadInput = schema({{"sessionId", transferUuid}, {"epoch", stringSchema(64)},
-        {"localPath", transferPath}, {"remoteName", stringSchema(255)}, {"operationId", transferUuid},
+        {"localPath", localTransferPath}, {"remoteName", serialRemoteName}, {"operationId", operationId},
         {"confirmationToken", stringSchema(64)}, {"confirmed", boolean}},
         {"sessionId", "epoch", "localPath", "operationId"});
     const auto serialData = object({{"instanceId", text}, {"transferId", text}, {"sessionId", text}, {"epoch", text},
