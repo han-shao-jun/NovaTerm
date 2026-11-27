@@ -227,6 +227,7 @@ const QJsonArray& ToolCodec::catalog()
     const auto openObject = QJsonObject{{"type", "object"}, {"additionalProperties", true}};
     sessionProperties.insert("targetLabel", text);
     sessionProperties.insert("sessionState", state);
+    sessionProperties.insert("connected", boolean);
     sessionProperties.insert("permissions", openObject);
     sessionProperties.insert("availability", openObject);
     sessionProperties.insert("shellIntegration", openObject);
@@ -332,9 +333,9 @@ const QJsonArray& ToolCodec::catalog()
             {"outputSchema", outputSchema}, {"annotations", QJsonObject{{"readOnlyHint", !executes},
             {"destructiveHint", destructive}, {"idempotentHint", !executes}, {"openWorldHint", executes}}}});
     };
-    add("session.list", "Find connected terminals and their sessionId, epoch and targetLabel before using session tools; list again after reconnect. Does not open saved connections.",
+    add("session.list", "List readable terminal tabs with connection status, sessionId, epoch and targetLabel. Disconnected tabs only support read_context with source=log. List again after reconnect.",
         schema({{"limit", integerSchema(1, 200, 50)}, {"cursor", stringSchema()}}, {}));
-    add("terminal.context.read", "Inspect the screen before input. For source=log, choose exactly one of start (tail/oldest) or sinceToken. Omit viewport, expansion and wait options for log reads.", schema(read, requiredIdentity));
+    add("terminal.context.read", "Inspect the screen before input. Retained disconnected tabs support only source=log. For source=log, choose exactly one of start (tail/oldest) or sinceToken. Omit viewport, expansion and wait options for log reads.", schema(read, requiredIdentity));
     add("terminal.context.search", "Find literal text within a read_context captureId. Use wait_text for future output or search_history for saved recordings.",
         schema(search, {"sessionId", "epoch", "captureId", "query"}));
     add("terminal.interact", "Send input to an observed terminal. Follow the actions examples for an idle shell. Use start_task for long-running work.",

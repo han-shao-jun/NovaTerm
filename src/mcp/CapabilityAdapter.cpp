@@ -23,6 +23,13 @@ bool connectedSession(const SessionDirectory::Entry& entry)
         && entry.session->statistics().generation == entry.generation;
 }
 
+bool retainedLogSession(const SessionDirectory::Entry& entry)
+{
+    return entry.session && entry.session->core()
+        && (entry.state == SessionState::Running || entry.state == SessionState::Failed
+            || entry.state == SessionState::Reconnecting);
+}
+
 CapabilityFacts capabilityFacts(const SessionDirectory::Entry& entry,
                                 const AccessStore& access)
 {
@@ -102,8 +109,8 @@ ReadSession readSession(const SessionDirectory::Entry& entry)
         row.targetLabel = row.transport + QStringLiteral(" · endpoint unavailable");
     }
 
-    row.running = entry.state == SessionState::Running;
-    row.visible = connectedSession(entry);
+    row.running = connectedSession(entry);
+    row.visible = row.running || retainedLogSession(entry);
     return row;
 }
 
@@ -161,7 +168,8 @@ QList<ReadSession> ReadUseCaseAdapter::pageAfter(const ClientId& client,
 {
     const auto entries = _ports.sessions->pageAfter(after.str(), limit,
         [this, &client](const SessionDirectory::Entry& entry) {
-            return connectedSession(entry) && _ports.access->canRead(client.str(), entry);
+            return (connectedSession(entry) || retainedLogSession(entry))
+                && _ports.access->canRead(client.str(), entry);
         });
     QList<ReadSession> rows;
     for (const auto& entry : entries) {
@@ -237,6 +245,14 @@ Result<QJsonObject> ReadUseCaseAdapter::listSessions(const QByteArray& key, cons
         encoded.insert("sessionId", row.reference.session.str());
         encoded.insert("epoch", row.reference.epoch.str());
         encoded.insert("state", row.state);
+        encoded.insert("connected", row.running);
+        if (!row.running) {
+            encoded.insert("capabilities", QJsonArray{"read_context"});
+            auto permissions = encoded.value("permissions").toObject();
+            permissions.insert("fileTransfer", false);
+            permissions.insert("clearTerminal", false);
+            encoded.insert("permissions", permissions);
+        }
         encoded.insert("transport", row.transport);
         encoded.insert("displayName", row.displayName);
         encoded.insert("targetLabel", row.targetLabel);

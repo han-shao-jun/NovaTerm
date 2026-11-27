@@ -631,7 +631,11 @@ public:
         const auto entry = sessions.find(reference->session.str());
         pending = findRequest(key);
         if (!pending) return;
-        if (!entry || !connectedSession(*entry) || !access.canRead(connection.client, *entry)) {
+        const auto* terminalRequest = pending->get<ToolRequest>();
+        const auto* readRequest = terminalRequest ? std::get_if<ReadContextRequest>(terminalRequest) : nullptr;
+        const bool readsLog = readRequest && readRequest->source == ContextSource::Log;
+        if (!entry || (!connectedSession(*entry) && !(readsLog && retainedLogSession(*entry)))
+            || !access.canRead(connection.client, *entry)) {
             complete(key, error("SESSION_NOT_AVAILABLE"));
             return;
         }
@@ -696,8 +700,10 @@ public:
         auto rows = data.value("sessions").toArray();
         for (qsizetype i = 0; i < rows.size(); ++i) {
             auto row = rows[i].toObject(); auto availability = row.value("availability").toObject();
-            availability.insert("terminalTasks", terminalTasks->capabilities(connection.client, row.value("sessionId").toString()));
-            availability.insert("textWait", true);
+            const bool connected = row.value("connected").toBool();
+            if (connected)
+                availability.insert("terminalTasks", terminalTasks->capabilities(connection.client, row.value("sessionId").toString()));
+            availability.insert("textWait", connected);
             row.insert("availability", availability); rows[i] = row;
         }
         data.insert("sessions", rows);

@@ -54,7 +54,7 @@ inline QJsonValue legacyObservationSchema(const QJsonValue& value)
         it.value() = legacyObservationSchema(it.value());
     auto properties = object.value("properties").toObject();
     if (properties.contains("displayName") && properties.contains("sessionId")) {
-        properties.remove("targetLabel"); object.insert("properties", properties);
+        properties.remove("targetLabel"); properties.remove("connected"); object.insert("properties", properties);
     }
     if (properties.contains("inputReadiness") && properties.contains("command") && properties.contains("control")) {
         properties.remove("screenSize"); properties.remove("viewportPartial"); properties.remove("lastCommand");

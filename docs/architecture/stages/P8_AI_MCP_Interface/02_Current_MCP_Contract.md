@@ -52,7 +52,7 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 
 - 唯一接入令牌由首次显式启用自动建立，所有 AI 连接使用同一授权主体。没有客户端选择、增删或多令牌管理。只读状态不创建接入、不解锁凭据库。
 - 接入文件采用单 access 记录；旧多客户端令牌不继续认证，旧授权不合并。重置令牌或停用会使旧身份、旧请求和资源绑定失效。
-- `novaterm_list_sessions` 只列当前已连接且获准读取的会话。MCP 不打开、查询或关闭保存连接；本机手动保存会话界面继续保留。
+- `novaterm_list_sessions` 列出获准读取的在线会话及保留终端缓存的断开会话。MCP 不打开、查询或关闭保存连接；本机手动保存会话界面继续保留。
 - 每个新就绪连接默认授予读取、文件传输、完整输入、托管提权和清空五项权限。同一绑定内手动撤权不会被状态刷新恢复，重连建立新绑定后重新应用默认选择；旧窗口仍按身份、连接代际和行版本拒绝。文件传输是独立执行类权限：不要求读取或完整输入，可只授权传输而不共享终端内容；读取撤销不级联撤销传输，传输撤销立即拒绝新请求并停止活动传输。
 - 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
 - `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 只接受单个新 `command` 动作。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
@@ -223,6 +223,8 @@ B3基础恢复保留旧inputToken/replyToExecutionId/operationId保护、CR/LF/C
 | responseMode | full/compact 只选择缺省预算，不改变日志来源/保真性；显式预算优先 |
 | expandToken/waitFor/waitMs | log读取仍拒绝expandToken/waitFor/非零waitMs；waitMs=0可接受。B3a条件等待通过独立novaterm_wait_text提供 |
 
+会话断开后，只要标签页和读取授权仍保留，`novaterm_list_sessions` 继续返回该会话，`connected: false`，`state` 仍表示会话生命周期。该状态下仅开放 `novaterm_read_context` 的 `source: "log"`，使用列表返回的 sessionId 和 epoch。关闭标签页后，应使用已保存录制的独立历史工具。
+
 返回 source=log、coverage=committed_history、historyMayPrecedeEpoch=true、capturedAt、cacheGeneration。输出 Scrollback 中已稳定的解析后逻辑行；当前仍可继续增长的软尾行和活动屏幕用 observation 读取。重连若遗留非尾部软行，该行也可读，以 hardBreak=false 明确来源边界。不会按内容去重，不合并不同 ID 的相同文本，也不把滚动视口重复拼进日志。
 
 `fragments[]` 含 lineId、byteOffset（当前行 UTF-8 字节偏移）、text、lineComplete、hardBreak。lineComplete 表示该历史行已交付完；仅 hardBreak=true 的最终分段包含 LF，空硬行也有 LF。重连遗留的非尾部软行在末段 lineComplete=true、hardBreak=false，不补造 LF；软折行属于同一逻辑行。位置还包含 cellOffset/scalarOffset，用于从超长行断点继续编码，调用方视为不透明坐标。数字 ID/偏移/generation 用十进制字符串避免 JSON 精度丢失。
@@ -282,7 +284,7 @@ Codex配置使用url与http_headers.Authorization。旧command/args/env/--instan
 
 ## 3. 会话、授权和能力
 
-Session ID、epoch、attachment、连接generation与目标身份共同约束实际操作；切标签/改显示标题不改目标。目录仅列当前已连接且获准读取的Session，View仍拥有Session，SessionDirectory为非owning视图。
+Session ID、epoch、attachment、连接generation与目标身份共同约束实际操作；切标签/改显示标题不改目标。目录列出获准读取且在线或保留终端缓存的 Session，View仍拥有Session，SessionDirectory为非owning视图。
 观察revision不是持久日志ID；用户回滚视口不等于活动屏幕；终端摘要会过滤/去重并有截断，不是完整日志或像素截图。
 
 | 权限 | 现行语义 |

@@ -746,47 +746,50 @@ private slots:
         const auto renamed = host.call("novaterm_list_sessions");
         QCOMPARE(renamed.value("data").toObject().value("sessions").toArray().first().toObject().value("targetLabel").toString(), expected);
     }
-    void listSessionsOnlyExposesConnectedSessions_data()
+    void disconnectedSessionExposesRetainedLog()
     {
-        QTest::addColumn<QString>("tool");
-        QTest::newRow("discovery") << QString("novaterm_list_sessions");
-        QTest::newRow("retained-session-read") << QString("novaterm_read_context");
-    }
-    void listSessionsOnlyExposesConnectedSessions()
-    {
-        QFETCH(QString, tool);
         Fixture f;
         QVERIFY(f.enable());
         Host host;
         QVERIFY(host.start(f.runtime(), f.token()));
+        const auto online = host.call("novaterm_list_sessions");
+        QVERIFY(online.value("ok").toBool());
+        const auto onlineRows = online.value("data").toObject().value("sessions").toArray();
+        QCOMPARE(onlineRows.size(), 1);
+        QCOMPARE(onlineRows.first().toObject().value("connected"), QJsonValue(true));
+
+        f.core.resize(40, 2);
+        QVERIFY(f.core.waitForIdle());
+        QVERIFY(f.core.writeInput("retained log\r\nsecond\r\nthird\r\n").fullyAccepted());
+        QVERIFY(f.core.waitForIdle());
+
+        f.local.disconnect();
+        QCOMPARE(f.session.state(), SessionState::Failed);
         const auto listed = host.call("novaterm_list_sessions");
-        QVERIFY(listed.value("ok").toBool());
-        QCOMPARE(listed.value("data").toObject().value("sessions").toArray().size(), 1);
-        const auto entry = f.service.directory().entries().first();
-        QCOMPARE(entry.state, SessionState::Running);
-        QVERIFY(f.service.access().canRead(f.client, entry));
-        // No disconnected signal: the directory still caches Running while real I/O is down.
-        f.local.online = false;
-        QCOMPARE(f.session.state(), SessionState::Running);
-        QCOMPARE(f.service.directory().entries().first().state, SessionState::Running);
-        const auto disconnected = host.call(tool,
-            tool == "novaterm_read_context" ? f.identity() : QJsonObject{});
-        if (tool == "novaterm_read_context") {
-            QCOMPARE(disconnected.value("error").toObject().value("code").toString(),
-                QString("SESSION_NOT_AVAILABLE"));
-        } else {
-            QVERIFY(disconnected.value("ok").toBool());
-            QVERIFY(disconnected.value("data").toObject().value("sessions").toArray().isEmpty());
-        }
-        f.local.online = true;
-        QVERIFY(host.call(tool, tool == "novaterm_read_context" ? f.identity() : QJsonObject{})
-            .value("ok").toBool());
-        const auto restored = host.call("novaterm_list_sessions");
-        QVERIFY(restored.value("ok").toBool());
-        QCOMPARE(restored.value("data").toObject().value("sessions").toArray().size(), 1);
-        QCOMPARE(restored.value("data").toObject().value("sessions").toArray().first().toObject()
-            .value("sessionId").toString(), entry.id);
-        QVERIFY(f.local.written.isEmpty());
+        const auto rows = listed.value("data").toObject().value("sessions").toArray();
+        QCOMPARE(rows.size(), 1);
+        const auto row = rows.first().toObject();
+        QCOMPARE(row.value("state").toString(), QString("failed"));
+        QCOMPARE(row.value("connected"), QJsonValue(false));
+        QVERIFY(!row.value("availability").toObject().value("inputAvailable").toBool());
+        QVERIFY(!row.value("availability").toObject().value("textWait").toBool());
+
+        const QJsonObject identity{{"sessionId", row.value("sessionId")}, {"epoch", row.value("epoch")}};
+        auto args = identity;
+        args.insert("source", "log");
+        args.insert("start", "oldest");
+        const auto result = host.call("novaterm_read_context", args);
+        QVERIFY(result.value("ok").toBool());
+        const auto fragments = result.value("data").toObject().value("fragments").toArray();
+        QVERIFY(!fragments.isEmpty());
+        QVERIFY(fragments.first().toObject().value("text").toString().startsWith("retained log"));
+        QCOMPARE(host.call("novaterm_read_context", identity).value("error").toObject().value("code").toString(),
+            QString("SESSION_NOT_AVAILABLE"));
+
+        f.service.directory().remove(&f.session);
+        QVERIFY(host.call("novaterm_list_sessions").value("data").toObject().value("sessions").toArray().isEmpty());
+        QCOMPARE(host.call("novaterm_read_context", args).value("error").toObject().value("code").toString(),
+            QString("SESSION_NOT_AVAILABLE"));
     }
     void otherSessionDefaultsPreserveActiveWork_data()
     {

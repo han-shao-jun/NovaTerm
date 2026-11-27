@@ -1,6 +1,6 @@
 # NovaTerm AI MCP 使用说明
 
-2026-10-30：当前二十工具。所有 AI 共用一套接入令牌和授权；首次启用自动建立统一接入。会话目录只列当前已连接且获准读取的会话；每个新就绪连接默认启用读取、文件传输、完整输入、托管提权和清空五项权限。同一连接内手动撤权不会被刷新恢复。保存目标目录/打开/查询/关闭四工具和对应界面已移除，手动保存会话入口保留。当前改动的验证结果以本轮记录为准，不沿用历史测试成绩。Windows/Linux安全本地读写均已实现，macOS文件后端仍未实现；托管提权适配器仍不可用。参数见[现行契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md)，历史成绩见[验收档案](architecture/stages/P8_AI_MCP_Interface/records/README.md)。
+2026-10-30：当前二十工具。所有 AI 共用一套接入令牌和授权；首次启用自动建立统一接入。会话目录列出获准读取的在线会话和仍保留缓存的断开会话；每个新就绪连接默认启用读取、文件传输、完整输入、托管提权和清空五项权限。同一连接内手动撤权不会被刷新恢复。保存目标目录/打开/查询/关闭四工具和对应界面已移除，手动保存会话入口保留。当前改动的验证结果以本轮记录为准，不沿用历史测试成绩。Windows/Linux安全本地读写均已实现，macOS文件后端仍未实现；托管提权适配器仍不可用。参数见[现行契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md)，历史成绩见[验收档案](architecture/stages/P8_AI_MCP_Interface/records/README.md)。
 
 NovaTerm 提供进程内 Streamable HTTP MCP 服务，可让支持 MCP 的 AI 客户端读取指定终端输出、
 搜索已读取的内容，并按统一授权操作当前交互终端。MCP 总开关默认关闭。
@@ -135,7 +135,7 @@ Windows/Linux支持安全本地读取和写入，macOS后端仍未实现。保�
    「完整的 JSON 配置」编辑器，并将唯一标题设为 `novaterm`。不要额外包裹
    `mcpServers` 或 `novaterm`；CC Switch 会用标题作为服务器 ID。
 
-只有当前已连接且获准读取的会话可见。MCP不自动启动NovaTerm或打开保存连接；请先使用手动会话入口建立连接。切换当前标签不会改变工具的目标，调用按 sessionId 和 epoch 定位。
+获准读取的会话在断开后仍可见，前提是标签页及终端缓存仍保留。MCP不自动启动NovaTerm或打开保存连接；请先使用手动会话入口建立连接。切换当前标签不会改变工具的目标，调用按 sessionId 和 epoch 定位。
 
 默认接入地址为 `http://127.0.0.1:38973/mcp`，应用重启后保持稳定；应用启动前
 可用环境变量 `NOVATERM_MCP_HTTP_PORT` 覆盖端口。端口占用会明确报错，不自动
@@ -176,7 +176,7 @@ http_headers = { Authorization = "Bearer <从 NovaTerm 导出的接入令牌>" }
 
 | 工具 | 用途 |
 | --- | --- |
-| `novaterm_list_sessions` | 列出当前已连接且统一接入获准读取的会话及身份 |
+| `novaterm_list_sessions` | 列出获准读取的会话及身份，`connected` 表示连接是否在线。断开且标签页仍保留时，可用 `read_context` 的 `source: "log"` 读取滚动日志 |
 | `novaterm_read_context` | 缺省读取屏幕/摘要；source=log 按精确位置读取保留的终端历史 |
 | `novaterm_search_context` | 搜索一次已返回的 capture，不搜索整个历史或执行正则 |
 | `novaterm_interact_terminal` | 按目标和动作直接准入；可选旧令牌绑定观察，并等待下一次有用反馈 |
