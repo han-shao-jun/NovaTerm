@@ -17,7 +17,6 @@
 #include <QWidget>
 #include <QtSerialPort>
 #include <algorithm>
-#include <vector>
 
 #ifdef Q_OS_WINDOWS
 
@@ -82,10 +81,8 @@ Q_SIGNALS:
     void disconnected(const QString &port);
 
 protected:
-#if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0))
+#ifdef Q_OS_WINDOWS
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
-#else
-    bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
 #endif
 
     /**
@@ -97,9 +94,8 @@ private:
     QStringList portsAvailable; // 当前可用串口列表
     QStringList portsUsing;     // 正在被使用的串口列表
 #ifdef Q_OS_WINDOWS
-    // RegisterDeviceNotification 返回的通知句柄；析构时必须逐个
-    // UnregisterDeviceNotification，否则每次构造泄漏一个注册。
-    std::vector<HDEVNOTIFY> m_deviceNotifiers;
+    // RegisterDeviceNotification 返回的串口通知句柄；析构时注销避免泄漏。
+    HDEVNOTIFY m_deviceNotifier = nullptr;
 #elif defined(Q_OS_LINUX)
     struct udev *m_udev = nullptr;
     struct udev_monitor *m_udevMonitor = nullptr;
