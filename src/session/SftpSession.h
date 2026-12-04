@@ -150,6 +150,7 @@ private:
         quint64 generation, quint64 requestId, SftpDirectoryResult);
     [[nodiscard]] static bool authorizedUploadOwners(const QVector<quint32>& owners);
     enum class AuthorizedPublication { Rejected, CreateNew, ReplaceExisting };
+    enum class UploadPublicationOutcome { Acknowledged, Refused, Unknown };
     [[nodiscard]] static AuthorizedPublication authorizedUploadPublication(
         bool overwrite, const sftp_attributes_struct* target, int lookupStatus,
         quint32 scopeOwner, bool hardlinkSupported, bool renameSupported, QString& error);
@@ -157,7 +158,7 @@ private:
         const std::shared_ptr<SftpFileUploadControl>& control,
         const std::function<void()>& ready,
         const std::function<bool()>& guard,
-        const std::function<int()>& publish,
+        const std::function<UploadPublicationOutcome()>& publish,
         const std::function<QString()>& cleanup, SftpFileUploadResult& result,
         bool consumesTemporary = false);
     static SftpFileUploadResult uploadAuthorizedFileWorker(

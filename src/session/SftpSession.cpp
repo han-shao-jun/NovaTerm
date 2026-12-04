@@ -1894,7 +1894,7 @@ void SftpSession::finalizeAuthorizedUpload(
     const std::shared_ptr<SftpFileUploadControl>& control,
     const std::function<void()>& ready,
     const std::function<bool()>& guard,
-    const std::function<int()>& publish,
+    const std::function<UploadPublicationOutcome()>& publish,
     const std::function<QString()>& cleanup, SftpFileUploadResult& result,
     bool consumesTemporary)
 {
@@ -1925,19 +1925,19 @@ void SftpSession::finalizeAuthorizedUpload(
         result.temporary = cleanup();
         return;
     }
-    const int outcome = publish(); // 0: acknowledged, 1: refusal, 2: unknown.
-    if (outcome == 0) {
+    const UploadPublicationOutcome outcome = publish();
+    if (outcome == UploadPublicationOutcome::Acknowledged) {
         result.published = true;
         result.publication = QStringLiteral("published");
-    } else if (outcome == 1) {
+    } else if (outcome == UploadPublicationOutcome::Refused) {
         result.errorCode = QStringLiteral("TRANSFER_PUBLICATION_REFUSED");
     } else {
         result.publication = QStringLiteral("unknown");
         result.errorCode = QStringLiteral("TRANSFER_PUBLICATION_UNKNOWN");
     }
-    // An acknowledged rename consumes the owned temporary name. Do not inspect
-    // or unlink that name afterwards: another entry may already occupy it.
-    result.temporary = outcome == 0 && consumesTemporary
+    // 已确认的 rename 会消费受控临时文件名，此后不得再检查或 unlink 该名称：
+    // 另一条目可能已占用同名路径。
+    result.temporary = outcome == UploadPublicationOutcome::Acknowledged && consumesTemporary
         ? QStringLiteral("removed") : cleanup();
 }
 
@@ -2176,13 +2176,14 @@ SftpFileUploadResult SftpSession::uploadAuthorizedFileWorkerImpl(
                 ? sftp_rename(sftp, temporary.constData(), target.constData())
                 : sftp_hardlink(sftp, temporary.constData(), target.constData());
             if (code == SSH_OK)
-                return 0;
+                return UploadPublicationOutcome::Acknowledged;
             const int status = sftp_get_error(sftp);
             const bool refusal = status == SSH_FX_NO_SUCH_FILE
                 || status == SSH_FX_PERMISSION_DENIED || status == SSH_FX_OP_UNSUPPORTED
                 || status == SSH_FX_FILE_ALREADY_EXISTS || status == SSH_FX_WRITE_PROTECT
                 || status == SSH_FX_NO_SUCH_PATH;
-            return refusal ? 1 : 2;
+            return refusal ? UploadPublicationOutcome::Refused
+                           : UploadPublicationOutcome::Unknown;
         }, cleanup, result, replaceExisting);
     return result;
 }
@@ -2300,9 +2301,9 @@ SftpFileUploadResult SftpSession::copyAuthorizedDownload(
             auto published = local->publish();
             if (const auto* error = std::get_if<FileIoError>(&published)) {
                 publicationError = localFileTransferErrorCode(*error);
-                return 1;
+                return UploadPublicationOutcome::Refused;
             }
-            return 0;
+            return UploadPublicationOutcome::Acknowledged;
         }, cleanup, result);
     if (!result.published) {
         if (!blockedCode.isEmpty()) result.errorCode = blockedCode;

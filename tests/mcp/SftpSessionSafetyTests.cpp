@@ -90,9 +90,11 @@ public:
         return SftpSession::authorizedUploadOwners(owners);
     }
 
+    using PublicationOutcome = SftpSession::UploadPublicationOutcome;
+
     static void finalizeFile(const std::shared_ptr<SftpFileUploadControl>& control,
         const std::function<void()>& ready, const std::function<bool()>& guard,
-        const std::function<int()>& publish, const std::function<QString()>& cleanup,
+        const std::function<PublicationOutcome()>& publish, const std::function<QString()>& cleanup,
         SftpFileUploadResult& result, bool consumesTemporary = false)
     {
         SftpSession::finalizeAuthorizedUpload(control, ready, guard, publish, cleanup, result, consumesTemporary);
@@ -232,23 +234,27 @@ private slots:
 
     void authorizedRenameConsumesTemporaryOnlyWhenAcknowledged_data()
     {
+        using Outcome = SftpSessionSafetyTestAccess::PublicationOutcome;
         QTest::addColumn<int>("outcome"); QTest::addColumn<QString>("publication");
-        QTest::newRow("acknowledged") << 0 << QStringLiteral("published");
-        QTest::newRow("refused") << 1 << QStringLiteral("not_started");
-        QTest::newRow("lost-ack") << 2 << QStringLiteral("unknown");
+        QTest::newRow("acknowledged") << int(Outcome::Acknowledged) << QStringLiteral("published");
+        QTest::newRow("refused") << int(Outcome::Refused) << QStringLiteral("not_started");
+        QTest::newRow("lost-ack") << int(Outcome::Unknown) << QStringLiteral("unknown");
     }
 
     void authorizedRenameConsumesTemporaryOnlyWhenAcknowledged()
     {
+        using Outcome = SftpSessionSafetyTestAccess::PublicationOutcome;
         QFETCH(int, outcome); QFETCH(QString, publication);
+        const auto typedOutcome = static_cast<Outcome>(outcome);
+        const bool acknowledged = typedOutcome == Outcome::Acknowledged;
         auto control = std::make_shared<SftpFileUploadControl>();
         SftpFileUploadResult result; int cleanups = 0;
         SftpSessionSafetyTestAccess::finalizeFile(control, [&] { control->approve(true); },
-            [] { return true; }, [&] { return outcome; },
+            [] { return true; }, [&] { return typedOutcome; },
             [&] { ++cleanups; return QStringLiteral("retained"); }, result, true);
-        QCOMPARE(result.published, outcome == 0); QCOMPARE(result.publication, publication);
-        QCOMPARE(result.temporary, outcome == 0 ? QStringLiteral("removed") : QStringLiteral("retained"));
-        QCOMPARE(cleanups, outcome == 0 ? 0 : 1);
+        QCOMPARE(result.published, acknowledged); QCOMPARE(result.publication, publication);
+        QCOMPARE(result.temporary, acknowledged ? QStringLiteral("removed") : QStringLiteral("retained"));
+        QCOMPARE(cleanups, acknowledged ? 0 : 1);
     }
 
     void authorizedDownloadQueueSharesWorkerAndCancellation()
@@ -619,40 +625,44 @@ private slots:
 
     void authorizedPublicationPreservesActualOutcome_data()
     {
+        using Outcome = SftpSessionSafetyTestAccess::PublicationOutcome;
         QTest::addColumn<int>("outcome");
         QTest::addColumn<QString>("publication");
-        QTest::newRow("success") << 0 << QStringLiteral("published");
-        QTest::newRow("server-refusal") << 1 << QStringLiteral("not_started");
-        QTest::newRow("lost-ack") << 2 << QStringLiteral("unknown");
+        QTest::newRow("success") << int(Outcome::Acknowledged) << QStringLiteral("published");
+        QTest::newRow("server-refusal") << int(Outcome::Refused) << QStringLiteral("not_started");
+        QTest::newRow("lost-ack") << int(Outcome::Unknown) << QStringLiteral("unknown");
     }
 
     void authorizedPublicationPreservesActualOutcome()
     {
+        using Outcome = SftpSessionSafetyTestAccess::PublicationOutcome;
         QFETCH(int, outcome);
         QFETCH(QString, publication);
+        const auto typedOutcome = static_cast<Outcome>(outcome);
         auto control = std::make_shared<SftpFileUploadControl>();
         SftpFileUploadResult result;
         int links = 0;
         bool cancelRejected = false;
         SftpSessionSafetyTestAccess::finalizeFile(control,
             [&] { control->approve(true); }, [] { return true; },
-            [&] { ++links; cancelRejected = !control->cancel(); return outcome; },
+            [&] { ++links; cancelRejected = !control->cancel(); return typedOutcome; },
             [] { return QStringLiteral("retained"); }, result);
         QCOMPARE(links, 1);
         QVERIFY(cancelRejected);
         QCOMPARE(result.publication, publication);
-        QCOMPARE(result.published, outcome == 0);
+        QCOMPARE(result.published, typedOutcome == Outcome::Acknowledged);
         QCOMPARE(result.temporary, QStringLiteral("retained"));
     }
 
     void authorizationRevocationWinsBeforePublication()
     {
+        using Outcome = SftpSessionSafetyTestAccess::PublicationOutcome;
         auto control = std::make_shared<SftpFileUploadControl>();
         SftpFileUploadResult result;
         int links = 0;
         SftpSessionSafetyTestAccess::finalizeFile(control,
             [&] { control->cancel(); control->approve(true); },
-            [] { return true; }, [&] { ++links; return 0; },
+            [] { return true; }, [&] { ++links; return Outcome::Acknowledged; },
             [] { return QStringLiteral("removed"); }, result);
         QCOMPARE(links, 0);
         QCOMPARE(result.publication, QStringLiteral("not_started"));
