@@ -400,6 +400,12 @@ Claude Code 等程序的历史不进回滚区、滚轮也无法上报。本机 1
 系统版 34/200 行到达，随包版 200/200；`bundledConPtyIsPreferredAndForwardsTuiModes` 验证模式透传。
 随包后 `latestResizeWins` 由失败变为通过；两项句柄计数用例仍失败（结束句柄低于基线），
 随包 ConPTY 是否消除步骤 6 的句柄问题未单独排查。
+2026-12-05 本机 Windows 19045 实机（0.2.166 构建，本地 PowerShell 会话中运行 Claude Code 2.1.336）：
+伪控制台进程为 exe 同目录的 `OpenConsole.exe`；全屏模式下滚轮可回看对话、右侧滑块占满轨道
+（备用屏无量程，见 `alternateScreenHasNoScrollRange`）；经典渲染器（`/tui default`）下内容进入
+NovaTerm 回滚区，拖动滚动条可回到欢迎框；退出后主屏历史保留。
+未验证：arm64、安装包。实机 NovaTerm 从 Claude 会话内启动，继承了 `CLAUDE_CODE_*` 变量，
+不影响滚动结论。
 
 2026-10-19 ConPTY 句柄专项：独立工具增加类型/PID/存活状态诊断、管道对照、
 关闭顺序和等待参数；诊断 NT API 仅用于手工复现，不进入生产。
