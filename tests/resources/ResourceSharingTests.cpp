@@ -190,6 +190,23 @@ private slots:
         resources.resolveEvidence(created->reference.evidenceId, {"local", 7}, 16, [&](auto result) { resolved = std::move(result); });
         QTRY_VERIFY(resolved); QVERIFY(resolved->error != E::Error::None); QVERIFY(resolved->bytes.isEmpty());
     }
+    void completedSearchReleasesOperationState() {
+        // 回归：准入函数曾按 shared_ptr 捕获搜索状态并被存回该状态，形成
+        // 引用环；每次搜索都泄漏状态及其 done / 上游准入回调。
+        Resources::ResourceSharingService resources([](const QString&) { return quint64(7); });
+        const R::HistoryCaptureId capture{QUuid::createUuid()}; resources.setHistorySource(source(capture));
+        auto doneToken = std::make_shared<int>(0); auto admittedToken = std::make_shared<int>(0);
+        const std::weak_ptr<int> doneWeak = doneToken, admittedWeak = admittedToken;
+        R::HistorySearchRequest query; query.captureId = capture; query.query = "error";
+        query.admitted = [admittedToken] { return true; };
+        std::optional<Resources::EvidenceSearchPage> result;
+        resources.searchAsync(std::move(query), {"local", 7},
+            [&result, doneToken](auto value) { result = std::move(value); });
+        doneToken.reset(); admittedToken.reset();
+        QTRY_VERIFY(result); QVERIFY2(result->page.error.isEmpty(), qPrintable(result->page.error));
+        QVERIFY(result->page.nextCursor.isEmpty());
+        QTRY_VERIFY(doneWeak.expired()); QTRY_VERIFY(admittedWeak.expired());
+    }
     void evidenceUsesTheSourceGeneration() {
         Resources::ResourceSharingService resources([](const QString&) { return quint64(7); });
         const R::HistoryCaptureId capture{QUuid::createUuid()}; auto port = source(capture);

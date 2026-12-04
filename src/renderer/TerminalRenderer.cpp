@@ -1886,7 +1886,10 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
 
     _pendingLinkClick = false;
     _pendingLinkUrl.clear();
+    // 链接命中只针对实时屏幕：回看历史时 widgetToScreenCell 得到的行号
+    // 对应的是实时屏幕行而非用户所见的历史行，会打开看不见的链接。
     if (event->button() == Qt::LeftButton
+        && _scrollLine == 0
         && _core->mouseTrackingMode() == NovaTerm::MouseTrackingMode::None
         && !event->modifiers().testFlag(Qt::ShiftModifier)
         && event->modifiers().testFlag(Qt::ControlModifier)) {

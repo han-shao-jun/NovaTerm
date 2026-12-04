@@ -63,6 +63,12 @@ public:
                                  const QPoint& cell) {
         return renderer.networkLinkAt(cell);
     }
+    static QString pendingLinkUrl(const TerminalRenderer& renderer) {
+        return renderer._pendingLinkUrl;
+    }
+    static qreal cellHeight(const TerminalRenderer& renderer) {
+        return renderer._cellHeight;
+    }
     static QVector<int> highlight(TerminalRenderer& renderer, const NovaTerm::RendererSnapshot& snapshot) {
         return renderer.rowHighlightRoles(0, snapshot);
     }
@@ -258,6 +264,7 @@ private slots:
     void mouseSelectionUsesFractionalPointerCoordinates();
     void terminalKeyboardInputClearsMouseSelection();
     void networkLinkHitTestMapsUtf16OffsetsToTerminalColumns();
+    void ctrlClickInHistoryDoesNotHitLiveScreenLink();
     void alternateScreenChangeClearsMouseSelection();
     void vtMouseTrackingRetainsCtrlLinkMouseEvents();
     void vtMouseTrackingClaimsLeftButtonGesture();
@@ -2231,6 +2238,36 @@ void RendererP3Tests::networkLinkHitTestMapsUtf16OffsetsToTerminalColumns()
 
     QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, QPoint(8, 0)),
              QStringLiteral("https://example.com"));
+}
+
+// 回归：链接命中按实时屏幕行取内容。回看历史时同一控件行显示的是历史，
+// 若仍按实时行命中，Ctrl+点击会打开用户看不见的链接。
+void RendererP3Tests::ctrlClickInHistoryDoesNotHitLiveScreenLink()
+{
+    TerminalCore core(80, 6);
+    TerminalRenderer renderer(&core);
+    QByteArray input;
+    for (int i = 0; i < 100; ++i)
+        input += QByteArrayLiteral("history\r\n");
+    for (int i = 0; i < 6; ++i)
+        input += QByteArrayLiteral("https://example.com\r\n");
+    QVERIFY(core.writeInput(input).fullyAccepted());
+    QVERIFY(core.waitForIdle(1000));
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.historyDisplayRowCount() > 0, 2000);
+
+    const QPoint cell(8, 0);
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, cell),
+             QStringLiteral("https://example.com"));
+    const QPoint position(
+        qRound(cell.x() * TerminalRendererTestAccess::cellWidth(renderer)
+               + TerminalRendererTestAccess::cellWidth(renderer) / 2),
+        qRound(TerminalRendererTestAccess::cellHeight(renderer) / 2));
+
+    // 滚到只有 "history" 的区域后只发 press：release 会真的打开链接。
+    renderer.scrollLines(20);
+    QVERIFY(renderer.scrollOffset() >= 20);
+    QTest::mousePress(&renderer, Qt::LeftButton, Qt::ControlModifier, position);
+    QVERIFY(TerminalRendererTestAccess::pendingLinkUrl(renderer).isEmpty());
 }
 
 void RendererP3Tests::alternateScreenChangeClearsMouseSelection()

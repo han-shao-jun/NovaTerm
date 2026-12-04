@@ -259,11 +259,14 @@ void ResourceSharingService::searchAsync(R::HistorySearchRequest request, R::Res
 
     const QPointer<ResourceSharingService> self(this);
     const quint64 accessVersion = grant ? grant->accessVersion : 0;
-    request.admitted = [self, state, accessVersion, upstream = std::move(request.admitted)] {
-        if (!self || !self->_impl->valid(state->context)) {
+    // 准入函数会被存回 state->admitted，因此只能按值捕获所需字段；若捕获
+    // state 本身，state 持有函数、函数又持有 state，构成永不释放的引用环。
+    request.admitted = [self, context, capture = request.captureId, generation, accessVersion,
+                        upstream = std::move(request.admitted)] {
+        if (!self || !self->_impl->valid(context)) {
             return false;
         }
-        const auto current = self->authorize(state->context, state->capture, state->generation);
+        const auto current = self->authorize(context, capture, generation);
         return current && current->accessVersion == accessVersion && (!upstream || upstream());
     };
     state->admitted = request.admitted;
