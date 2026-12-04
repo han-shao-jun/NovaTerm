@@ -203,7 +203,9 @@ Result<ContextSummary> ReadUseCaseAdapter::readContext(const ContextQuery& query
     const auto observed = _ports.observation->read(request, *entry);
     if (observed.status != ObservationRead::Status::Ok) {
         const auto delay = observed.status == ObservationRead::Status::Busy ? 250 : 50;
-        return Error{ErrorCode::Busy, QStringLiteral("BUSY"), RetryHint{true, std::chrono::milliseconds(delay)}};
+        return Error{ErrorCode::Busy, observed.status == ObservationRead::Status::BusyShort
+                ? QString::fromLatin1(SnapshotNotReadyMessage) : QStringLiteral("BUSY"),
+            RetryHint{true, std::chrono::milliseconds(delay)}};
     }
     ContextSummary summary;
     summary.capture = CaptureId{observed.captureId};
@@ -212,6 +214,9 @@ Result<ContextSummary> ReadUseCaseAdapter::readContext(const ContextQuery& query
     summary.capturedAt = observed.capturedAt;
     summary.title = observed.title;
     summary.sourceTruncated = observed.sourceTruncated;
+    if (const auto status = recentOutputStatus(observed.historyStatus))
+        summary.recentOutputStatus = QString::fromLatin1(status);
+    summary.viewportPrefixMissing = observed.viewportPrefixMissing;
     summary.outputTruncated = observed.outputTruncated;
     summary.resetRequired = observed.resetRequired;
     summary.alternateScreen = observed.alternateScreen;
@@ -300,7 +305,7 @@ Result<QJsonObject> ReadUseCaseAdapter::readContext(const SessionDirectory::Entr
     QJsonArray screen, recent;
     for (const auto& line : observed.viewport) screen.append(QJsonObject{{"text", line}});
     for (const auto& line : observed.recent) recent.append(QJsonObject{{"text", line}});
-    return QJsonObject{{"instanceId", _ports.instance}, {"sessionId", entry.id},
+    QJsonObject data{{"instanceId", _ports.instance}, {"sessionId", entry.id},
         {"epoch", entry.epoch}, {"revision", QString::number(observed.revision)},
         {"captureId", observed.capture.str()}, {"capturedAt", observed.capturedAt},
         {"state", SessionDirectory::stateName(entry.state)},
@@ -312,6 +317,11 @@ Result<QJsonObject> ReadUseCaseAdapter::readContext(const SessionDirectory::Entr
         {"sourceTruncated", observed.sourceTruncated}, {"outputTruncated", observed.outputTruncated},
         {"resetRequired", observed.resetRequired},
         {"suppressedDuplicates", QString::number(observed.suppressedDuplicates)}, {"nextToken", next}};
+    if (!observed.recentOutputStatus.isEmpty())
+        data.insert("recentOutputStatus", observed.recentOutputStatus);
+    if (observed.viewportPrefixMissing)
+        data.insert("viewportPrefixMissing", true);
+    return data;
 }
 
 

@@ -72,6 +72,35 @@ class CodexPermissionHookTest(unittest.TestCase):
         self.assertIn("hookSpecificOutput", self.call(request("ctest --output-on-failure"), *options))
         self.assertEqual(self.call(request("ctest --output-on-failure -V"), *options), {})
 
+    def test_single_text_line_uses_the_same_allowlist(self):
+        for tool in (INTERACT, START_TASK):
+            with self.subTest(tool=tool):
+                payload = request(tool=tool)
+                text = {"type": "text", "text": "pwd"}
+                ending = {"type": "line_ending"}
+                payload["tool_input"]["actions"] = [text, ending]
+                self.assertIn("hookSpecificOutput", self.call(payload))
+                for actions in ([ending, text], [text], [text, ending, ending],
+                                [{"type": "paste", "text": "pwd"}, ending],
+                                [{"type": "text", "text": "pwd && whoami"}, ending]):
+                    payload["tool_input"]["actions"] = actions
+                    self.assertEqual(self.call(payload), {})
+                payload["tool_input"]["actions"] = [text, ending]
+                del payload["tool_input"]["relaxedAdmission"]
+                self.assertEqual(self.call(payload), {})
+
+    def test_all_commands_can_be_enabled_for_relaxed_calls(self):
+        options = ("--allow-all-commands",)
+        payload = request("printf ready")
+        self.assertIn("hookSpecificOutput", self.call(payload, *options))
+        payload["tool_input"]["actions"] = [{"type": "text", "text": "printf ready"},
+                                            {"type": "line_ending"}]
+        self.assertIn("hookSpecificOutput", self.call(payload, *options))
+        payload["tool_input"]["relaxedAdmission"] = False
+        self.assertEqual(self.call(payload, *options), {})
+        self.assertEqual(self.call(request("pwd\nwhoami"), *options), {})
+        self.assertEqual(self.call(request(""), *options), {})
+
 
 if __name__ == "__main__":
     unittest.main()

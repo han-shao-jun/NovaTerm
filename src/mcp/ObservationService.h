@@ -24,6 +24,11 @@
 
 namespace NovaTerm::Mcp {
 
+inline constexpr char SnapshotNotReadyMessage[] = "Snapshot is being prepared.";
+
+/** @brief 只有历史不完整时才提供线上的状态值。 */
+[[nodiscard]] const char* recentOutputStatus(HistoryReadStatus status);
+
 /** @brief 读取投影的一行文本；预算裁剪在行级或 UTF-8 边界上发生。 */
 struct ObservationLine
 {
@@ -70,6 +75,8 @@ struct ObservationRead
     bool outputTruncated{false};
     bool resetRequired{false};
     bool alternateScreen{false};
+    bool viewportPrefixMissing{false};
+    HistoryReadStatus historyStatus{HistoryReadStatus::Found};
     bool historyMayPrecedeEpoch{true};
     QString title;
     int cursorRow{0};
@@ -98,15 +105,8 @@ public:
     /** @brief 兼容 read_context 的读取/投影/capture 用例。 */
     [[nodiscard]] ObservationRead read(const ObservationReadRequest& request,
         const SessionDirectory::Entry& entry);
-
-    /**
-     * @brief 在已授权的有界 capture 上搜索。
-     *
-     * 校验与中断语义由调用方处理；匹配算法见 `application/CaptureSearch`。
-     */
-    [[nodiscard]] CaptureSearchResult search(const CaptureRecord& capture,
-        const QString& query, bool caseSensitive, const QString& scope, int limit,
-        const std::function<bool()>& stop = {}) const;
+    [[nodiscard]] std::shared_ptr<const PublishedTerminalState> screen(
+        const SessionDirectory::Entry& entry, quint64 cacheGeneration);
 
     [[nodiscard]] CaptureStore& captures() noexcept { return _captures; }
     [[nodiscard]] const CaptureStore& captures() const noexcept { return _captures; }
@@ -128,6 +128,7 @@ public:
 
 private:
     SnapshotStore<Snapshot> _snapshots;
+    SnapshotStore<PublishedTerminalState> _screens;
     CaptureStore _captures;
     std::function<qint64()> _clock;
     std::function<qint64()> _wallClock;

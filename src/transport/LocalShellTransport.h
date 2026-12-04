@@ -80,10 +80,6 @@ signals:
     void lifecycleStateChanged(LocalShellTransport::LifecycleState state);
 
 private:
-    QString _shellProgram;
-    QStringList _shellArgs;
-    QString _workingDir;
-    QStringList _environment;
     QString _errorString;
     bool _connected{false};
     std::atomic<bool> _readPaused{false};

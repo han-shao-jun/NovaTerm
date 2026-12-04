@@ -91,6 +91,8 @@ public:
         template<class Request> const Request* get() const { return std::get_if<Request>(&call); }
         const ToolRequest& terminalRequest() const { return std::get<ToolRequest>(call); }
         qint64 deadline{0}, created{0};
+        qint64 snapshotDeadline{0};
+        quint64 snapshotGeneration{0};
         std::optional<Capabilities::InvocationContext> invocation;
         std::optional<Capabilities::InvocationLease> lease;
         std::shared_ptr<std::atomic<bool>> cancelled{std::make_shared<std::atomic<bool>>(false)};
@@ -99,17 +101,29 @@ public:
         const auto found = requests.find(key);
         return found == requests.end() ? nullptr : found->second.get();
     }
-    static std::optional<SessionReference> referenceOf(const PendingRequest& pending) {
-        return std::visit([](const auto& request) -> std::optional<SessionReference> {
-            using T = std::decay_t<decltype(request)>;
-            if constexpr (std::is_same_v<T, ToolRequest>) return sessionReference(request);
-            else if constexpr (std::is_same_v<T, WaitTextRequest> || std::is_same_v<T, ClearRequest>)
-                return SessionReference{request.session, request.epoch};
-            else if constexpr (std::is_same_v<T, TerminalTaskRequest>)
-                return std::visit([](const auto& task) { return SessionReference{task.session, task.epoch}; }, request);
-            // 文件传输和历史读取使用各自的资源绑定与授权。
-            else return std::nullopt;
-        }, pending.call);
+    static std::optional<SessionReference> referenceOf(const PendingRequest& pending)
+    {
+        if (const auto* tool = std::get_if<ToolRequest>(&pending.call)) {
+            return sessionReference(*tool);
+        }
+        if (const auto* waitText = std::get_if<WaitTextRequest>(&pending.call)) {
+            return SessionReference{waitText->session, waitText->epoch};
+        }
+        if (const auto* clear = std::get_if<ClearRequest>(&pending.call)) {
+            return SessionReference{clear->session, clear->epoch};
+        }
+        if (const auto* task = std::get_if<TerminalTaskRequest>(&pending.call)) {
+            if (const auto* start = std::get_if<StartTerminalTaskRequest>(task)) {
+                return SessionReference{start->session, start->epoch};
+            }
+            if (const auto* query = std::get_if<QueryTerminalTaskRequest>(task)) {
+                return SessionReference{query->session, query->epoch};
+            }
+            const auto& stop = std::get<StopTerminalTaskRequest>(*task);
+            return SessionReference{stop.session, stop.epoch};
+        }
+        // 文件传输和历史读取使用各自的资源绑定与授权。
+        return std::nullopt;
     }
 
     std::unique_ptr<PendingRequest> takeRequest(const QString& key) {
@@ -333,16 +347,18 @@ public:
         pending->invocation = connection->capabilities->context(std::move(resource),
             version, Capabilities::OperationId{newId()},
             Capabilities::Clock::now() + std::chrono::milliseconds(pending->deadline - clock.elapsed()));
-        const auto needsInputGuard = [](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, StartTerminalTaskRequest>
-                || std::is_same_v<T, InteractTerminalRequest> || std::is_same_v<T, RequestElevationRequest>)
-                return value.inputToken.isEmpty();
-            else return false;
-        };
-        const auto* terminalCall = pending->get<ToolRequest>();
-        const bool directInput = taskCall ? std::visit(needsInputGuard, *taskCall)
-            : terminalCall && std::visit(needsInputGuard, *terminalCall);
+        bool directInput = false;
+        if (taskCall) {
+            if (const auto* start = std::get_if<StartTerminalTaskRequest>(taskCall)) {
+                directInput = start->inputToken.isEmpty();
+            }
+        } else if (const auto* terminalCall = pending->get<ToolRequest>()) {
+            if (const auto* interact = std::get_if<InteractTerminalRequest>(terminalCall)) {
+                directInput = interact->inputToken.isEmpty();
+            } else if (const auto* elevation = std::get_if<RequestElevationRequest>(terminalCall)) {
+                directInput = elevation->inputToken.isEmpty();
+            }
+        }
         if (directInput) {
             const auto reference = referenceOf(*pending);
             if (!reference) { send(connectionId, id, error("SESSION_NOT_AVAILABLE")); return; }
@@ -425,6 +441,25 @@ public:
     {
         if (auto owned = takeRequest(key))
             finishRequest(std::move(owned), std::move(payload), true);
+    }
+    void completeObservationRead(const QString& key, QJsonObject payload)
+    {
+        const auto* pending = findRequest(key);
+        if (!pending) return;
+        const auto failure = payload.value("error").toObject();
+        const auto remaining = pending->snapshotDeadline - clock.elapsed();
+        if (remaining <= 0 || failure.value("code") != "BUSY"
+            || failure.value("message") != QLatin1String(SnapshotNotReadyMessage)) {
+            complete(key, std::move(payload));
+            return;
+        }
+        // 只重试已受理的只读采样。取消或断流后不再重入业务入口。
+        const auto cancelled = pending->cancelled;
+        const auto delay = std::min(std::chrono::milliseconds{remaining}, Budget::SnapshotRetryInterval);
+        QTimer::singleShot(delay, q, [this, key, cancelled] {
+            if (auto* current = findRequest(key); current && current->cancelled == cancelled && !*cancelled)
+                execute(current);
+        });
     }
     void cancel(const QString& key, QJsonObject payload, bool reply)
     {
@@ -643,6 +678,18 @@ public:
             complete(key, error("STALE_SESSION_EPOCH"));
             return;
         }
+        const bool liveRead = readRequest && !readsLog && !readRequest->expandToken;
+        if (liveRead) {
+            const auto generation = entry->session->core()->cacheGeneration();
+            if (pending->snapshotDeadline == 0) {
+                pending->snapshotDeadline = std::min<qint64>(pending->deadline,
+                    clock.elapsed() + Budget::SnapshotReadinessBudget.count());
+                pending->snapshotGeneration = generation;
+            } else if (generation != pending->snapshotGeneration) {
+                complete(key, error("CURSOR_STALE"));
+                return;
+            }
+        }
         if (pending->get<WaitTextRequest>() || pending->get<TerminalTaskRequest>()) {
             if (!admit(pending)) return;
             const QPointer<Service> guard(q);
@@ -673,13 +720,14 @@ public:
             usesObservation = terminal->ownsCapture(connection.client, search->capture.str());
         }
         if (usesObservation) {
-            if (!admit(pending)) return;
+            if (!pending->lease && !admit(pending)) return;
             const QPointer<Service> guard(q);
             const auto request = pending->terminalRequest();
             terminal->call(connection.client, key, request,
-                [this, guard, key](QJsonObject value) {
-                    if (guard)
-                        complete(key, std::move(value));
+                [this, guard, key, liveRead](QJsonObject value) {
+                    if (!guard) return;
+                    if (liveRead) completeObservationRead(key, std::move(value));
+                    else complete(key, std::move(value));
                 }, connection.key, *pending->invocation, InputReplayPolicy::Allow, {}, pending->receiptInputToken);
             return;
         }
@@ -725,7 +773,7 @@ public:
         const ReadUseCaseAdapter reads{{&access, &sessions, &observation, instance},
             capabilityDispatcher, *pending->invocation};
         const auto result = reads.readContext(entry, pending->connection, connection.key, request);
-        if (isError(result)) { complete(key, ToolCodec::encodeFailure(*errorIfAny(result))); return; }
+        if (isError(result)) { completeObservationRead(key, ToolCodec::encodeFailure(*errorIfAny(result))); return; }
         complete(key, success(std::get<QJsonObject>(result)));
     }
 

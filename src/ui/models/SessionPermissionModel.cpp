@@ -20,10 +20,7 @@ std::optional<NovaTerm::Mcp::PermissionKind> SessionPermissionModel::permissionF
 
 bool SessionPermissionModel::isPermissionColumn(int column)
 {
-    return column == index(Column::ReadOutput)
-        || column == index(Column::FileTransfer)
-        || column == index(Column::TerminalInput) || column == index(Column::Elevation)
-        || column == index(Column::ClearTerminal) || column == index(Column::RelaxedPermissions);
+    return permissionForColumn(column).has_value();
 }
 
 void SessionPermissionModel::rebuild(QVector<SessionPermissionRow> rows,

@@ -146,7 +146,7 @@ const QJsonArray& ToolCodec::catalog()
     interaction.insert("replyToExecutionId", stringSchema(64));
     interaction.insert("requireVerifiedReady", QJsonObject{{"type", "boolean"}});
     interaction.insert("relaxedAdmission", QJsonObject{{"type", "boolean"},
-        {"description", "Require current relaxed permission. Use true only with a single type=command action after list_sessions reports relaxedPermissions=true. Omit for text+line_ending and terminal replies."}});
+        {"description", "After list_sessions reports relaxedPermissions=true, set true for one fresh command or one nonempty text action followed by line_ending. Requires current relaxed permission. Omit for terminal replies and other input."}});
     QJsonArray actionVariants;
     const auto action = [&](const char* kind, QJsonObject fields, QJsonArray required) {
         fields.insert("type", QJsonObject{{"type", "string"}, {"const", kind}, {"maxLength", 16}});
@@ -264,6 +264,8 @@ const QJsonArray& ToolCodec::catalog()
         {"revision", decimal}, {"captureId", text}, {"capturedAt", text}, {"state", state}, {"transport", transport},
         {"title", text}, {"alternateScreen", boolean}, {"cursor", object({{"row", unsignedInteger}, {"column", unsignedInteger}})},
         {"viewport", array(openObject)}, {"recentOutput", array(openObject)},
+        {"recentOutputStatus", enumeration({"pending", "busy", "unavailable"})},
+        {"viewportPrefixMissing", boolean},
         {"coverage", enumeration({"bounded_summary"})}, {"historyMayPrecedeEpoch", boolean},
         {"sourceTruncated", boolean}, {"outputTruncated", boolean}, {"resetRequired", boolean},
         {"suppressedDuplicates", decimal}, {"nextToken", nullableText}, {"inputToken", nullableText},
@@ -611,10 +613,10 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
         const auto actions = terminalActions(arguments.value("actions").toArray());
         const auto invalid = validateTerminalActions(actions);
         if (!invalid.isEmpty()) return invalid;
-        if (arguments.value("relaxedAdmission").toBool()
-            && (actions.size() != 1 || !std::holds_alternative<CommandAction>(actions.front())
-                || arguments.contains("replyToExecutionId")))
-            return "relaxedAdmission requires one command and cannot reply to running input.";
+        if (arguments.value("relaxedAdmission").toBool()) {
+            const auto relaxed = validateRelaxedTerminalActions(actions, arguments.contains("replyToExecutionId"));
+            if (!relaxed.isEmpty()) return relaxed;
+        }
         if (name == "novaterm_start_task" && std::any_of(actions.begin(), actions.end(), [](const auto& action) {
             return std::holds_alternative<ReleaseAction>(action);
         })) return "Task start requires input, not release.";

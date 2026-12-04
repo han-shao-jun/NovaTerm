@@ -34,16 +34,39 @@ enum class EntryKind { Mcp };
 enum class ResourceKind { Directory, Session, HistoryCapture, ImportedFile };
 enum class ImplementationStatus { Implemented, Planned };
 enum class Policy { DirectoryRead, ReadOutput, FullInput, Elevation, HistoryRead, ClearTerminal, FileTransfer };
-struct DirectoryBinding {};
+struct DirectoryBinding {
+    friend bool operator==(const DirectoryBinding&, const DirectoryBinding&) noexcept { return true; }
+};
 struct SessionBinding {
     SessionId session;
     AttachmentId attachment;
     Epoch epoch;
     quint64 connectionGeneration{0};
     std::optional<QString> targetFingerprint;
+    friend bool operator==(const SessionBinding& a, const SessionBinding& b) noexcept
+    {
+        return a.session == b.session && a.attachment == b.attachment
+            && a.epoch == b.epoch && a.connectionGeneration == b.connectionGeneration
+            && a.targetFingerprint == b.targetFingerprint;
+    }
 };
-struct HistoryCaptureBinding { ResourceId id; quint64 generation{0}; };
-struct ImportedFileBinding { ResourceId id; QString contentHash; quint64 size{0}; };
+struct HistoryCaptureBinding {
+    ResourceId id;
+    quint64 generation{0};
+    friend bool operator==(const HistoryCaptureBinding& a, const HistoryCaptureBinding& b) noexcept
+    {
+        return a.id == b.id && a.generation == b.generation;
+    }
+};
+struct ImportedFileBinding {
+    ResourceId id;
+    QString contentHash;
+    quint64 size{0};
+    friend bool operator==(const ImportedFileBinding& a, const ImportedFileBinding& b) noexcept
+    {
+        return a.id == b.id && a.contentHash == b.contentHash && a.size == b.size;
+    }
+};
 using ResourceBinding = std::variant<DirectoryBinding, SessionBinding, HistoryCaptureBinding,
     ImportedFileBinding>;
 ResourceKind resourceKind(const ResourceBinding& binding);

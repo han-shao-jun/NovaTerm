@@ -53,7 +53,6 @@ size_t qHash(const StrongId<Tag>& id, size_t seed = 0) noexcept
 }
 
 struct ClientIdTag;
-struct PeerIdTag;
 struct RequestIdTag;
 struct TaskIdTag;
 struct SessionIdTag;
@@ -64,7 +63,6 @@ struct CaptureIdTag;
 struct ExecutionIdTag;
 
 using ClientId = StrongId<ClientIdTag>;
-using PeerId = StrongId<PeerIdTag>;
 using RequestId = StrongId<RequestIdTag>;
 using TaskId = StrongId<TaskIdTag>;
 using SessionId = StrongId<SessionIdTag>;
@@ -109,18 +107,10 @@ private:
 struct GrantRevisionTag;
 struct ClientAccessVersionTag;
 struct GenerationTag;
-struct ModelRevisionTag;
-struct EventRevisionTag;
-struct InputRevisionTag;
-struct PromptRevisionTag;
 
 using GrantRevision = Revision<GrantRevisionTag>;
 using ClientAccessVersion = Revision<ClientAccessVersionTag>;
 using Generation = Revision<GenerationTag>;
-using ModelRevision = Revision<ModelRevisionTag>;
-using EventRevision = Revision<EventRevisionTag>;
-using InputRevision = Revision<InputRevisionTag>;
-using PromptRevision = Revision<PromptRevisionTag>;
 
 /** @brief 是否为规范的无花括号 UUID 文本。 */
 [[nodiscard]] bool isCanonicalUuid(const QString& text);

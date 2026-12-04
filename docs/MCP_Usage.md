@@ -23,13 +23,18 @@ AI 从 `novaterm_list_sessions` 的 `permissions.relaxedPermissions` 读取当�
 ### Codex 免确认并在会话中留痕
 
 现有 `novaterm_interact_terminal` 和 `novaterm_start_task` 支持可选的 `relaxedAdmission: true`。
-Agent 选定目标时取得权限状态，复用到授权变化或重连。它可用此参数请求提交单个新命令，
+Agent 选定目标时取得权限状态，复用到授权变化或重连。在本地 Shell、SSH、Telnet 和串口会话上，
+可用此参数提交一个新的 `command` 动作，或一段非空 `text` 加一个 `line_ending`。
 NovaTerm 在同一次调用中校验当前连接的“宽松权限”。权限关闭时拒绝此次写入。
+`command` 原有的提示符就绪要求继续生效。使用文本提交前，先观察终端并确认它正在等待新命令。
 
 Codex 0.170.0 的 `PermissionRequest` hook 可按策略批准上述请求并在当前会话显示提示。
-工具调用条目保留实际结果。在 Codex 客户端所在机器上，将审阅过的脚本复制到工作区之外、
-Agent 无法写入的位置，再把下例合并到用户的 `~/.codex/hooks.json`。Codex 信任的是 hook 配置，
-更换脚本副本前需重新审阅内容。
+工具调用条目保留实际结果。仓库脚本 `scripts/codex_novaterm_permission.py` 使用 Python 3 标准库，
+Windows 与 Linux 均可运行。应将审阅过的副本放到 Codex 客户端所在机器的工作区之外、Agent 无法修改的位置；
+然后在该机器的 `~/.codex/hooks.json`（Windows 为 `%USERPROFILE%\.codex\hooks.json`）中合并对应配置。
+Codex 信任的是 hook 配置，更换脚本副本前需重新审阅内容。
+
+Linux 示例：将脚本复制到 `~/.local/share/novaterm/codex_novaterm_permission.py`，并合并：
 
 ```json
 {
@@ -40,7 +45,7 @@ Agent 无法写入的位置，再把下例合并到用户的 `~/.codex/hooks.jso
         "hooks": [
           {
             "type": "command",
-            "command": "/usr/bin/python3 '/home/your-user/.local/share/novaterm/codex_novaterm_permission.py'",
+            "command": "/usr/bin/python3 '/home/your-user/.local/share/novaterm/codex_novaterm_permission.py' --allow-all-commands",
             "timeout": 3
           }
         ]
@@ -50,11 +55,49 @@ Agent 无法写入的位置，再把下例合并到用户的 `~/.codex/hooks.jso
 }
 ```
 
-在 Codex 的 `/hooks` 中审阅并信任此条目。示例使用名为 `novaterm` 的 MCP 服务。
-默认匹配 `pwd`、`ls`、`whoami`、`id`、`hostname`、`uname`、`uname -a` 和 `uptime`。
-可在脚本命令行用 `--allow-command '完整命令'` 追加精确匹配项。其他调用进入 Codex 常规审批。
-如果工具已设为始终放行，Codex 会跳过该 hook。可将该工具的 `approval_mode` 改为 `prompt`，
-让每次需要审批的调用经过 hook。上传、托管提权及终端应答继续使用各自流程。
+Windows 示例：将脚本复制到 `C:\Users\your-user\AppData\Local\NovaTerm\codex_novaterm_permission.py`，
+把 Python 解释器和脚本路径都换成此机上的实际绝对路径，再合并：
+
+```json
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "matcher": "^mcp__novaterm__novaterm_(interact_terminal|start_task)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\\\"C:\\\\Users\\\\your-user\\\\AppData\\\\Local\\\\Programs\\\\Python\\\\Python312\\\\python.exe\\\" \\\"C:\\\\Users\\\\your-user\\\\AppData\\\\Local\\\\NovaTerm\\\\codex_novaterm_permission.py\\\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+在 Codex CLI 的 `/hooks` 或桌面端的设置 → Hooks 中审阅并信任此条目。
+示例使用名为 `novaterm` 的 MCP 服务。
+要让所有开启宽松权限的会话免去普通命令的逐条审批，在 hook 的 `command` 字符串末尾加上
+`--allow-all-commands`。这个选项按动作结构批准可打印的单行输入，脚本无法判断该行的实际效果。
+省略此选项时，默认精确匹配 `pwd`、`ls`、`whoami`、`id`、`hostname`、`uname`、`uname -a`
+和 `uptime`，可用 `--allow-command '完整命令'` 追加命令。
+将以下设置合并到 Codex 的 `config.toml`，让这两个工具的调用进入审批流程。
+匹配 hook 规则的调用由 hook 批准，其余调用走常规审批。
+
+```toml
+[mcp_servers.novaterm.tools.novaterm_interact_terminal]
+approval_mode = "prompt"
+
+[mcp_servers.novaterm.tools.novaterm_start_task]
+approval_mode = "prompt"
+```
+
+在 NovaTerm 为目标会话启用“宽松权限”后，可以在 Codex 中要求“确认会话在空闲提示符后，通过
+`novaterm_interact_terminal` 执行 `pwd`，并带上 `relaxedAdmission: true`”验证。
+对于无提示符识别的串口会话，确认设备已空闲后用 `text` 加 `line_ending` 验证设备支持的命令。
+上传、托管提权及终端应答继续使用各自流程。
 权限变化后先刷新目标并观察终端，结果未知的旧输入不能跨授权变化重试。
 
 ## 直接终端准入（2026-11-04）

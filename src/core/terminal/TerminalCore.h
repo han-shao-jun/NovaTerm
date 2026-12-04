@@ -121,6 +121,8 @@ public:
 
     // ── 模型查询（持有 modelMutex，可由 GUI 线程调用）──
     bool getCell(int row, int col, NovaTerm::Cell& out) const;
+    /** @brief 在一次模型锁内复制活动屏幕指定行，用于轻量级命中测试。 */
+    [[nodiscard]] std::vector<NovaTerm::Cell> screenRowSnapshot(int row) const;
 
     /**
      * @brief 活动屏幕第 row 行是否为上一行的软换行延续。
@@ -136,10 +138,10 @@ public:
     [[nodiscard]] NovaTerm::TerminalState terminalState(
         NovaTerm::u64 sinceLineId = 0, std::size_t maxBytes = 65536,
         std::size_t maxLines = 256) const;
-    /** @brief 尝试读取文本快照；模型正被写入时立即返回空，不等待 Parser。 */
+    /** @brief 尝试读取文本快照；历史未就绪时仍返回已采集的屏幕与历史状态。 */
     [[nodiscard]] std::optional<NovaTerm::TerminalState> tryTerminalState(
         NovaTerm::u64 sinceLineId = 0, std::size_t maxBytes = 65536,
-        std::size_t maxLines = 256) const;
+        std::size_t maxLines = 256, bool includeRecentOutput = true) const;
     /** @brief 非阻塞读取模型版本，供只读门面复用未变化的快照。 */
     [[nodiscard]] std::optional<NovaTerm::u64> tryModelRevision() const;
     [[nodiscard]] std::optional<NovaTerm::LogPage> tryReadLog(const NovaTerm::LogRequest& request) const;
@@ -272,6 +274,8 @@ signals:
     // 本次发布的活动屏幕上滚行数。与 scrollbackChanged 分离，因为后者
     // 会被合并以减少信号风暴。
     void screenScrolled(int rows);
+    /** @brief 备用屏模式变化；与模型发布一起排队通知 UI。 */
+    void alternateScreenChanged(bool active);
     void inputBackpressureChanged(bool paused);
     void inputOverload(const QString& reason);
     void searchResultsReady(const NovaTerm::SearchBatch& batch);
@@ -280,10 +284,13 @@ signals:
 private:
     /** @note 调用方必须持有 modelMutex。 */
     [[nodiscard]] NovaTerm::TerminalState terminalStateLocked(
-        NovaTerm::u64 sinceLineId, std::size_t maxBytes, std::size_t maxLines) const;
+        NovaTerm::u64 sinceLineId, std::size_t maxBytes, std::size_t maxLines,
+        bool includeRecentOutput = true) const;
     // OSC 52 的 GUI 线程落点（worker 回调经 QueuedConnection 切入）。
     void applySelectionToClipboard(int mask, const QString& text);
-    void answerSelectionQuery(int mask);    class Runtime;
+    void answerSelectionQuery(int mask);
+
+    class Runtime;
     std::unique_ptr<Runtime> _runtime;
     std::unique_ptr<NovaTerm::SearchEngine> _searchEngine;
     std::unique_ptr<NovaTerm::ReflowEngine> _reflowEngine;

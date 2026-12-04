@@ -198,67 +198,157 @@ void ResourceSharingService::createEvidence(E::EvidenceRequest request, R::Resou
 void ResourceSharingService::resolveEvidence(QString id, R::ResourceContext context, qsizetype maximum, E::EvidenceCallback done) {
     _impl->evidence->resolveAsync(std::move(id), {context.principalId, context.tokenEpoch}, maximum, std::move(done));
 }
-void ResourceSharingService::searchAsync(R::HistorySearchRequest request, R::ResourceContext context, std::function<void(EvidenceSearchPage)> done) {
-    if (!_impl->valid(context)) { EvidenceSearchPage page; page.page.error = "PERMISSION_DENIED"; done(std::move(page)); return; }
+namespace {
+QString buildSearchCacheKey(const R::ResourceContext& context, const R::HistorySearchRequest& request,
+                            quint64 accessVersion)
+{
+    if (request.cursor.isEmpty()) {
+        return {};
+    }
+    return context.principalId + '/' + QString::number(context.tokenEpoch)
+        + '/' + QString::number(accessVersion) + '/' + request.captureId.text()
+        + '/' + request.cursor + '/' + QString::number(int(request.mode))
+        + '/' + QString::number(request.maxMatches)
+        + '/' + QString::number(request.maxResponseBytes)
+        + '/' + QString::fromLatin1(
+            QCryptographicHash::hash(request.query, QCryptographicHash::Sha256).toHex());
+}
+
+struct SearchOperationState {
+    R::ResourceContext context;
+    R::HistoryCaptureId capture;
+    quint64 generation{0};
+    QString cursor;
+    QString cacheKey;
+    std::shared_ptr<std::atomic<bool>> cancelled;
+    std::function<bool()> admitted;
+    std::function<void(EvidenceSearchPage)> done;
+};
+} // namespace
+
+void ResourceSharingService::searchAsync(R::HistorySearchRequest request, R::ResourceContext context, std::function<void(EvidenceSearchPage)> done)
+{
+    if (!_impl->valid(context)) {
+        EvidenceSearchPage page;
+        page.page.error = QStringLiteral("PERMISSION_DENIED");
+        done(std::move(page));
+        return;
+    }
     const auto resource = describe(request.captureId);
     const auto generation = resource ? resource->generation : 0;
     const auto grant = authorize(context, request.captureId, generation);
-    QString key;
-    if (grant && !request.cursor.isEmpty()) key = context.principalId + '/' + QString::number(context.tokenEpoch)
-        + '/' + QString::number(grant->accessVersion) + '/' + request.captureId.text() + '/' + request.cursor
-        + '/' + QString::number(int(request.mode)) + '/' + QString::number(request.maxMatches) + '/' + QString::number(request.maxResponseBytes)
-        + '/' + QString::fromLatin1(QCryptographicHash::hash(request.query, QCryptographicHash::Sha256).toHex());
-    for (auto it = _impl->pages.begin(); it != _impl->pages.end();) {
-        if (it->second.expires <= _impl->clock.elapsed()) it = _impl->pages.erase(it); else ++it;
+
+    const auto state = std::make_shared<SearchOperationState>();
+    state->context = context;
+    state->capture = request.captureId;
+    state->generation = generation;
+    state->cursor = request.cursor;
+    if (grant) {
+        state->cacheKey = buildSearchCacheKey(context, request, grant->accessVersion);
     }
-    const QPointer<ResourceSharingService> self(this);
-    const auto capture = request.captureId;
-    const auto cursor = request.cursor;
-    const auto cancelled = request.cancelled;
-    request.admitted = [self, context, capture, generation, version = grant ? grant->accessVersion : 0, admitted = std::move(request.admitted)] {
-        if (!self || !self->_impl->valid(context)) return false;
-        const auto current = self->authorize(context, capture, generation);
-        return current && current->accessVersion == version && (!admitted || admitted());
-    };
-    const auto admitted = request.admitted;
-    _impl->searches->searchAsync(std::move(request), context, [self, context, capture, generation, cursor, key, cancelled, admitted, done = std::move(done)](R::HistorySearchPage page) mutable {
-        if (!self) return;
-        if (!page.error.isEmpty()) { done({std::move(page), {}}); return; }
-        const bool allowed = !admitted || admitted();
-        if (!self) return;
-        if (!allowed || (cancelled && cancelled->load())) {
-            const auto token = page.nextCursor.isEmpty() ? cursor : page.nextCursor;
-            if (!token.isEmpty()) self->_impl->searches->cancel(token, context);
-            page = {}; page.error = self->_impl->valid(context) ? "CANCELLED" : "PERMISSION_DENIED";
+    state->cancelled = request.cancelled;
+    state->done = std::move(done);
+
+    for (auto it = _impl->pages.begin(); it != _impl->pages.end();) {
+        if (it->second.expires <= _impl->clock.elapsed()) {
+            it = _impl->pages.erase(it);
+        } else {
+            ++it;
         }
-        if (!page.error.isEmpty()) { done({std::move(page), {}}); return; }
-        const auto prior = self->_impl->pages.find(key);
-        if (!key.isEmpty() && prior != self->_impl->pages.end()) { done(prior->second.result); return; }
+    }
+
+    const QPointer<ResourceSharingService> self(this);
+    const quint64 accessVersion = grant ? grant->accessVersion : 0;
+    request.admitted = [self, state, accessVersion, upstream = std::move(request.admitted)] {
+        if (!self || !self->_impl->valid(state->context)) {
+            return false;
+        }
+        const auto current = self->authorize(state->context, state->capture, state->generation);
+        return current && current->accessVersion == accessVersion && (!upstream || upstream());
+    };
+    state->admitted = request.admitted;
+
+    _impl->searches->searchAsync(std::move(request), context, [self, state](R::HistorySearchPage page) mutable {
+        if (!self) {
+            return;
+        }
+        if (!page.error.isEmpty()) {
+            state->done({std::move(page), {}});
+            return;
+        }
+        const bool allowed = !state->admitted || state->admitted();
+        if (!self) {
+            return;
+        }
+        if (!allowed || (state->cancelled && state->cancelled->load())) {
+            const auto token = page.nextCursor.isEmpty() ? state->cursor : page.nextCursor;
+            if (!token.isEmpty()) {
+                self->_impl->searches->cancel(token, state->context);
+            }
+            page = {};
+            page.error = self->_impl->valid(state->context)
+                ? QStringLiteral("CANCELLED")
+                : QStringLiteral("PERMISSION_DENIED");
+            state->done({std::move(page), {}});
+            return;
+        }
+        if (!state->cacheKey.isEmpty()) {
+            const auto prior = self->_impl->pages.find(state->cacheKey);
+            if (prior != self->_impl->pages.end()) {
+                state->done(prior->second.result);
+                return;
+            }
+        }
         const bool hasHits = !page.hits.empty();
-        E::EvidenceRequest evidence; evidence.source = {E::SourceKind::TerminalCapture, capture.text(), generation, context.principalId};
-        for (const auto& hit : page.hits) for (const auto& part : hit.ranges)
-            evidence.fragments.append({part.recordId, quint64(part.byteOffset), quint64(part.byteCount)});
-        auto deliver = [self, context, cursor, key, cancelled, admitted, page = std::move(page), done = std::move(done)](E::EvidenceResult result) mutable {
-            if (!self) return;
-            const bool allowed = !admitted || admitted();
-            if (!self) return;
-            if (!allowed || (cancelled && cancelled->load())) {
-                const auto token = page.nextCursor.isEmpty() ? cursor : page.nextCursor;
-                if (!token.isEmpty()) self->_impl->searches->cancel(token, context);
-                if (!result.reference.evidenceId.isEmpty()) self->_impl->evidence->remove(result.reference.evidenceId);
-                page = {}; page.error = "CANCELLED";
+        E::EvidenceRequest evidence;
+        evidence.source = {E::SourceKind::TerminalCapture, state->capture.text(),
+                           state->generation, state->context.principalId};
+        for (const auto& hit : page.hits) {
+            for (const auto& part : hit.ranges) {
+                evidence.fragments.append({part.recordId, quint64(part.byteOffset), quint64(part.byteCount)});
+            }
+        }
+        auto deliverEvidence = [self, state, page = std::move(page)](E::EvidenceResult result) mutable {
+            if (!self) {
+                return;
+            }
+            const bool stillAllowed = !state->admitted || state->admitted();
+            if (!self) {
+                return;
+            }
+            if (!stillAllowed || (state->cancelled && state->cancelled->load())) {
+                const auto token = page.nextCursor.isEmpty() ? state->cursor : page.nextCursor;
+                if (!token.isEmpty()) {
+                    self->_impl->searches->cancel(token, state->context);
+                }
+                if (!result.reference.evidenceId.isEmpty()) {
+                    self->_impl->evidence->remove(result.reference.evidenceId);
+                }
+                page = {};
+                page.error = QStringLiteral("CANCELLED");
             } else if (!page.hits.empty() && result.error != E::Error::None) {
-                if (!page.nextCursor.isEmpty()) self->_impl->searches->cancel(page.nextCursor, context);
-                page = {}; page.error = E::errorCode(result.error);
+                if (!page.nextCursor.isEmpty()) {
+                    self->_impl->searches->cancel(page.nextCursor, state->context);
+                }
+                page = {};
+                page.error = E::errorCode(result.error);
             }
             EvidenceSearchPage delivery{std::move(page), {}};
-            if (delivery.page.error.isEmpty()) delivery.evidence = std::move(result.reference);
-            if (delivery.page.error.isEmpty() && !key.isEmpty() && self->_impl->pages.size() < 16)
-                self->_impl->pages[key] = {delivery, self->_impl->clock.elapsed() + 60000};
-            done(std::move(delivery));
+            if (delivery.page.error.isEmpty()) {
+                delivery.evidence = std::move(result.reference);
+                if (!state->cacheKey.isEmpty() && self->_impl->pages.size() < 16) {
+                    self->_impl->pages[state->cacheKey] = {delivery, self->_impl->clock.elapsed() + 60000};
+                }
+            }
+            state->done(std::move(delivery));
         };
-        if (!hasHits) { deliver({}); return; }
-        self->_impl->evidence->createAsync(std::move(evidence), {context.principalId, context.tokenEpoch}, std::move(deliver));
+        if (!hasHits) {
+            deliverEvidence({});
+            return;
+        }
+        self->_impl->evidence->createAsync(
+            std::move(evidence), {state->context.principalId, state->context.tokenEpoch},
+            std::move(deliverEvidence));
     });
 }
 void ResourceSharingService::importFile(QString client, QString path, std::function<void(ImportResult)> callback) {

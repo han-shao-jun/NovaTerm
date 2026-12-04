@@ -63,6 +63,148 @@ namespace {
 
 constexpr int DockLayoutStateVersion = 1;
 
+/**
+ * @brief 协调单次 MCP SFTP 上传在等待面板通道就绪、转发进度与最终结算的生命周期。
+ *
+ * 挂在 MCP Service 下：结算完成或宿主销毁时自动停止定时器并断开全部外部信号。
+ */
+class PendingMcpSftpTransfer final : public QObject
+{
+public:
+    PendingMcpSftpTransfer(NovaTerm::Mcp::Service* owner,
+                           SftpPanel* panel,
+                           SshTransport* transport,
+                           TerminalSession* session,
+                           SftpSession* backend,
+                           NovaTerm::Mcp::SessionBinding expected,
+                           SftpFileUploadRequest request,
+                           NovaTerm::Mcp::FileTransfers::Delivery delivery)
+        : QObject(owner)
+        , _owner(owner)
+        , _panel(panel)
+        , _transport(transport)
+        , _session(session)
+        , _expected(std::move(expected))
+        , _request(std::move(request))
+        , _delivery(std::move(delivery))
+        , _timer(new QTimer(this))
+    {
+        _timer->setInterval(50);
+        _connections.append(connect(backend, &SftpSession::authorizedFileProgress, this,
+            [this](quint64 current, quint64 bytes, quint64 total) {
+                if (_request.requestId == current && _delivery.progress) {
+                    _delivery.progress(bytes, total);
+                }
+            }));
+        _connections.append(connect(backend, &SftpSession::authorizedFilePublicationReady, this,
+            [this](quint64 current) {
+                if (_request.requestId == current && _delivery.publicationReady) {
+                    _delivery.publicationReady();
+                }
+            }));
+        _connections.append(connect(backend, &SftpSession::authorizedFileFinished, this,
+            [this](const SftpFileUploadResult& result) {
+                if (_request.requestId == result.requestId) {
+                    finish(result);
+                }
+            }));
+        _connections.append(connect(backend, &QObject::destroyed, this, [this] {
+            fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+        }));
+        _connections.append(panel->onFileTransferConnectionFailure(this, [this] {
+            if (!_started) {
+                fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+            }
+        }));
+        _connections.append(connect(backend, &SftpSession::disconnected, this, [this] {
+            if (!_started) {
+                fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+            }
+        }));
+        _connections.append(connect(_timer, &QTimer::timeout, this, &PendingMcpSftpTransfer::attempt));
+    }
+
+    void start()
+    {
+        _timer->start();
+        attempt();
+    }
+
+private:
+    void attempt()
+    {
+        if (_settled || _started) {
+            return;
+        }
+        if (_request.control->state.load() == SftpFileUploadControl::State::Cancelled) {
+            fail(QStringLiteral("CANCELLED"));
+            return;
+        }
+        if (!_owner || !_panel || !_transport || !_session || _session->transport() != _transport) {
+            fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+            return;
+        }
+        const auto current = _owner->fileResources().liveBinding(_expected.session.str());
+        if (!current || !NovaTerm::Mcp::sameTransferBinding(*current, _expected)) {
+            fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+            return;
+        }
+        if (!_panel->fileTransferSession(_transport)) {
+            return;
+        }
+        // 队列准入复用面板自身的互斥锁与忙碌检查，与人工传输一致。
+        _started = true;
+        _timer->stop();
+        if (!_panel->uploadAuthorizedFile(_request)) {
+            fail(QStringLiteral("FILE_TRANSFER_BUSY"));
+        }
+    }
+
+    void fail(const QString& error)
+    {
+        SftpFileUploadResult result;
+        result.requestId = _request.requestId;
+        result.publication = _request.control->state.load() == SftpFileUploadControl::State::Publishing
+            ? QStringLiteral("unknown")
+            : QStringLiteral("not_started");
+        result.temporary = _started ? QStringLiteral("unknown") : QStringLiteral("none");
+        result.errorCode = error;
+        finish(result);
+    }
+
+    void finish(const SftpFileUploadResult& result)
+    {
+        if (_settled) {
+            return;
+        }
+        _settled = true;
+        if (_timer) {
+            _timer->stop();
+        }
+        for (const auto& connection : _connections) {
+            QObject::disconnect(connection);
+        }
+        _connections.clear();
+        auto done = std::move(_delivery.finished);
+        deleteLater();
+        if (done) {
+            done(result);
+        }
+    }
+
+    QPointer<NovaTerm::Mcp::Service> _owner;
+    QPointer<SftpPanel> _panel;
+    QPointer<SshTransport> _transport;
+    QPointer<TerminalSession> _session;
+    NovaTerm::Mcp::SessionBinding _expected;
+    SftpFileUploadRequest _request;
+    NovaTerm::Mcp::FileTransfers::Delivery _delivery;
+    QTimer* _timer{nullptr};
+    QList<QMetaObject::Connection> _connections;
+    bool _started{false};
+    bool _settled{false};
+};
+
 class DockResizeHighlight final : public QWidget
 {
 public:
@@ -1210,74 +1352,24 @@ void MainWindow::initWindow()
     if (auto* mcp = Application::instance().mcpService()) {
         mcp->setFileUploadStarter([window = QPointer<MainWindow>(this), owner = QPointer<NovaTerm::Mcp::Service>(mcp)]
             (TerminalSession& session, const SftpFileUploadRequest& request, NovaTerm::Mcp::FileTransfers::Delivery delivery) {
-            if (!window || !owner || !window->_sftpPanels) return false;
+            if (!window || !owner || !window->_sftpPanels) {
+                return false;
+            }
             auto* ssh = qobject_cast<SshTransport*>(session.transport());
             const auto id = session.id().toString(QUuid::WithoutBraces);
             const auto entry = owner->directory().find(id);
             const auto binding = owner->fileResources().liveBinding(id);
-            if (!ssh || !entry || !binding || entry->transport != ssh) return false;
+            if (!ssh || !entry || !binding || entry->transport != ssh) {
+                return false;
+            }
             auto* panel = window->_sftpPanels->ensurePanelFor(entry->title, ssh);
             auto* backend = panel ? panel->prepareFileTransferSession(ssh) : nullptr;
-            if (!backend) return false;
-            struct PendingTransfer {
-                QList<QMetaObject::Connection> connections;
-                QPointer<QTimer> timer;
-                bool started{false}, settled{false};
-            };
-            const auto pending = std::make_shared<PendingTransfer>();
-            pending->timer = new QTimer(owner);
-            pending->timer->setInterval(50);
-            const auto finish = [pending, done = delivery.finished](const SftpFileUploadResult& result) {
-                if (pending->settled) return;
-                pending->settled = true;
-                for (const auto& connection : pending->connections) QObject::disconnect(connection);
-                pending->connections.clear();
-                if (pending->timer) { pending->timer->stop(); pending->timer->deleteLater(); }
-                done(result);
-            };
-            const auto fail = [pending, request, finish](const QString& error) {
-                SftpFileUploadResult result; result.requestId = request.requestId;
-                result.publication = request.control->state.load() == SftpFileUploadControl::State::Publishing ? "unknown" : "not_started";
-                result.temporary = pending->started ? "unknown" : "none";
-                result.errorCode = error;
-                finish(result);
-            };
-            pending->connections.append(QObject::connect(backend, &SftpSession::authorizedFileProgress, owner,
-                [requestId = request.requestId, progress = delivery.progress](quint64 current, quint64 bytes, quint64 total) {
-                    if (requestId == current) progress(bytes, total);
-                }));
-            pending->connections.append(QObject::connect(backend, &SftpSession::authorizedFilePublicationReady, owner,
-                [requestId = request.requestId, ready = delivery.publicationReady](quint64 current) { if (requestId == current) ready(); }));
-            pending->connections.append(QObject::connect(backend, &SftpSession::authorizedFileFinished, owner,
-                [requestId = request.requestId, finish](const SftpFileUploadResult& result) {
-                    if (requestId == result.requestId) finish(result);
-                }));
-            pending->connections.append(QObject::connect(backend, &QObject::destroyed, owner,
-                [fail] { fail("SESSION_NOT_AVAILABLE"); }));
-            pending->connections.append(panel->onFileTransferConnectionFailure(owner,
-                [pending, fail] { if (!pending->started) fail("SESSION_NOT_AVAILABLE"); }));
-            pending->connections.append(QObject::connect(backend, &SftpSession::disconnected, owner,
-                [pending, fail] { if (!pending->started) fail("SESSION_NOT_AVAILABLE"); }));
-            const auto attempt = [owner, panel = QPointer<SftpPanel>(panel), transport = QPointer<SshTransport>(ssh),
-                sessionGuard = QPointer<TerminalSession>(&session), expected = *binding, request, pending, fail] {
-                if (pending->settled || pending->started) return;
-                if (request.control->state.load() == SftpFileUploadControl::State::Cancelled) { fail("CANCELLED"); return; }
-                if (!owner || !panel || !transport || !sessionGuard || sessionGuard->transport() != transport) {
-                    fail("SESSION_NOT_AVAILABLE"); return;
-                }
-                const auto current = owner->fileResources().liveBinding(expected.session.str());
-                if (!current || !NovaTerm::Mcp::sameTransferBinding(*current, expected)) {
-                    fail("SESSION_NOT_AVAILABLE"); return;
-                }
-                if (!panel->fileTransferSession(transport)) return;
-                // Queue admission uses the same panel mutex/busy checks as manual transfers.
-                pending->started = true;
-                pending->timer->stop();
-                if (!panel->uploadAuthorizedFile(request)) fail("FILE_TRANSFER_BUSY");
-            };
-            pending->connections.append(QObject::connect(pending->timer, &QTimer::timeout, owner, attempt));
-            pending->timer->start();
-            attempt();
+            if (!backend) {
+                return false;
+            }
+            auto* transfer = new PendingMcpSftpTransfer(
+                owner, panel, ssh, &session, backend, *binding, request, std::move(delivery));
+            transfer->start();
             return true;
         });
     }

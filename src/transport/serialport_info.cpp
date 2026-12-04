@@ -136,7 +136,8 @@ bool SerialPortInfo::nativeEvent(const QByteArray &eventType, void *message, lon
             qDebug() << "DBT_DEVICEREMOVECOMPLETE";
             portsAvailable = availablePorts();
             if (!portsUsing.empty()) {
-                for (const auto &uart : portsUsing) {
+                const QStringList usingSnapshot = portsUsing;
+                for (const auto &uart : usingSnapshot) {
                     if (!portsAvailable.contains(uart)) {
                         qDebug() << uart;
                         emit disconnected(uart);
@@ -208,7 +209,8 @@ void SerialPortInfo::onDeviceChanged()
 
     if (action == "remove") {
         if (!portsUsing.empty()) {
-            for (const auto &uart : portsUsing) {
+            const QStringList usingSnapshot = portsUsing;
+            for (const auto &uart : usingSnapshot) {
                 if (!portsAvailable.contains(uart)) {
                     qDebug() << uart;
                     emit disconnected(uart);

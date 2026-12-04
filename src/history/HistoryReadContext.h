@@ -52,9 +52,12 @@ private:
     std::shared_ptr<State> _state;
     friend class HistoryReadContext;
 };
-class HistoryReadContext : public std::enable_shared_from_this<HistoryReadContext> {
+class HistoryReadContext {
 public:
     ~HistoryReadContext();
+    /** @brief 解码整个压缩块并返回块级句柄；CacheOnly 未命中返回 Pending/Busy。 */
+    PinnedHistoryChunk readChunk(std::shared_ptr<const EncodedHistoryBlock> block,
+                                 HistoryReadMode mode);
     /** @brief 同步只解码一个普通块；CacheOnly 未命中返回 Pending/Busy。 */
     PinnedHistoryLine read(std::shared_ptr<const EncodedHistoryBlock> block,
                           isize row, HistoryReadMode mode);

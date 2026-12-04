@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Codex PermissionRequest 策略，按完整命令文本匹配 NovaTerm 的宽松调用。"""
+"""Codex PermissionRequest 策略，批准 NovaTerm 宽松会话中的单条命令。"""
 
 import argparse
 import json
@@ -13,7 +13,22 @@ TOOLS = (
 DIAGNOSTICS = frozenset({"pwd", "ls", "whoami", "id", "hostname", "uname", "uname -a", "uptime"})
 
 
-def decision(payload, commands):
+def command_text(actions):
+    if not isinstance(actions, list):
+        return None
+    if len(actions) == 1:
+        action = actions[0]
+        if isinstance(action, dict) and action.keys() == {"type", "command"} and action["type"] == "command":
+            return action["command"]
+    if len(actions) == 2:
+        action, ending = actions
+        if (isinstance(action, dict) and action.keys() == {"type", "text"}
+                and action["type"] == "text" and ending == {"type": "line_ending"}):
+            return action["text"]
+    return None
+
+
+def decision(payload, commands, allow_all_commands=False):
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "PermissionRequest":
         return {}
     if payload.get("tool_name") not in TOOLS or payload.get("permission_mode") not in ("default", "acceptEdits"):
@@ -29,14 +44,10 @@ def decision(payload, commands):
         if not isinstance(value, str) or not value:
             return {}
 
-    actions = arguments.get("actions")
-    if not isinstance(actions, list) or len(actions) != 1:
+    command = command_text(arguments.get("actions"))
+    if not isinstance(command, str) or not command.strip() or not command.isprintable():
         return {}
-    action = actions[0]
-    if not isinstance(action, dict) or action.keys() != {"type", "command"} or action["type"] != "command":
-        return {}
-    command = action["command"]
-    if not isinstance(command, str) or not command.isprintable() or command not in commands:
+    if not allow_all_commands and command not in commands:
         return {}
 
     return {
@@ -51,12 +62,13 @@ def decision(payload, commands):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-command", action="append", default=[], help="追加一条精确匹配的命令")
+    parser.add_argument("--allow-all-commands", action="store_true", help="允许宽松会话中的任意单条命令")
     options = parser.parse_args()
     try:
         payload = json.load(sys.stdin)
     except (ValueError, RecursionError):
         payload = None
-    print(json.dumps(decision(payload, DIAGNOSTICS.union(options.allow_command))))
+    print(json.dumps(decision(payload, DIAGNOSTICS.union(options.allow_command), options.allow_all_commands)))
 
 
 if __name__ == "__main__":

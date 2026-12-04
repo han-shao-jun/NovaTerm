@@ -19,7 +19,7 @@ struct HistoryRegistration::State {
     std::size_t outstanding{0};
     std::deque<HistoryCompletion> results;
 };
-struct HistoryCompressionService::Impl : std::enable_shared_from_this<Impl> {
+struct HistoryCompressionService::Impl {
     explicit Impl(HistoryResourceLimits limits) : resources(limits) {}
     struct Task {
         std::shared_ptr<HistoryRegistration::State> registration;
@@ -39,8 +39,11 @@ struct HistoryCompressionService::Impl : std::enable_shared_from_this<Impl> {
     HistoryRegistration::State* previous{nullptr};
     bool stopping{false};
     std::thread worker;
-    void release(const Task& task) {
-        --stats.outstandingTasks; --task.registration->outstanding; stats.queuedSourceBytes -= task.charge;
+    void release(HistoryRegistration::State& registration, std::size_t charge)
+    {
+        --stats.outstandingTasks;
+        --registration.outstanding;
+        stats.queuedSourceBytes -= charge;
     }
     bool enqueue(Task task) {
         std::lock_guard<std::mutex> lock(mutex);
@@ -107,9 +110,9 @@ struct HistoryCompressionService::Impl : std::enable_shared_from_this<Impl> {
                         if (result.encoded) stats.queuedResultBytes += result.encoded->byteSize();
                         task.registration->results.push_back(std::move(result));
                     }
-                    else release(task);
+                    else release(*task.registration, task.charge);
                     notify = true;
-                } else release(task);
+                } else release(*task.registration, task.charge);
             }
             if (notify) task.registration->reader->notify();
         }
@@ -156,53 +159,90 @@ bool HistoryCompressionService::submit(const std::shared_ptr<HistoryRegistration
     if (!r || !source || source->encoded || source->byteSize > 1024 * 1024 || source->lines.size() > 1024) return false;
     return _impl->enqueue({r->_state, source, {}, 0, std::size_t(source->byteSize)});
 }
-bool HistoryCompressionService::take(const std::shared_ptr<HistoryRegistration>& r, HistoryCompletion& result) {
-    if (!r) return false;
+bool HistoryCompressionService::take(const std::shared_ptr<HistoryRegistration>& r, HistoryCompletion& result)
+{
+    if (!r) {
+        return false;
+    }
     std::lock_guard<std::mutex> lock(_impl->mutex);
-    if (r->_state->results.empty()) return false;
-    result = std::move(r->_state->results.front()); r->_state->results.pop_front();
-    if (result.encoded) _impl->stats.queuedResultBytes -= result.encoded->byteSize();
-    _impl->release({r->_state, result.source, {}, result.epoch, std::size_t(result.source->byteSize)});
+    if (r->_state->results.empty()) {
+        return false;
+    }
+    result = std::move(r->_state->results.front());
+    r->_state->results.pop_front();
+    if (result.encoded) {
+        _impl->stats.queuedResultBytes -= result.encoded->byteSize();
+    }
+    _impl->release(*r->_state, std::size_t(result.source->byteSize));
     return true;
 }
-void HistoryCompressionService::invalidate(const std::shared_ptr<HistoryRegistration>& r) {
-    if (!r) return;
+
+void HistoryCompressionService::invalidate(const std::shared_ptr<HistoryRegistration>& r)
+{
+    if (!r) {
+        return;
+    }
     r->_state->reader->cancelCold();
-    std::lock_guard<std::mutex> lock(_impl->mutex); ++r->_state->epoch;
+    std::lock_guard<std::mutex> lock(_impl->mutex);
+    ++r->_state->epoch;
     for (auto it = _impl->pending.begin(); it != _impl->pending.end();) {
-        if (it->registration == r->_state) { _impl->release(*it); it = _impl->pending.erase(it); } else ++it;
+        if (it->registration == r->_state) {
+            _impl->release(*it->registration, it->charge);
+            it = _impl->pending.erase(it);
+        } else {
+            ++it;
+        }
     }
     for (const auto& result : r->_state->results) {
-        if (result.encoded) _impl->stats.queuedResultBytes -= result.encoded->byteSize();
-        _impl->release({r->_state, result.source, {}, result.epoch, std::size_t(result.source->byteSize)});
+        if (result.encoded) {
+            _impl->stats.queuedResultBytes -= result.encoded->byteSize();
+        }
+        _impl->release(*r->_state, std::size_t(result.source->byteSize));
     }
     r->_state->results.clear();
 }
-void HistoryCompressionService::unregisterStore(const std::shared_ptr<HistoryRegistration>& r) {
-    if (!r) return;
+
+void HistoryCompressionService::unregisterStore(const std::shared_ptr<HistoryRegistration>& r)
+{
+    if (!r) {
+        return;
+    }
     // 先线性撤销 wake，再锁服务；服务线程从不在服务锁内调用 wake。
-    r->_state->reader->revokeWake(); invalidate(r);
-    std::lock_guard<std::mutex> lock(_impl->mutex); r->_state->active = false;
+    r->_state->reader->revokeWake();
+    invalidate(r);
+    std::lock_guard<std::mutex> lock(_impl->mutex);
+    r->_state->active = false;
 }
-void HistoryCompressionService::stop() {
+
+void HistoryCompressionService::stop()
+{
     {
         std::lock_guard<std::mutex> lock(_impl->mutex);
         if (!_impl->stopping) {
             _impl->stopping = true;
-            for (const auto& task : _impl->pending) _impl->release(task);
+            for (const auto& task : _impl->pending) {
+                _impl->release(*task.registration, task.charge);
+            }
             _impl->pending.clear();
         }
     }
     _impl->changed.notify_all();
-    if (_impl->worker.joinable()) _impl->worker.join();
-    for (const auto& weak : _impl->registrations) if (const auto r = weak.lock()) {
-        r->reader->revokeWake();
-        std::lock_guard<std::mutex> lock(_impl->mutex);
-        for (const auto& result : r->results) {
-            if (result.encoded) _impl->stats.queuedResultBytes -= result.encoded->byteSize();
-            _impl->release({r, result.source, {}, result.epoch, std::size_t(result.source->byteSize)});
+    if (_impl->worker.joinable()) {
+        _impl->worker.join();
+    }
+    for (const auto& weak : _impl->registrations) {
+        if (const auto r = weak.lock()) {
+            r->reader->revokeWake();
+            std::lock_guard<std::mutex> lock(_impl->mutex);
+            for (const auto& result : r->results) {
+                if (result.encoded) {
+                    _impl->stats.queuedResultBytes -= result.encoded->byteSize();
+                }
+                _impl->release(*r, std::size_t(result.source->byteSize));
+            }
+            r->results.clear();
+            r->active = false;
         }
-        r->results.clear(); r->active = false;
     }
     _impl->resources.trim();
 }

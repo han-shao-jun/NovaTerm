@@ -79,6 +79,8 @@ struct ContextSummary
     QStringList viewport;
     QStringList recent;
     quint64 cacheGeneration{0};
+    QString recentOutputStatus;
+    bool viewportPrefixMissing{false};
 };
 
 struct ContextPage

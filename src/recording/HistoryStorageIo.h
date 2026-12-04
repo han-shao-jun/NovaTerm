@@ -20,11 +20,10 @@ bool privateDirectory(const QString& path);
 bool safeTree(const QString& path);
 bool secureTree(const QString& path);
 bool sync(QFile& file);
-bool replaceDurable(const QString& path, const QByteArray& bytes);
+bool replaceDurable(const QString& path, const QByteArray& bytes, QString* error = nullptr);
 bool syncDirectory(const QString& path);
 bool privateFile(const QString& path);
 bool safeFile(const QString& path);
-bool removePrivateTree(const QString& path);
-bool removePrivateFile(const QString& path);
-QString error();
+bool removePrivateTree(const QString& path, QString* error = nullptr);
+bool removePrivateFile(const QString& path, QString* error = nullptr);
 }

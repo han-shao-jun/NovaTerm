@@ -30,9 +30,12 @@ inline constexpr quint64 SerialFileUploadBitsPerByte = 32;
 
 // --- 接入与请求调度 -------------------------------------------------------
 inline constexpr int MaxClients = 4;
-inline constexpr int MaxActiveRequests = 2;
-inline constexpr int MaxQueuedRequests = 4;
-inline constexpr int MaxWireCalls = 6;
+inline constexpr int MaxActiveRequests = 8;
+inline constexpr int MaxQueuedRequests = 10;
+inline constexpr int MaxWireCalls = MaxActiveRequests + MaxQueuedRequests;
+// HTTP/1.1 的每个在途 SSE 响应占一条连接，再留一条连接返回超额响应。
+inline constexpr int MaxHttpSockets = MaxWireCalls + 1;
+inline constexpr int MaxOperationWaiters = 6;
 inline constexpr std::chrono::milliseconds HistorySearchTimeout{12000};
 inline constexpr int MaxClearRecordsPerClient = 32;
 inline constexpr int MaxClearRecords = 128;
@@ -55,6 +58,8 @@ inline constexpr std::chrono::milliseconds TextWaitStateLifetime{600000};
 
 // --- 观察与 capture -------------------------------------------------------
 inline constexpr std::chrono::milliseconds SnapshotCoalesceInterval{250};
+inline constexpr std::chrono::milliseconds SnapshotReadinessBudget{100};
+inline constexpr std::chrono::milliseconds SnapshotRetryInterval{10};
 inline constexpr int MaxCapturesPerConnection = 4;
 inline constexpr int MaxCapturesPerClient = 4;
 inline constexpr int MaxCapturesGlobal = 32;

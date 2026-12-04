@@ -143,11 +143,16 @@ public:
 class Host
 {
 public:
+    explicit Host(int networkCount = 1)
+    {
+        for (int i = 0; i < networkCount; ++i)
+            _networks.append(new QNetworkAccessManager(&_networkOwner));
+    }
     ~Host()
     {
         const auto pending = _replies;
         for (auto* reply : pending) {
-            QObject::disconnect(reply, nullptr, &_network, nullptr);
+            QObject::disconnect(reply, nullptr, reply->manager(), nullptr);
             reply->abort();
         }
         if (_session.isEmpty()) return;
@@ -156,7 +161,7 @@ public:
         request.setRawHeader("Authorization", "Bearer " + _token);
         request.setRawHeader("Mcp-Session-Id", _session);
         request.setRawHeader("MCP-Protocol-Version", _protocolVersion.toUtf8());
-        auto* reply = _network.deleteResource(request);
+        auto* reply = _networks.front()->deleteResource(request);
         QElapsedTimer deadline;
         deadline.start();
         while (!reply->isFinished() && deadline.elapsed() < 1000) QTest::qWait(1);
@@ -250,7 +255,9 @@ public:
             if (message.value("method") == "tools/call")
                 request.setRawHeader("Mcp-Name", message.value("params").toObject().value("name").toString().toUtf8());
         }
-        auto* reply = _network.post(request, QJsonDocument(message).toJson(QJsonDocument::Compact));
+        auto* network = _networks.at(_nextNetwork);
+        _nextNetwork = (_nextNetwork + 1) % _networks.size();
+        auto* reply = network->post(request, QJsonDocument(message).toJson(QJsonDocument::Compact));
         _replies.insert(reply);
         auto buffer = std::make_shared<QByteArray>();
         const auto collect = [this, reply, buffer] {
@@ -274,8 +281,8 @@ public:
                 if (!object.isEmpty()) _messages.append(object);
             }
         };
-        QObject::connect(reply, &QNetworkReply::readyRead, &_network, collect);
-        QObject::connect(reply, &QNetworkReply::finished, &_network, [this, reply, buffer, collect] {
+        QObject::connect(reply, &QNetworkReply::readyRead, network, collect);
+        QObject::connect(reply, &QNetworkReply::finished, network, [this, reply, buffer, collect] {
             collect();
             lastHttpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             if (reply->hasRawHeader("Mcp-Session-Id")) _session = reply->rawHeader("Mcp-Session-Id");
@@ -320,7 +327,9 @@ public:
     QString _protocolVersion{QString::fromLatin1(ProtocolVersion)};
     bool _humanForm{false};
 private:
-    QNetworkAccessManager _network;
+    QObject _networkOwner;
+    QList<QNetworkAccessManager*> _networks;
+    qsizetype _nextNetwork{0};
     QSet<QNetworkReply*> _replies;
     QList<QJsonObject> _messages;
     QUrl _endpoint;
@@ -418,28 +427,49 @@ private slots:
     {
         QTest::addColumn<QString>("version");
         QTest::addColumn<bool>("startTask");
+        QTest::addColumn<bool>("textLine");
+        QTest::addColumn<bool>("serial");
         for (const auto& version : {QString(ProtocolVersion), QString("2026-07-28")}) {
-            QTest::newRow(qPrintable(version + "-interactive")) << version << false;
-            QTest::newRow(qPrintable(version + "-task")) << version << true;
+            QTest::newRow(qPrintable(version + "-interactive")) << version << false << false << false;
+            QTest::newRow(qPrintable(version + "-task")) << version << true << false << false;
+            QTest::newRow(qPrintable(version + "-interactive-text")) << version << false << true << false;
+            QTest::newRow(qPrintable(version + "-task-text")) << version << true << true << false;
+            QTest::newRow(qPrintable(version + "-serial-interactive")) << version << false << true << true;
+            QTest::newRow(qPrintable(version + "-serial-task")) << version << true << true << true;
         }
     }
     void relaxedAdmissionUsesCurrentSessionPermission()
     {
         QFETCH(QString, version);
         QFETCH(bool, startTask);
+        QFETCH(bool, textLine);
+        QFETCH(bool, serial);
         Fixture f;
-        QVERIFY(f.makeIntegratedLocal());
+        if (serial) {
+            f.session.close(CloseMode::Abort);
+            QVERIFY(f.session.resetForReuse());
+            f.session.attach(&f.local, TerminalSession::Ownership::Borrowed, TransportKind::Serial);
+            QVERIFY(f.session.start());
+        } else if (!textLine) {
+            QVERIFY(f.makeIntegratedLocal());
+        }
         QVERIFY(f.enable());
         QVERIFY(TestSupport::setTerminalGrant(f.service.access(), f.client,
             f.service.directory().entries().first(), true));
         Host host;
         QVERIFY(host.start(f.runtime(), f.token(), {}, false, version));
-        emit f.local.readyRead(QByteArrayLiteral("\x1b]633;NT;PROMPT;1;0\a"));
-        QTRY_VERIFY(f.session.terminalController()->readyForCommand());
+        if (textLine) {
+            QVERIFY(!f.session.terminalController()->readyForCommand());
+        } else {
+            emit f.local.readyRead(QByteArrayLiteral("\x1b]633;NT;PROMPT;1;0\a"));
+            QTRY_VERIFY(f.session.terminalController()->readyForCommand());
+        }
         const auto tool = startTask ? "novaterm_start_task" : "novaterm_interact_terminal";
         auto args = f.identity();
         args.insert("operationId", newId());
-        args.insert("actions", QJsonArray{QJsonObject{{"type", "command"}, {"command", "pwd"}}});
+        args.insert("actions", textLine
+            ? QJsonArray{QJsonObject{{"type", "text"}, {"text", "pwd"}}, QJsonObject{{"type", "line_ending"}}}
+            : QJsonArray{QJsonObject{{"type", "command"}, {"command", "pwd"}}});
         args.insert("relaxedAdmission", true);
         if (!startTask) args.insert("waitMs", 0);
         const auto grant = [&](bool enabled) {
@@ -453,13 +483,14 @@ private slots:
         QVERIFY(grant(true));
         const auto accepted = host.call(tool, args);
         QVERIFY2(accepted.value("ok").toBool(), qPrintable(QString::fromUtf8(QJsonDocument(accepted).toJson())));
-        QTRY_COMPARE(f.local.written, QByteArray("pwd\r"));
+        const auto written = QByteArray("pwd") + f.session.terminalController()->lineEnding();
+        QTRY_COMPARE(f.local.written, written);
 
         QVERIFY(grant(false));
         args.insert("operationId", newId());
         rejected = host.call(tool, args);
         QCOMPARE(rejected.value("error").toObject().value("code").toString(), QString("PERMISSION_DENIED"));
-        QCOMPARE(f.local.written, QByteArray("pwd\r"));
+        QCOMPARE(f.local.written, written);
 
         QVERIFY(grant(true));
         f.local.disconnect();
@@ -475,7 +506,7 @@ private slots:
         args.insert("epoch", reconnected.value("epoch"));
         rejected = host.call(tool, args);
         QCOMPARE(rejected.value("error").toObject().value("code").toString(), QString("PERMISSION_DENIED"));
-        QCOMPARE(f.local.written, QByteArray("pwd\r"));
+        QCOMPARE(f.local.written, written);
     }
     void directInputQueueGuardsAndReplay_data() {
         QTest::addColumn<QString>("version"); QTest::addColumn<int>("change");
@@ -488,18 +519,21 @@ private slots:
         Fixture f; QVERIFY(f.enable());
         QVERIFY(TestSupport::setTerminalGrant(f.service.access(), f.client, f.service.directory().entries().first(), true));
         QVERIFY(f.service.access().canControlTerminal(f.client, f.service.directory().entries().first()));
-        Host host; QVERIFY(host.start(f.runtime(), f.token(), {}, false, version));
+        Host host{2}; QVERIFY(host.start(f.runtime(), f.token(), {}, false, version));
         const auto count = f.service.statistics().value("requests").toString().toULongLong();
         auto wait = f.identity(); wait.insert("source", "log");
-        wait.insert("texts", QJsonArray{"never-match"}); wait.insert("waitMs", 600);
-        host.begin("novaterm_wait_text", wait); host.begin("novaterm_wait_text", wait);
+        wait.insert("texts", QJsonArray{"never-match"}); wait.insert("waitMs", 900);
+        for (int i = 0; i < Budget::MaxActiveRequests; ++i)
+            host.begin("novaterm_wait_text", wait);
+        QTRY_COMPARE(f.service.statistics().value("requests").toString().toULongLong(),
+                     count + quint64(Budget::MaxActiveRequests));
         auto input = f.identity(); input.insert("operationId", newId());
         input.insert("actions", QJsonArray{QJsonObject{{"type", "text"}, {"text", "once"}}, QJsonObject{{"type", "line_ending"}}});
         input.insert("waitMs", 0);
         const int requestId = host.begin("novaterm_interact_terminal", input);
         int replayId = 0;
         if (!change) replayId = host.begin("novaterm_interact_terminal", input);
-        const int total = change ? 3 : 4;
+        const int total = Budget::MaxActiveRequests + (change ? 1 : 2);
         QTRY_COMPARE(f.service.statistics().value("requests").toString().toULongLong(), count + quint64(total));
         QVERIFY(f.local.written.isEmpty()); // Both inputs are queued, not yet admitted.
         if (change == 1) f.session.writeUserInput("human\r");
@@ -523,6 +557,221 @@ private slots:
             QVERIFY2((QStringList{"CONTROL_INVALID", "SESSION_NOT_AVAILABLE", "STALE_SESSION_EPOCH", "TERMINAL_PERMISSION_REQUIRED", "PERMISSION_DENIED"}.contains(code)), qPrintable(code));
             QTest::qWait(20); QCOMPARE(f.local.written, change == 1 ? QByteArray("human\r") : QByteArray{});
         }
+    }
+    void httpRequestQueueCapacity_data() {
+        QTest::addColumn<QString>("version");
+        QTest::newRow("2025-11-25") << QString(ProtocolVersion);
+        QTest::newRow("2026-07-28") << QString("2026-07-28");
+    }
+    void httpRequestQueueCapacity() {
+        QFETCH(QString, version);
+        Fixture f;
+        QVERIFY(f.enable());
+        // Qt 的单个 HTTP/1.1 客户端连接池无法同时打开 19 条 SSE 流。
+        Host host{4};
+        QVERIFY(host.start(f.runtime(), f.token(), {}, false, version));
+
+        auto wait = f.identity();
+        wait.insert("source", "screen");
+        wait.insert("start", "current");
+        wait.insert("texts", QJsonArray{"queue-capacity-marker"});
+        wait.insert("waitMs", 5000);
+        QSet<int> waiting;
+        for (int i = 0; i < 8; ++i)
+            waiting.insert(host.begin("novaterm_wait_text", wait));
+        QTRY_COMPARE(f.service.statistics().value("peakRequests").toInt(), 8);
+
+        QSet<int> queued;
+        for (int i = 0; i < 10; ++i)
+            queued.insert(host.begin("novaterm_list_sessions", {}));
+        QTRY_COMPARE(f.service.statistics().value("peakRequests").toInt(), 18);
+        const int overflow = host.begin("novaterm_list_sessions", {});
+        const auto excess = host.next(1000);
+        QCOMPARE(excess.value("id").toInt(), overflow);
+        const auto error = excess.value("result").toObject().value("structuredContent")
+            .toObject().value("error").toObject();
+        QCOMPARE(error.value("code").toString(), QString("BUSY"));
+        QCOMPARE(error.value("retryAfterMs").toInt(), 250);
+
+        QVERIFY(f.core.writeInput("queue-capacity-marker\r\n").fullyAccepted());
+        for (int i = 0; i < 18; ++i) {
+            const auto reply = host.next();
+            const int id = reply.value("id").toInt();
+            const auto result = reply.value("result").toObject().value("structuredContent").toObject();
+            QVERIFY2(result.value("ok").toBool(), qPrintable(QJsonDocument(reply).toJson()));
+            if (waiting.remove(id))
+                QCOMPARE(result.value("data").toObject().value("status").toString(), QString("matched"));
+            else
+                QVERIFY(queued.remove(id));
+        }
+        QVERIFY(waiting.isEmpty());
+        QVERIFY(queued.isEmpty());
+    }
+    void coldHistoryPreservesScreenAndCursor_data() {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("full") << QString("full");
+        QTest::newRow("compact") << QString("compact");
+        QTest::newRow("compatibility") << QString{};
+    }
+    void coldHistoryPreservesScreenAndCursor() {
+        QFETCH(QString, mode);
+        auto history = std::make_shared<NovaTerm::HistoryCompressionService>();
+        Fixture f;
+        QVERIFY(f.enable());
+        QVERIFY(f.core.waitForIdle());
+        QVERIFY(f.core.clearAll());
+        NovaTerm::HistoryCompressionPolicy policy;
+        policy.enabled = true;
+        QVERIFY(f.core.configureHistory(history, policy));
+        QByteArray output;
+        for (int i = 0; i < 2500; ++i)
+            output += QByteArray::number(i) + QByteArray(65, 'x') + "\r\n";
+        output += "current-screen-marker";
+        QVERIFY(f.core.writeInput(output).fullyAccepted());
+        QVERIFY(f.core.waitForIdle());
+        QTRY_VERIFY(f.core.scrollbackStatistics().compressedBlocks > 0);
+        QTRY_COMPARE(history->statistics().outstandingTasks, std::size_t(0));
+        Host host;
+        QVERIFY(host.start(f.runtime(), f.token()));
+        const auto misses = history->statistics().resources.cacheMisses;
+        auto screen = f.identity();
+        screen.insert("source", "screen");
+        screen.insert("start", "current");
+        screen.insert("texts", QJsonArray{"current-screen-marker"});
+        screen.insert("waitMs", 1000);
+        const auto match = host.call("novaterm_wait_text", screen).value("data").toObject();
+        QCOMPARE(match.value("status").toString(), QString("matched"));
+        QCOMPARE(history->statistics().resources.cacheMisses, misses);
+
+        auto args = f.identity();
+        if (!mode.isEmpty()) args.insert("responseMode", mode);
+        const auto first = host.call("novaterm_read_context", args);
+        QVERIFY2(first.value("ok").toBool(), qPrintable(QJsonDocument(first).toJson()));
+        const auto data = first.value("data").toObject();
+        QCOMPARE(data.value("recentOutputStatus").toString(), QString("pending"));
+        QVERIFY(data.value("resetRequired").toBool());
+        QVERIFY(data.value("nextToken").isNull());
+        QVERIFY(data.value("recentOutput").toArray().isEmpty());
+        QVERIFY(QJsonDocument(data.value("viewport").toArray()).toJson().contains("current-screen-marker"));
+
+        args.insert("includeViewport", false);
+        const auto next = host.call("novaterm_read_context", args);
+        QVERIFY2(next.value("ok").toBool(), qPrintable(QJsonDocument(next).toJson()));
+        const auto recovered = next.value("data").toObject();
+        QVERIFY(recovered.value("viewport").toArray().isEmpty());
+        QVERIFY(!recovered.contains("recentOutputStatus"));
+    }
+    void compressedLogCursorTracksLogicalPosition() {
+        auto history = std::make_shared<NovaTerm::HistoryCompressionService>();
+        Fixture f;
+        QVERIFY(f.enable());
+        QVERIFY(f.core.waitForIdle());
+        QVERIFY(f.core.clearAll());
+        NovaTerm::HistoryCompressionPolicy policy;
+        policy.enabled = true;
+        QVERIFY(f.core.configureHistory(history, policy));
+        QVERIFY(f.core.writeInput((QByteArray(68, 'x') + "\r\n").repeated(2500)).fullyAccepted());
+        QVERIFY(f.core.waitForIdle());
+        QTRY_VERIFY(f.core.scrollbackStatistics().compressedBlocks > 0);
+        QTRY_COMPARE(history->statistics().outstandingTasks, std::size_t(0));
+        Host host;
+        QVERIFY(host.start(f.runtime(), f.token()));
+        auto args = f.identity();
+        args.insert("source", "log");
+        args.insert("start", "oldest");
+        args.insert("maxBytes", 8);
+        const auto pending = host.call("novaterm_read_context", args).value("data").toObject();
+        QCOMPARE(pending.value("status").toString(), QString("pending"));
+        QVERIFY(pending.value("fragments").toArray().isEmpty());
+        QCOMPARE(pending.value("nextPosition"), pending.value("earliestPosition"));
+
+        args.remove("start");
+        args.insert("sinceToken", pending.value("nextToken"));
+        QJsonObject page;
+        QTRY_VERIFY(([&] {
+            page = host.call("novaterm_read_context", args).value("data").toObject();
+            return page.value("status") == "ok";
+        })());
+        const auto fragment = page.value("fragments").toArray().first().toObject();
+        QCOMPARE(fragment.value("text").toString(), QString("xxxxxxxx"));
+        const auto position = page.value("nextPosition").toObject();
+        QCOMPARE(position.value("lineId"), fragment.value("lineId"));
+        QCOMPARE(position.value("byteOffset").toString(), QString("8"));
+        args.insert("sinceToken", page.value("nextToken"));
+
+        const auto generation = f.core.cacheGeneration();
+        f.core.resize(100, 24);
+        QVERIFY(f.core.waitForIdle());
+        QCOMPARE(f.core.cacheGeneration(), generation);
+        const auto widened = host.call("novaterm_read_context", args).value("data").toObject();
+        QCOMPARE(widened.value("status").toString(), QString("ok"));
+        const auto continued = widened.value("fragments").toArray().first().toObject();
+        QCOMPARE(continued.value("lineId"), position.value("lineId"));
+        QCOMPARE(continued.value("byteOffset"), position.value("byteOffset"));
+        args.insert("sinceToken", widened.value("nextToken"));
+
+        f.core.resize(100, 40);
+        QVERIFY(f.core.waitForIdle());
+        QVERIFY(f.core.cacheGeneration() != generation);
+        const auto invalidated = host.call("novaterm_read_context", args).value("data").toObject();
+        QCOMPARE(invalidated.value("status").toString(), QString("invalidated"));
+        QVERIFY(invalidated.value("fragments").toArray().isEmpty());
+        QCOMPARE(invalidated.value("nextToken"), widened.value("nextToken"));
+    }
+    void concurrentColdHistoryReturnsEachScreen() {
+        struct Target {
+            TerminalCore core{80, 24};
+            LocalFake transport;
+            TerminalSession session{&core};
+        };
+        auto history = std::make_shared<NovaTerm::HistoryCompressionService>();
+        std::vector<std::unique_ptr<Target>> targets;
+        Fixture f;
+        QVERIFY(f.enable());
+        NovaTerm::HistoryCompressionPolicy policy;
+        policy.enabled = true;
+        const auto lines = (QByteArray(68, 'x') + "\r\n").repeated(2500);
+
+        for (int i = 0; i < 5; ++i) {
+            targets.emplace_back(std::make_unique<Target>());
+            auto& target = *targets.back();
+            const auto kind = i == 0 ? TransportKind::Ssh : TransportKind::Serial;
+            target.session.attach(&target.transport, TerminalSession::Ownership::Borrowed, kind);
+            QVERIFY(target.session.start());
+            f.service.directory().add(&target.session);
+            const auto entry = f.service.directory().find(target.session.id().toString(QUuid::WithoutBraces));
+            QVERIFY(entry);
+            QVERIFY(TestSupport::setGrant(f.service.access(), f.client, *entry, true));
+            QVERIFY(target.core.configureHistory(history, policy));
+            QVERIFY(target.core.writeInput(lines + "screen-marker-" + QByteArray::number(i)).fullyAccepted());
+            QVERIFY(target.core.waitForIdle());
+        }
+        for (const auto& target : targets)
+            QTRY_VERIFY(target->core.scrollbackStatistics().compressedBlocks > 0);
+        QTRY_COMPARE(history->statistics().outstandingTasks, std::size_t(0));
+
+        Host host;
+        QVERIFY(host.start(f.runtime(), f.token()));
+        QHash<int, QByteArray> expected;
+        for (int i = 0; i < int(targets.size()); ++i) {
+            const auto entry = f.service.directory().find(targets[std::size_t(i)]->session.id().toString(QUuid::WithoutBraces));
+            QVERIFY(entry);
+            const int id = host.begin("novaterm_read_context", {{"sessionId", entry->id},
+                {"epoch", entry->epoch}, {"responseMode", i == 0 ? "full" : "compact"}});
+            expected.insert(id, "screen-marker-" + QByteArray::number(i));
+        }
+        for (int i = 0; i < int(targets.size()); ++i) {
+            const auto reply = host.next();
+            const auto marker = expected.take(reply.value("id").toInt());
+            QVERIFY(!marker.isEmpty());
+            const auto result = reply.value("result").toObject().value("structuredContent").toObject();
+            QVERIFY2(result.value("ok").toBool(), qPrintable(QJsonDocument(result).toJson()));
+            const auto data = result.value("data").toObject();
+            QVERIFY(data.contains("recentOutputStatus"));
+            QVERIFY(data.value("nextToken").isNull());
+            QVERIFY(QJsonDocument(data.value("viewport").toArray()).toJson().contains(marker));
+        }
+        QVERIFY(expected.isEmpty());
     }
     void performanceTransportHandlesCoreBackpressure() {
         Fixture f(true, true);

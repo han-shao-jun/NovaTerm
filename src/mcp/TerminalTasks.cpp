@@ -196,7 +196,7 @@ public:
     bool wait(const QString& key, const Row& row, Completion done, bool stopping = false) {
         const auto count = std::count_if(waiters.cbegin(), waiters.cend(),
             [&row](const Waiter& waiter) { return waiter.row == row; });
-        if (waiters.contains(key) || count >= Budget::MaxWireCalls) {
+        if (waiters.contains(key) || count >= Budget::MaxOperationWaiters) {
             done(failure("BUSY", "Task delivery budget is full.")); return false;
         }
         waiters.insert(key, Waiter{row, std::move(done), stopping}); return true;

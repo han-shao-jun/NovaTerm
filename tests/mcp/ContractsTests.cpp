@@ -97,16 +97,24 @@ class ContractsTests : public QObject
 {
     Q_OBJECT
 private slots:
-    void relaxedAdmissionAcceptsOnlyOneCommand()
+    void relaxedAdmissionAcceptsOneCommandOrOneTextLine()
     {
         auto args = identity();
         args.insert("operationId", OperationUuid);
         args.insert("relaxedAdmission", true);
         const QJsonObject command{{"type", "command"}, {"command", "pwd"}};
+        const QJsonObject text{{"type", "text"}, {"text", "pwd"}};
+        const QJsonObject ending{{"type", "line_ending"}};
         for (const auto* name : {"novaterm_interact_terminal", "novaterm_start_task"}) {
             args.insert("actions", QJsonArray{command});
             const auto invalid = validateBusinessArguments(name, args);
             QVERIFY2(invalid.isEmpty(), qPrintable(invalid));
+            args.insert("actions", QJsonArray{text, ending});
+            QVERIFY(!isError(decodeBusinessCall(name, args)));
+            args.insert("actions", QJsonArray{ending, text});
+            QVERIFY(isError(decodeBusinessCall(name, args)));
+            args.insert("actions", QJsonArray{text, ending, ending});
+            QVERIFY(isError(decodeBusinessCall(name, args)));
             args.insert("actions", QJsonArray{command, command});
             QVERIFY(isError(decodeBusinessCall(name, args)));
             args.insert("actions", QJsonArray{QJsonObject{{"type", "key"}, {"key", "Enter"}}});
@@ -633,6 +641,9 @@ void ContractsTests::observationSchemaDescribesState()
     const auto properties = data.value("anyOf").toArray().first().toObject().value("properties").toObject();
     QCOMPARE(properties.value("screenSize").toObject().value("type").toString(), QStringLiteral("object"));
     QCOMPARE(properties.value("viewportPartial").toObject().value("type").toString(), QStringLiteral("boolean"));
+    QCOMPARE(properties.value("viewportPrefixMissing").toObject().value("type").toString(), QStringLiteral("boolean"));
+    QCOMPARE(properties.value("recentOutputStatus").toObject().value("enum").toArray(),
+        QJsonArray({"pending", "busy", "unavailable"}));
     for (const auto& name : {"control", "command", "inputReadiness"})
         QVERIFY2(!properties.value(name).toObject().value("properties").toObject().isEmpty(), name);
 }

@@ -10,13 +10,13 @@
 
 #include "mcp/contracts/Budget.h"
 
+#include <QHash>
+#include <QSet>
 #include <QString>
 
 #include <cstddef>
 #include <deque>
 #include <functional>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace NovaTerm::Mcp {
@@ -57,8 +57,9 @@ public:
     void removePeer(const QString& peer);
 
     [[nodiscard]] int activeCount(const QString& peer) const;
+    /** @brief 需等活动名额释放的请求数。 */
     [[nodiscard]] int queuedCount(const QString& peer) const;
-    /** @brief 该 peer 的排队名额是否已满；与 `enqueue()` 共用同一上限。 */
+    /** @brief 该 peer 的活动和排队名额是否均已占用。 */
     [[nodiscard]] bool queueFull(const QString& peer) const;
     [[nodiscard]] std::size_t peerCount() const;
     [[nodiscard]] bool contains(const QString& peer, const QString& request) const;
@@ -75,14 +76,14 @@ private:
     {
         int active{0};
         std::deque<Entry> queued;
-        std::unordered_set<std::string> activeRequests;
+        QSet<QString> activeRequests;
     };
 
     [[nodiscard]] Peer* findPeer(const QString& peer);
     [[nodiscard]] const Peer* findPeer(const QString& peer) const;
 
     RequestSchedulerLimits _limits;
-    std::unordered_map<std::string, Peer> _peers;
+    QHash<QString, Peer> _peers;
 };
 
 } // namespace NovaTerm::Mcp

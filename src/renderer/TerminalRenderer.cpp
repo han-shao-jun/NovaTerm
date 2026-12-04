@@ -19,6 +19,9 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QClipboard>
+#include <QDesktopServices>
+#include <QRegularExpression>
+#include <QUrl>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QFile>
@@ -200,6 +203,8 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
                 _renderScheduler->schedule(visible, revision);
             });
 
+    connect(_core, &TerminalCore::alternateScreenChanged, this,
+            [this](bool) { clearSelection(); });
     connect(_core, &TerminalCore::historyDataReady, this, [this] { requestFullFrame(); });
     connect(_core, &TerminalCore::cursorMoved, this, [this]() {
         updatePreeditOverlay();
@@ -838,10 +843,20 @@ void TerminalRenderer::copySelection()
 
 void TerminalRenderer::clearSelection()
 {
+    const bool hadSelectionState = _selectAllPending || _pendingLinkClick
+        || _selecting || _autoCopyCurrentSelection
+        || _selStart.row != -1 || _selStart.col != -1
+        || _selEnd.row != -1 || _selEnd.col != -1;
+    if (!hadSelectionState)
+        return;
+
     _selectAllPending = false;
+    _pendingLinkClick = false;
+    _pendingLinkUrl.clear();
+    _selecting = false;
+    _autoCopyCurrentSelection = false;
     _selStart = {-1, -1};
     _selEnd   = {-1, -1};
-    _selecting = false;
     requestOverlayFrame();
 }
 
@@ -869,6 +884,11 @@ void TerminalRenderer::selectAll()
 
 QPoint TerminalRenderer::widgetToCell(const QPoint& pos) const
 {
+    return widgetToCell(QPointF(pos));
+}
+
+QPoint TerminalRenderer::widgetToCell(const QPointF& pos) const
+{
     const auto [widgetCols, widgetRows] = _core->screenSize();
     const int col = std::clamp(qFloor(pos.x() / std::max<qreal>(1.0, _cellWidth)),
                                0, std::max(0, widgetCols - 1));
@@ -880,6 +900,11 @@ QPoint TerminalRenderer::widgetToCell(const QPoint& pos) const
 }
 
 QPoint TerminalRenderer::widgetToScreenCell(const QPoint& pos) const
+{
+    return widgetToScreenCell(QPointF(pos));
+}
+
+QPoint TerminalRenderer::widgetToScreenCell(const QPointF& pos) const
 {
     const auto [hitCols, hitRows] = _core->screenSize();
     const int col = std::clamp(qFloor(pos.x() / std::max<qreal>(1.0, _cellWidth)),
@@ -1679,6 +1704,9 @@ void TerminalRenderer::keyPressEvent(QKeyEvent* event)
 {
     emit activityDetected();
 
+    if (!isModifierOnlyKey(event->key()))
+        clearSelection();
+
     // 有实际输入的按键才回到实时底部。单独按下的修饰键（Ctrl/Shift/Alt/
     // Meta 等）不产生输入，却是 Ctrl+滚轮缩放、Shift+滚轮本地回看等手势的
     // 起手式；让它们回到底部会把正在翻看的历史位置直接丢掉。
@@ -1698,8 +1726,10 @@ void TerminalRenderer::inputMethodEvent(QInputMethodEvent* event)
     if (_scrollLine > 0)
         scrollToBottom();
 
-    if (!event->commitString().isEmpty())
+    if (!event->commitString().isEmpty()) {
+        clearSelection();
         _core->processTextInput(event->commitString());
+    }
     _preeditLabel->setText(event->preeditString());
     updatePreeditOverlay();
     event->accept();
@@ -1760,12 +1790,120 @@ QVariant TerminalRenderer::inputMethodQuery(
 //  鼠标事件
 // ═══════════════════════════════════════════════════════════════════
 
+QString TerminalRenderer::networkLinkAt(const QPoint& screenCell) const
+{
+    const std::vector<NovaTerm::Cell> cells =
+        _core->screenRowSnapshot(screenCell.y());
+    if (screenCell.x() < 0 || screenCell.x() >= int(cells.size()))
+        return {};
+
+    QString row;
+    row.reserve(int(cells.size()));
+    QVector<int> utf16Columns;
+    utf16Columns.reserve(int(cells.size()));
+    for (int column = 0; column < int(cells.size()); ++column) {
+        const NovaTerm::Cell& cell = cells[std::size_t(column)];
+        QString text;
+        if (cell.isWideContinuation() || cell.chars[0] == 0) {
+            text = QLatin1Char(' ');
+        } else {
+            for (const auto codepoint : cell.chars) {
+                if (codepoint == 0)
+                    break;
+                const char32_t scalar = static_cast<char32_t>(codepoint);
+                text += QString::fromUcs4(&scalar, 1);
+            }
+        }
+        row += text;
+        for (qsizetype unit = 0; unit < text.size(); ++unit)
+            utf16Columns.push_back(column);
+    }
+
+    static const QRegularExpression urlPattern(
+        QStringLiteral(R"((?:https?://|www\.)[^\s<>"']+)"),
+        QRegularExpression::CaseInsensitiveOption);
+    auto match = urlPattern.globalMatch(row);
+    while (match.hasNext()) {
+        const auto found = match.next();
+        const int start = found.capturedStart();
+        int end = found.capturedEnd();
+        while (end > start && QStringLiteral(".,;:!?)]}").contains(row.at(end - 1)))
+            --end;
+        if (start >= utf16Columns.size() || end <= start
+            || end > utf16Columns.size()) {
+            continue;
+        }
+        const int firstColumn = utf16Columns[start];
+        const int lastColumn = utf16Columns[end - 1];
+        if (screenCell.x() < std::min(firstColumn, lastColumn)
+            || screenCell.x() > std::max(firstColumn, lastColumn)) {
+            continue;
+        }
+
+        QString text = row.mid(start, end - start);
+        if (text.startsWith(QStringLiteral("www."), Qt::CaseInsensitive))
+            text.prepend(QStringLiteral("https://"));
+        const QUrl url(text, QUrl::StrictMode);
+        if ((url.scheme() == QStringLiteral("http")
+             || url.scheme() == QStringLiteral("https"))
+            && !url.host().isEmpty()) {
+            return url.toString();
+        }
+        return {};
+    }
+    return {};
+}
+
+void TerminalRenderer::openNetworkLink(const QString& link)
+{
+    const QUrl url(link, QUrl::StrictMode);
+    if ((url.scheme() == QStringLiteral("http")
+         || url.scheme() == QStringLiteral("https"))
+        && !url.host().isEmpty()
+        && !QDesktopServices::openUrl(url)) {
+        emit linkOpenFailed(link);
+    }
+}
+
+void TerminalRenderer::promotePendingLinkToSelection(const QPointF& position)
+{
+    _pendingLinkClick = false;
+    _pendingLinkUrl.clear();
+    _selecting = true;
+    _selStart = {_pendingLinkSelectionCell.y(), _pendingLinkSelectionCell.x()};
+    const QPoint cell = widgetToCell(position);
+    _selEnd = {cell.y(), cell.x()};
+    _autoCopyCurrentSelection = true;
+    requestOverlayFrame();
+}
+
 void TerminalRenderer::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton)
         _selectAllPending = false;
     emit activityDetected();
     setFocus();
+
+    _pendingLinkClick = false;
+    _pendingLinkUrl.clear();
+    if (event->button() == Qt::LeftButton
+        && _core->mouseTrackingMode() == NovaTerm::MouseTrackingMode::None
+        && !event->modifiers().testFlag(Qt::ShiftModifier)
+        && event->modifiers().testFlag(Qt::ControlModifier)) {
+        const QPoint screenCell = widgetToScreenCell(event->position());
+        const QString link = networkLinkAt(screenCell);
+        if (!link.isEmpty()) {
+            clearSelection();
+            _pendingLinkClick = true;
+            _pendingLinkPressPosition = event->position();
+            _pendingLinkSelectionCell = widgetToCell(event->position());
+            _pendingLinkUrl = link;
+            _selecting = false;
+            _autoCopyCurrentSelection = false;
+            event->accept();
+            return;
+        }
+    }
 
     // VT 鼠标跟踪开启时左键手势归应用：任何开启 ?1000/?1002/?1003 的 TUI
     // （vim、htop、opencode、claude 等）都自带选中与点击语义，本地选区
@@ -1778,19 +1916,23 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
         && !event->modifiers().testFlag(Qt::ShiftModifier);
 
     if (vtMouse) {
-        _activeGestureIsVtMouse = true;
+        if (event->button() == Qt::LeftButton) {
+            clearSelection();
+            _activeGestureIsVtMouse = true;
+        }
         _selecting = false;
         _autoCopyCurrentSelection = false;
-        const QPoint screenCell = widgetToScreenCell(event->pos());
+        const QPoint screenCell = widgetToScreenCell(event->position());
         _core->processMousePress(event, screenCell.y(), screenCell.x());
         event->accept();
         return;
     }
-    _activeGestureIsVtMouse = false;
+    if (event->button() == Qt::LeftButton)
+        _activeGestureIsVtMouse = false;
 
     // 普通终端才启用 NovaTerm 本地选择
     if (event->button() == Qt::LeftButton) {
-        const QPoint cell = widgetToCell(event->pos());
+        const QPoint cell = widgetToCell(event->position());
 
         _selecting = true;
         _selStart = {cell.y(), cell.x()};
@@ -1808,10 +1950,20 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
 
 void TerminalRenderer::mouseMoveEvent(QMouseEvent* event)
 {
+    if (_pendingLinkClick && event->buttons().testFlag(Qt::LeftButton)) {
+        if ((event->position() - _pendingLinkPressPosition).manhattanLength()
+            >= QApplication::startDragDistance()) {
+            promotePendingLinkToSelection(event->position());
+        } else {
+            event->accept();
+            return;
+        }
+    }
+
     // 本地选区手势进行中（Shift 逃生口或普通终端的左键拖动）时，
     // 移动事件归选区 —— 不能被 VT 鼠标分支抢走。
     if (_selecting) {
-        const QPoint cell = widgetToCell(event->pos());
+        const QPoint cell = widgetToCell(event->position());
         _selEnd = {cell.y(), cell.x()};
         requestOverlayFrame();
         event->accept();
@@ -1824,7 +1976,7 @@ void TerminalRenderer::mouseMoveEvent(QMouseEvent* event)
     // 徒增命令队列噪音（libvterm 内部也不会上报）。
     if (mode == NovaTerm::MouseTrackingMode::Drag ||
         mode == NovaTerm::MouseTrackingMode::Move) {
-        const QPoint cell = widgetToScreenCell(event->pos());
+        const QPoint cell = widgetToScreenCell(event->position());
         _core->processMouseMove(event, cell.y(), cell.x());
     }
 
@@ -1833,23 +1985,35 @@ void TerminalRenderer::mouseMoveEvent(QMouseEvent* event)
 
 void TerminalRenderer::mouseReleaseEvent(QMouseEvent* event)
 {
-    // 左键手势以按下时刻的归属为准：VT 鼠标手势期间应用关闭跟踪
-    // （如 TUI 退出）时，release 仍须送达应用而非落入本地选区分支；
-    // 反过来本地选区的 release 也不能因跟踪中途开启而被改投应用。
-    if (_activeGestureIsVtMouse) {
-        _activeGestureIsVtMouse = false;
-        _selecting = false;
-        _autoCopyCurrentSelection = false;
-
-        const QPoint screenCell = widgetToScreenCell(event->pos());
-        _core->processMouseRelease(event, screenCell.y(), screenCell.x());
+    if (_pendingLinkClick && event->button() == Qt::LeftButton) {
+        const QString link = _pendingLinkUrl;
+        const bool dragged =
+            (event->position() - _pendingLinkPressPosition).manhattanLength()
+            >= QApplication::startDragDistance();
+        if (dragged) {
+            promotePendingLinkToSelection(event->position());
+            _selecting = false;
+            if (_autoCopyCurrentSelection && hasSelection())
+                copySelection();
+            _autoCopyCurrentSelection = false;
+        } else {
+            _pendingLinkClick = false;
+            _pendingLinkUrl.clear();
+            openNetworkLink(link);
+        }
         event->accept();
         return;
     }
 
-    if (_core->mouseTrackingMode() != NovaTerm::MouseTrackingMode::None) {
-        // 非左键（中键/右键）没有选区手势，按当前跟踪状态转发。
-        const QPoint screenCell = widgetToScreenCell(event->pos());
+    // 左键手势以按下时刻的归属为准：VT 鼠标手势期间应用关闭跟踪
+    // （如 TUI 退出）时，release 仍须送达应用而非落入本地选区分支；
+    // 反过来本地选区的 release 也不能因跟踪中途开启而被改投应用。
+    if (_activeGestureIsVtMouse && event->button() == Qt::LeftButton) {
+        _activeGestureIsVtMouse = false;
+        _selecting = false;
+        _autoCopyCurrentSelection = false;
+
+        const QPoint screenCell = widgetToScreenCell(event->position());
         _core->processMouseRelease(event, screenCell.y(), screenCell.x());
         event->accept();
         return;
@@ -1859,7 +2023,7 @@ void TerminalRenderer::mouseReleaseEvent(QMouseEvent* event)
     if (_selecting && event->button() == Qt::LeftButton) {
         _selecting = false;
 
-        const QPoint cell = widgetToCell(event->pos());
+        const QPoint cell = widgetToCell(event->position());
         _selEnd = {cell.y(), cell.x()};
 
         if (_autoCopyCurrentSelection && hasSelection())
@@ -1872,19 +2036,33 @@ void TerminalRenderer::mouseReleaseEvent(QMouseEvent* event)
         return;
     }
 
+    if (_core->mouseTrackingMode() != NovaTerm::MouseTrackingMode::None) {
+        // 非左键（中键/右键）没有选区手势，按当前跟踪状态转发。
+        const QPoint screenCell = widgetToScreenCell(event->position());
+        _core->processMouseRelease(event, screenCell.y(), screenCell.x());
+        event->accept();
+        return;
+    }
+
+
     event->accept();
 }
 
 void TerminalRenderer::mouseDoubleClickEvent(QMouseEvent* event)
 {
-    if (event->button() == Qt::LeftButton)
+    if (event->button() == Qt::LeftButton) {
+        clearSelection();
         _selectAllPending = false;
+    }
     // Qt 把双击的第二次按下投递为 doubleClick 而非 press；VT 跟踪开启时
     // 应用需要收到这次点击（双击选中是开启鼠标跟踪的 TUI 自带语义）。
     if (_core->mouseTrackingMode() != NovaTerm::MouseTrackingMode::None
         && !event->modifiers().testFlag(Qt::ShiftModifier)) {
-        _activeGestureIsVtMouse = true;
-        const QPoint screenCell = widgetToScreenCell(event->pos());
+        if (event->button() == Qt::LeftButton) {
+            clearSelection();
+            _activeGestureIsVtMouse = true;
+        }
+        const QPoint screenCell = widgetToScreenCell(event->position());
         _core->processMousePress(event, screenCell.y(), screenCell.x());
         event->accept();
         return;
@@ -1892,7 +2070,7 @@ void TerminalRenderer::mouseDoubleClickEvent(QMouseEvent* event)
 
     if (event->button() == Qt::LeftButton) {
         // 按词选择：以空格/标点为分隔
-        const QPoint cell = widgetToCell(event->pos());
+        const QPoint cell = widgetToCell(event->position());
         const int row = cell.y();
         const int col = cell.x();
 
@@ -1991,7 +2169,7 @@ void TerminalRenderer::wheelEvent(QWheelEvent* event)
     // vim、htop、less --mouse 等自己处理滚动）。
     if (!shift
         && _core->mouseTrackingMode() != NovaTerm::MouseTrackingMode::None) {
-        const QPoint screenCell = widgetToScreenCell(event->position().toPoint());
+        const QPoint screenCell = widgetToScreenCell(event->position());
         for (int n = 0, total = std::abs(notches); n < total; ++n) {
             _core->processWheel(notches > 0, screenCell.y(), screenCell.x(),
                                 event->modifiers());
@@ -3330,232 +3508,7 @@ void TerminalRenderer::uploadCommands(
     }
 }
 
-#if 0
-void TerminalRenderer::renderTerminalFrame(QImage& frame)
-{
-    if (frame.isNull())
-        return;
-
-    frame.fill(_scheme.background);
-
-    QPainter p(&frame);
-    p.scale(devicePixelRatioF(), devicePixelRatioF());
-    p.setRenderHint(QPainter::TextAntialiasing);
-    p.setRenderHint(QPainter::Antialiasing, false);
-
-    renderCells(p, rect());
-    renderSelection(p);
-    renderCursor(p);
-}
-
-void TerminalRenderer::renderCells(QPainter& p, const QRect& dirty)
-{
-    const auto [selCols, visRows] = _core->screenSize();
-    const int cols = selCols;
-    const int sbCount    = _core->scrollbackLineCount();
-    const int totalLines = sbCount + visRows;
-
-    const int startWidgetRow = std::max(0, dirty.top() / _cellHeight);
-    const int endWidgetRow   = std::min(visRows, (dirty.bottom() / _cellHeight) + 1);
-
-    for (int widgetRow = startWidgetRow; widgetRow < endWidgetRow; ++widgetRow) {
-        const int screenRow = widgetRow - _scrollLine;
-
-        for (int col = 0; col < cols; ++col) {
-            const int x = col * _cellWidth;
-            // 跳过不在 dirty 区域的列
-            if (x + _cellWidth < dirty.left() || x > dirty.right())
-                continue;
-
-            const int y = widgetRow * _cellHeight;
-
-            if (screenRow < 0) {
-                // ── Scrollback 区域 ──────────────────────────
-                // screenRow 是负的：-1 表示最新的 scrollback 行
-                const int sbIdx = sbCount + screenRow;  // screenRow=-1 → sbCount-1
-                ScrollbackCell sc;
-                if (_core->getScrollbackCell(sbIdx, col, sc)) {
-                    if (sc.isWideContinuation())
-                        continue;
-                    renderCell(p, x, y, sc.chars.data(), sc.width,
-                               sc.attributes, sc.foreground, sc.background);
-                } else {
-                    p.fillRect(x, y, _cellWidth, _cellHeight, _scheme.background);
-                }
-            } else {
-                // ── 活跃屏幕区域 ──────────────────────────────
-                NovaTerm::Cell cell;
-                if (_core->getCell(screenRow, col, cell)) {
-                    if (cell.isWideContinuation())
-                        continue;
-                    renderCell(p, x, y, cell.chars.data(), cell.width,
-                               cell.attributes, cell.foreground, cell.background);
-                } else {
-                    p.fillRect(x, y, _cellWidth, _cellHeight, _scheme.background);
-                }
-            }
-        }
-    }
-
-    // 填充右侧和底部空白
-    const int contentWidth  = cols * _cellWidth;
-    const int contentHeight = visRows * _cellHeight;
-    if (contentWidth < width()) {
-        p.fillRect(contentWidth, 0, width() - contentWidth, height(), _scheme.background);
-    }
-    if (contentHeight < height()) {
-        p.fillRect(0, contentHeight, width(), height() - contentHeight, _scheme.background);
-    }
-}
-
-void TerminalRenderer::renderCell(QPainter& p, int x, int y,
-                                   const uint32_t* chars, char width,
-                                   const NovaTerm::CellAttributes& attrs,
-                                   const NovaTerm::TerminalColor& fg_vc,
-                                   const NovaTerm::TerminalColor& bg_vc)
-{
-    const int cellSpan = std::max(1, static_cast<int>(width));
-    const int paintWidth = _cellWidth * cellSpan;
-
-    QColor fg = vtermColorToQColor(fg_vc);
-    QColor bg = vtermColorToQColor(bg_vc);
-
-    // Reverse: 交换前景/背景
-    if (attrs.reverse) std::swap(fg, bg);
-
-    // ── 背景 ─────────────────────────────────────────────────
-    p.fillRect(x, y, paintWidth, _cellHeight, bg);
-
-    if (attrs.conceal)
-        return;  // 隐藏文字
-
-    if (chars[0] == 0 || chars[0] == ' ')
-        return;  // 空 cell，只画背景
-
-    // ── 前景文字 ─────────────────────────────────────────────
-    QFont f = _font;
-    if (attrs.bold) f.setBold(true);
-
-    p.setFont(f);
-    p.setPen(fg);
-
-    const QString text =
-        cellCharsToString(chars, NovaTerm::MaxCharsPerCell);
-    if (text.isEmpty()) return;
-
-    // 文字基线对齐
-    const qreal textY = y + _fm->ascent();
-    p.drawText(QPointF(x, textY), text);
-
-    // ── 下划线 ───────────────────────────────────────────────
-    if (attrs.underline != VTERM_UNDERLINE_OFF) {
-        const int ulY = y + static_cast<int>(_fm->ascent()) + 2;
-        p.setPen(fg);
-        if (attrs.underline == VTERM_UNDERLINE_DOUBLE) {
-            p.drawLine(x, ulY, x + paintWidth, ulY);
-            p.drawLine(x, ulY + 2, x + paintWidth, ulY + 2);
-        } else {
-            // SINGLE or CURLY (curl 暂简化为单线)
-            p.drawLine(x, ulY, x + paintWidth, ulY);
-        }
-    }
-
-    // ── 删除线 ───────────────────────────────────────────────
-    if (attrs.strike) {
-        const int stY = y + _cellHeight / 2;
-        p.setPen(fg);
-        p.drawLine(x, stY, x + paintWidth, stY);
-    }
-}
-
-void TerminalRenderer::renderCursor(QPainter& p)
-{
-    if (!_core->cursorVisible() || _scrollLine != 0)
-        return;
-
-    const auto cpos = _core->cursorPosition();
-    const auto [cursorCols, cursorRows] = _core->screenSize();
-    if (cpos.row < 0 || cpos.row >= cursorRows ||
-        cpos.col < 0 || cpos.col >= cursorCols)
-        return;
-
-    const QPoint widgetPos = cellToWidget(cpos.row, cpos.col);
-
-    // 光标闪烁
-    if (_core->cursorBlink() && !_cursorBlinkVisible)
-        return;
-
-    const QColor cursorColor = _scheme.cursorColor.isValid()
-        ? _scheme.cursorColor
-        : _scheme.foreground;
-
-    p.save();
-
-    // 读取光标位置的 cell 以获取前景色
-    NovaTerm::Cell cell;
-    QColor cellFg = _scheme.foreground;
-    if (_core->getCell(cpos.row, cpos.col, cell) && cell.chars[0]) {
-        cellFg = terminalColorToQColor(cell.foreground, true);
-    }
-
-    switch (_core->cursorShape()) {
-    case VTERM_PROP_CURSORSHAPE_UNDERLINE:
-        p.fillRect(widgetPos.x(),
-                    widgetPos.y() + _cellHeight - 2,
-                    _cellWidth, 2, cursorColor);
-        break;
-    case VTERM_PROP_CURSORSHAPE_BAR_LEFT:
-        p.fillRect(widgetPos.x(), widgetPos.y(),
-                    2, _cellHeight, cursorColor);
-        break;
-    case VTERM_PROP_CURSORSHAPE_BLOCK:
-    default: {
-        // Block: 反转 cell 颜色
-        p.setCompositionMode(QPainter::CompositionMode_Difference);
-        p.fillRect(widgetPos.x(), widgetPos.y(),
-                    _cellWidth, _cellHeight, Qt::white);
-        break;
-    }
-    }
-
-    p.restore();
-}
-
-void TerminalRenderer::renderSelection(QPainter& p)
-{
-    if (!hasSelection()) return;
-
-    NovaTerm::Position start = _selStart;
-    NovaTerm::Position end = _selEnd;
-    if (end < start)
-        std::swap(start, end);
-
-    const QColor selColor = _scheme.selectionColor.isValid()
-        ? _scheme.selectionColor
-        : QColor(84, 107, 138, 128);
-
-    // 提到循环外：原先每个选中行各问一次 rows() 与 columns()（D-016）。
-    const auto [selCols, selRows] = _core->screenSize();
-    const int lastColumn = selCols - 1;
-    for (int row = start.row; row <= end.row; ++row) {
-        const int widgetRow = row + _scrollLine;
-        if (widgetRow < 0 || widgetRow >= selRows)
-            continue;
-
-        int c1 = (row == start.row) ? start.col : 0;
-        int c2 = (row == end.row)   ? end.col   : lastColumn;
-
-        const QPoint tl = cellToWidget(widgetRow, c1);
-        const QPoint br = cellToWidget(widgetRow, c2 + 1);
-        p.fillRect(tl.x(), tl.y(),
-                    br.x() - tl.x(), _cellHeight,
-                    selColor);
-    }
-}
-
 // ── 颜色转换 ─────────────────────────────────────────────────
-
-#endif
 
 QColor TerminalRenderer::terminalColorToQColor(
     const NovaTerm::TerminalColor& color, bool foreground) const

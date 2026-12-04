@@ -11,11 +11,34 @@
 
 namespace NovaTerm::Mcp {
 
+const char* recentOutputStatus(HistoryReadStatus status)
+{
+    switch (status) {
+    case HistoryReadStatus::Found: return nullptr;
+    case HistoryReadStatus::Pending: return "pending";
+    case HistoryReadStatus::Busy: return "busy";
+    case HistoryReadStatus::NotFound:
+    case HistoryReadStatus::DecodeError: return "unavailable";
+    }
+    return nullptr;
+}
+
 ObservationService::ObservationService(std::function<qint64()> clock,
     std::function<qint64()> wallClock)
-    : _snapshots(clock), _clock(std::move(clock)),
+    : _snapshots(clock, Budget::SnapshotCoalesceInterval,
+          [](const Snapshot& value) { return !value.state.historyIncomplete(); }),
+      _screens(clock, Budget::SnapshotCoalesceInterval), _clock(std::move(clock)),
       _wallClock(std::move(wallClock))
 {
+}
+
+std::shared_ptr<const PublishedTerminalState> ObservationService::screen(
+    const SessionDirectory::Entry& entry, quint64 cacheGeneration)
+{
+    return _screens.acquire(entry.id, entry.epoch, [&] {
+        const auto screen = entry.session->tryTerminalScreen();
+        return screen && screen->state.cacheGeneration == cacheGeneration ? screen : nullptr;
+    }, nullptr, cacheGeneration);
 }
 
 std::shared_ptr<const ObservationService::Snapshot> ObservationService::snapshot(
@@ -68,7 +91,7 @@ ObservationRead ObservationService::read(const ObservationReadRequest& request,
         ++_reusedCaptures;
         ++_coalescedReads;
     }
-    if (!base) {
+    if (!base || (!request.includeViewport && base->state.historyIncomplete())) {
         result.status = ObservationRead::Status::BusyShort;
         return result;
     }
@@ -158,6 +181,8 @@ ObservationRead ObservationService::read(const ObservationReadRequest& request,
     result.outputTruncated = outputTruncated;
     result.resetRequired = reset;
     result.alternateScreen = base->state.alternateScreen;
+    result.historyStatus = base->state.historyStatus;
+    result.viewportPrefixMissing = base->state.viewportPrefixMissing;
     result.cursorRow = int(base->state.cursor.position.row);
     result.cursorColumn = int(base->state.cursor.position.col);
     result.suppressedDuplicates = base->suppressedDuplicates;
@@ -172,16 +197,10 @@ ObservationRead ObservationService::read(const ObservationReadRequest& request,
     return result;
 }
 
-CaptureSearchResult ObservationService::search(const CaptureRecord& capture,
-    const QString& query, bool caseSensitive, const QString& scope, int limit,
-    const std::function<bool()>& stop) const
-{
-    return searchCapture(capture, query, caseSensitive, scope, limit, stop);
-}
-
 void ObservationService::removeSession(const QString& session)
 {
     _snapshots.remove(session);
+    _screens.remove(session);
     _captures.removeSession(session);
     _publishedStats.remove(session);
 }

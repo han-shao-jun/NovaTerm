@@ -22,9 +22,44 @@ public:
     const LogicalLine* operator->() const { return _line; }
     const LogicalLine& operator*() const { return *_line; }
 private:
-    friend class HistoryReadCursor;
     std::shared_ptr<const void> _owner;
     const LogicalLine* _line{nullptr};
+    HistoryReadStatus _status{HistoryReadStatus::NotFound};
+    std::string _error;
+};
+
+/** @brief 拥有型整块历史句柄：供顺序游标按块内行号安全索引，不做单行指针算术。 */
+class PinnedHistoryChunk {
+public:
+    PinnedHistoryChunk() = default;
+    PinnedHistoryChunk(std::shared_ptr<const void> owner, const LogicalLine* data, isize count)
+        : _owner(std::move(owner))
+        , _data(data)
+        , _count(data && count > 0 ? count : 0)
+        , _status(_count > 0 ? HistoryReadStatus::Found : HistoryReadStatus::NotFound)
+    {
+    }
+    explicit PinnedHistoryChunk(HistoryReadStatus status, std::string error = {})
+        : _status(status), _error(std::move(error))
+    {
+    }
+    [[nodiscard]] HistoryReadStatus status() const { return _status; }
+    [[nodiscard]] const std::string& error() const { return _error; }
+    explicit operator bool() const { return _status == HistoryReadStatus::Found; }
+    [[nodiscard]] PinnedHistoryLine lineAt(isize localRow) const
+    {
+        if (_status != HistoryReadStatus::Found) {
+            return PinnedHistoryLine(_status, _error);
+        }
+        if (localRow < 0 || localRow >= _count) {
+            return {};
+        }
+        return {_owner, &_data[localRow]};
+    }
+private:
+    std::shared_ptr<const void> _owner;
+    const LogicalLine* _data{nullptr};
+    isize _count{0};
     HistoryReadStatus _status{HistoryReadStatus::NotFound};
     std::string _error;
 };

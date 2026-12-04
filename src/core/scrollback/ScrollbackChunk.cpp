@@ -15,14 +15,28 @@ HistoryLineIndex chunkLineInfo(const ScrollbackChunk& chunk, isize row) {
     const auto& line = chunk.lines[std::size_t(row)];
     return {line.id, u64(line.cells.size()), 0, line.hardBreak};
 }
-PinnedHistoryLine pinChunkLine(ScrollbackChunkPtr chunk, isize row, HistoryReadMode mode) {
-    if (!chunk || row < 0 || row >= chunkLineCount(*chunk)) return {};
-    if (chunk->encoded) {
-        if (!chunk->reader) return PinnedHistoryLine(HistoryReadStatus::DecodeError, "missing history reader");
-        return chunk->reader->read(chunk->encoded, row, mode);
+PinnedHistoryChunk pinChunk(ScrollbackChunkPtr chunk, HistoryReadMode mode)
+{
+    if (!chunk || chunkLineCount(*chunk) == 0) {
+        return {};
     }
-    const auto* line = &chunk->lines[std::size_t(row)];
-    return {std::move(chunk), line};
+    if (chunk->encoded) {
+        if (!chunk->reader) {
+            return PinnedHistoryChunk(HistoryReadStatus::DecodeError, "missing history reader");
+        }
+        return chunk->reader->readChunk(chunk->encoded, mode);
+    }
+    const auto* data = chunk->lines.data();
+    const auto count = isize(chunk->lines.size());
+    return {std::move(chunk), data, count};
+}
+
+PinnedHistoryLine pinChunkLine(ScrollbackChunkPtr chunk, isize row, HistoryReadMode mode)
+{
+    if (!chunk || row < 0 || row >= chunkLineCount(*chunk)) {
+        return {};
+    }
+    return pinChunk(std::move(chunk), mode).lineAt(row);
 }
 isize estimateChunkBytes(const ScrollbackChunk& chunk)
 {

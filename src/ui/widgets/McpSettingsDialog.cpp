@@ -59,19 +59,7 @@ public:
         const bool available = cell.state.testFlag(QStyle::State_Enabled)
             && index.flags().testFlag(Qt::ItemIsEnabled)
             && index.flags().testFlag(Qt::ItemIsUserCheckable)
-            && ((index.column()
-                    != NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::Elevation)
-                && index.column()
-                    != NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::FileTransfer)
-                && index.column()
-                    != NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::ClearTerminal)
-                && index.column()
-                    != NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::RelaxedPermissions))
-                || index.data(Qt::UserRole).toBool());
+            && index.data(Qt::UserRole).toBool();
         if (!available) cell.state &= ~QStyle::State_Enabled;
         const QRect indicatorArea = indicator.adjusted(-2, -2, 2, 2).intersected(cell.rect);
 
@@ -127,19 +115,8 @@ public:
                      const QStyleOptionViewItem& option,
                      const QModelIndex& index) override
     {
-        // QTreeWidgetItem 的 flags 作用于整行；按列拦截以保留其余权限可编辑。
-        if ((index.column()
-                == NovaTerm::Ui::SessionPermissionModel::index(
-                    NovaTerm::Ui::SessionPermissionModel::Column::Elevation)
-                || index.column()
-                    == NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::FileTransfer)
-                || index.column()
-                    == NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::ClearTerminal)
-                || index.column()
-                    == NovaTerm::Ui::SessionPermissionModel::index(
-                        NovaTerm::Ui::SessionPermissionModel::Column::RelaxedPermissions))
+        // QTreeWidgetItem 的 flags 作用于整行；各权限列在 Qt::UserRole 记录当前是否可编辑。
+        if (NovaTerm::Ui::SessionPermissionModel::isPermissionColumn(index.column())
             && !index.data(Qt::UserRole).toBool()) {
             return false;
         }
@@ -479,16 +456,16 @@ bool McpSettingsDialog::applyPermission(QTreeWidgetItem* root,
     const int elevationColumn = Model::index(Model::Column::Elevation);
     const int clearColumn = Model::index(Model::Column::ClearTerminal);
     const int relaxedColumn = Model::index(Model::Column::RelaxedPermissions);
-    root->setData(0, Qt::UserRole + 4,
-        QVariant::fromValue<qulonglong>(updated.revision.value()));
     // 服务端级联结果回写控件；整个过程屏蔽信号，避免在 itemChanged 栈内递归。
     const QSignalBlocker blocker(_sessions);
     root->setCheckState(readColumn, updated.selection.read ? Qt::Checked : Qt::Unchecked);
+    root->setData(readColumn, Qt::UserRole, true);
     root->setCheckState(fileTransferColumn,
         updated.selection.fileTransfer ? Qt::Checked : Qt::Unchecked);
     root->setData(fileTransferColumn, Qt::UserRole, updated.fileTransferSelectable);
     root->setCheckState(terminalColumn,
         updated.selection.fullTerminalInput ? Qt::Checked : Qt::Unchecked);
+    root->setData(terminalColumn, Qt::UserRole, true);
     root->setCheckState(elevationColumn,
         updated.selection.elevation ? Qt::Checked : Qt::Unchecked);
     root->setData(elevationColumn, Qt::UserRole, updated.elevationSelectable);
@@ -599,24 +576,19 @@ void McpSettingsDialog::refresh()
     for (const auto& row : _model->rows()) {
         auto* item = new QTreeWidgetItem(_sessions, {row.title, row.state, {}, {}, {}, {}});
         item->setData(0, Qt::UserRole, row.key.sessionId);
-        item->setData(0, Qt::UserRole + 1, row.key.epoch);
-        item->setData(0, Qt::UserRole + 2, row.key.attachmentId);
-        item->setData(0, Qt::UserRole + 3, row.client.str());
-        item->setData(0, Qt::UserRole + 4,
-            QVariant::fromValue<qulonglong>(row.revision.value()));
-        item->setData(0, Qt::UserRole + 5, QVariant::fromValue<qulonglong>(row.key.generation));
-        item->setData(0, Qt::UserRole + 6, row.key.targetFingerprint);
         item->setToolTip(0, row.title + '\n' + row.key.sessionId);
         if (_model->isExpanded(row.key.sessionId))
             item->setExpanded(true);
         item->setCheckState(readColumn,
             row.selection.read ? Qt::Checked : Qt::Unchecked);
+        item->setData(readColumn, Qt::UserRole, true);
         item->setCheckState(fileTransferColumn,
             row.selection.fileTransfer ? Qt::Checked : Qt::Unchecked);
         item->setData(fileTransferColumn, Qt::UserRole, row.fileTransferSelectable);
         item->setToolTip(fileTransferColumn, tr("独立允许 SFTP 上传/下载与串口文件发送。不要求共享终端读取；执行类权限，重连后需重新授权。新建或重连后的连接默认允许，可在此取消授权。首次上传仍需在 AI 对话中确认一次。"));
         item->setCheckState(terminalColumn,
             row.selection.fullTerminalInput ? Qt::Checked : Qt::Unchecked);
+        item->setData(terminalColumn, Qt::UserRole, true);
         item->setToolTip(terminalColumn, tr("允许所有使用此令牌的 AI 在本次连接输入文本、按键并执行命令。新建或重连后的连接默认允许，可在此取消授权。"));
         item->setCheckState(relaxedColumn,
             row.selection.relaxedPermissions ? Qt::Checked : Qt::Unchecked);

@@ -216,9 +216,9 @@ void ObservationStateTests::lateAcceptanceCannotReplaceNewerOperationFacts()
     auto outer = state.reserveInput(client, first, facts); QVERIFY(!isError(outer));
     auto release = first; release.operation = OperationId{"release"}; release.actions = {ReleaseAction{}};
     auto inner = state.reserveInput(client, release, facts); QVERIFY(!isError(inner));
-    QVERIFY(std::get<ObservationState::InputReservation>(inner)(true));
+    QVERIFY(std::get<ObservationState::InputReservation>(inner).commit());
     ++facts.control; facts.owner = ClientId{}; state.inputAccepted(client, release, facts);
-    QVERIFY(std::get<ObservationState::InputReservation>(outer)(true));
+    QVERIFY(std::get<ObservationState::InputReservation>(outer).commit());
     state.inputAccepted(client, first, facts);
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, release, state.inputClaims(client, facts), facts)), InputAdmission::Replay);
     QCOMPARE(errorIfAny(state.prepareInput(client, first, state.inputClaims(client, facts), facts))->code, ErrorCode::InputSequenceConflict);
@@ -234,12 +234,12 @@ void ObservationStateTests::reservationsRollbackAndRespectCapacity()
     auto pending = state.reserveInput(client, input, facts); QVERIFY(!isError(pending));
     QCOMPARE(errorIfAny(state.prepareInput(client, input, state.inputClaims(client, facts), facts))->code,
         ErrorCode::InputBusy);
-    std::get<ObservationState::InputReservation>(pending)(false);
+    QVERIFY(std::get<ObservationState::InputReservation>(pending).rollback());
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, input, state.inputClaims(client, facts), facts)), InputAdmission::Submit);
     for (int i = 0; i < Budget::MaxTerminalInputRecordsPerScope; ++i) {
         input.operation = OperationId{QString::number(i)};
         auto ticket = state.reserveInput(client, input, facts); QVERIFY(!isError(ticket));
-        QVERIFY(std::get<ObservationState::InputReservation>(ticket)(true));
+        QVERIFY(std::get<ObservationState::InputReservation>(ticket).commit());
         state.inputAccepted(client, input, facts);
     }
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, input, state.inputClaims(client, facts), facts)), InputAdmission::Replay);
@@ -250,7 +250,7 @@ void ObservationStateTests::reservationsRollbackAndRespectCapacity()
     auto release = extra; release.actions = {ReleaseAction{}};
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, release, state.inputClaims(client, facts), facts)), InputAdmission::Release);
     auto reserved = state.reserveInput(client, release, facts); QVERIFY(!isError(reserved));
-    QVERIFY(std::get<ObservationState::InputReservation>(reserved)(true));
+    QVERIFY(std::get<ObservationState::InputReservation>(reserved).commit());
     ++facts.control; facts.owner = ClientId{}; state.inputAccepted(client, release, facts);
     auto noOpRelease = release; noOpRelease.operation = OperationId{"another-release"};
     QCOMPARE(errorIfAny(state.prepareInput(client, noOpRelease, state.inputClaims(client, facts), facts))->code, ErrorCode::Busy);
@@ -261,9 +261,9 @@ void ObservationStateTests::reservationsRollbackAndRespectCapacity()
     {
         auto owned = std::make_unique<ObservationState>([&] { return now; });
         auto token = owned->reserveInput(client, extra, facts); QVERIFY(!isError(token));
-        surviving = std::get<ObservationState::InputReservation>(token);
+        surviving = std::move(std::get<ObservationState::InputReservation>(token));
     }
-    QVERIFY(!surviving(false));
+    QVERIFY(!surviving.rollback());
 }
 
 void ObservationStateTests::globalHistoryCannotEvictLiveIdentities()
@@ -276,7 +276,7 @@ void ObservationStateTests::globalHistoryCannotEvictLiveIdentities()
         input.session = facts.session.session; input.epoch = facts.session.epoch;
         input.operation = OperationId{QString::number(i)};
         auto ticket = state.reserveInput(client, input, facts); QVERIFY(!isError(ticket));
-        QVERIFY(std::get<ObservationState::InputReservation>(ticket)(true));
+        QVERIFY(std::get<ObservationState::InputReservation>(ticket).commit());
         state.inputAccepted(client, input, facts);
     }
     facts.session = {SessionId{"new-scope"}, Epoch{"e"}}; input.session = facts.session.session;

@@ -126,11 +126,12 @@ public:
         else if (!poll.isActive()) poll.start();
     }
     std::shared_ptr<const TerminalContextProvider::Snapshot> baseSnapshot(
-        const SessionDirectory::Entry& entry) {
+        const SessionDirectory::Entry& entry, bool allowScreen = true) {
         const auto generation = entry.session->core()->cacheGeneration();
         auto base = observation->snapshot(entry.id, entry.epoch,
             [&entry] { return entry.session->tryTerminalContext(); }, nullptr, generation);
-        return generation == entry.session->core()->cacheGeneration() ? base : nullptr;
+        return base && generation == entry.session->core()->cacheGeneration()
+            && (allowScreen || !base->state.historyIncomplete()) ? base : nullptr;
     }
     QJsonObject capabilities(const QString& client, const QString& id) {
         const auto entry = sessions->find(id);
@@ -285,8 +286,8 @@ public:
                 done(ToolCodec::encodeFailure(Error{ErrorCode::ControlInvalid})); return;
             }
         }
-        const auto snapshot = baseSnapshot(*entry);
-        if (!snapshot) { done(failure("BUSY", "Snapshot is being prepared.", true, 50)); return; }
+        const auto snapshot = baseSnapshot(*entry, includeViewportOf(typed).value_or(true));
+        if (!snapshot) { done(failure("BUSY", SnapshotNotReadyMessage, true, 50)); return; }
         job.since = snapshot->state.revision; job.event = ctrl->revision();
         job.cacheGeneration = snapshot->state.cacheGeneration;
         job.user = ctrl->userGeneration(); job.control = ctrl->controlGeneration();
@@ -345,14 +346,22 @@ public:
         waitContext.operation = Capabilities::OperationId{context.operation.value() + "/observe"};
         auto& port = readRequest ? observationPorts.read : observationPorts.input;
         const QPointer<TerminalInteraction> guard(q);
-        port.invoke(job, waitContext, [this, guard, done = std::move(done)](auto result) {
+        const auto initialScreen = job.initial && snapshot->state.historyIncomplete() ? snapshot : nullptr;
+        port.invoke(job, waitContext, [this, guard, initialScreen, done = std::move(done)](auto result) {
             if (!guard) return;
             const auto* completed = std::get_if<ObservationCompletion>(&result);
             if (!completed) { done(ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(result)))); return; }
             if (completed->error) { done(ToolCodec::encodeFailure(*completed->error)); return; }
             const auto current = sessions->find(completed->wait.session.session.str());
-            const auto base = current && current->session ? baseSnapshot(*current) : nullptr;
-            if (!current || !base) done(failure("SESSION_NOT_AVAILABLE", "The observation connection changed."));
+            if (!current || !current->session || current->epoch != completed->wait.session.epoch.str()
+                || !access->canRead(completed->wait.client.str(), *current)
+                || access->version(completed->wait.client.str()) != completed->wait.grant.value()) {
+                done(failure("SESSION_NOT_AVAILABLE", "The observation connection changed."));
+                return;
+            }
+            const auto base = initialScreen ? initialScreen
+                : baseSnapshot(*current, includeViewportOf(completed->wait.typed).value_or(true));
+            if (!base) done(failure("BUSY", SnapshotNotReadyMessage, true, 50));
             else done(project(completed->wait, *current, *base, wakeName(completed->wake)));
         });
         if (!guard) return;
@@ -468,7 +477,7 @@ public:
                 facts.event = ctrl->revision(); facts.user = ctrl->userGeneration();
                 facts.control = ctrl->controlGeneration(); facts.running = entry->state == SessionState::Running;
                 facts.commandFinished = ctrl->observation(job.client.str()).value("command").toObject().value("state") == "finished";
-                snapshot = baseSnapshot(*entry);
+                snapshot = baseSnapshot(*entry, includeViewportOf(job.typed).value_or(true));
                 facts.snapshotAvailable = bool(snapshot);
                 if (snapshot) {
                     facts.model = snapshot->state.revision;
@@ -505,8 +514,7 @@ public:
         data.insert("eventRevision", number(ctrl->revision())); data.insert("sessionState", SessionDirectory::stateName(entry.state));
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(snapshot.capturedAt.time_since_epoch()).count();
         data.insert("capturedAt", QDateTime::fromMSecsSinceEpoch(ms, QTimeZone::UTC).toString(Qt::ISODateWithMs));
-        const auto size = entry.session->core()->screenSize();
-        data.insert("screenSize", QJsonObject{{"columns", size.first}, {"rows", size.second}});
+        data.insert("screenSize", QJsonObject{{"columns", snapshot.state.columns}, {"rows", snapshot.state.rows}});
         const auto ending = ctrl->lineEnding();
         const auto profile = ShellIntegration::profileFor(entry.session->runtimeConfig());
         QJsonObject configuration{{"lineEnding", ending == "\r\n" ? "crlf" : ending == "\n" ? "lf" : "cr"},
@@ -548,6 +556,13 @@ public:
             {"g", number(job.grant.value())}, {"r", number(snapshot.state.revision)}, {"v", number(ctrl->revision())},
             {"u", number(ctrl->userGeneration())}, {"t", number(ctrl->controlGeneration())}};
         data.insert("nextToken", signToken(cursor, key));
+        const bool historyIncomplete = snapshot.state.historyIncomplete();
+        if (const auto status = recentOutputStatus(snapshot.state.historyStatus)) {
+            data.insert("recentOutputStatus", QString::fromLatin1(status));
+            data.insert("nextToken", QJsonValue(QJsonValue::Null));
+        }
+        if (snapshot.state.viewportPrefixMissing)
+            data.insert("viewportPrefixMissing", true);
         const bool canInput = capabilities(job.client.str(), entry.id).value("availability").toObject().value("inputAvailable").toBool();
         if (canInput) data.insert("inputToken", signToken(inputState(job.client.str(), entry), key));
         auto readiness = data.value("inputReadiness").toObject();
@@ -563,7 +578,7 @@ public:
         const bool explicitViewport = viewportOption.value_or(false);
         const bool viewport = viewportOption.value_or(
             !compact || job.initial || snapshot.state.alternateScreen || lines.isEmpty());
-        if (viewport && (!compact || explicitViewport || job.initial || changed)) {
+        if (viewport && (!compact || explicitViewport || job.initial || changed || historyIncomplete)) {
             const auto recent = std::move(lines);
             lines = {}; int row = 0;
             for (const auto& line : snapshot.state.viewport) {
@@ -575,7 +590,7 @@ public:
             || job.since > snapshot.state.revision || job.since < snapshot.resetRevision;
         data.insert("sourceGap", gap); data.insert("sourceTruncated", snapshot.state.truncated);
         data.insert("resetRequired", gap);
-        data.insert("viewportPartial", compact && viewport);
+        data.insert("viewportPartial", viewport && (compact || snapshot.state.viewportTruncated));
         const QString captureId = newId();
         if (!lines.isEmpty()) {
             const auto now = clock.elapsed();

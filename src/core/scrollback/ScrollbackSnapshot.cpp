@@ -52,15 +52,23 @@ isize ScrollbackSnapshot::rowForLineId(LineId id) const {
     }
     return -1;
 }
-PinnedHistoryLine HistoryReadCursor::lineAt(isize row) {
-    if (_pin && row >= _first && row < _last)
-        return {_pin._owner, _pin._line + row - _pinnedRow};
-    _pin = {};
-    if (row < 0 || row >= _snapshot.lineCount()) return {};
+PinnedHistoryLine HistoryReadCursor::lineAt(isize row)
+{
+    if (_chunk && row >= _first && row < _last) {
+        return _chunk.lineAt(_chunkFirstLine + row - _first);
+    }
+    _chunk = {};
+    if (row < 0 || row >= _snapshot.lineCount()) {
+        return {};
+    }
     const auto* view = viewAt(_snapshot._chunks, row);
-    if (!view) return {};
-    _first = view->documentStart; _last = _first + view->lineCount; _pinnedRow = row;
-    _pin = _snapshot.lineAt(row, HistoryReadMode::Sequential);
-    return _pin;
+    if (!view) {
+        return {};
+    }
+    _first = view->documentStart;
+    _last = _first + view->lineCount;
+    _chunkFirstLine = view->firstLine;
+    _chunk = pinChunk(view->chunk, HistoryReadMode::Sequential);
+    return _chunk.lineAt(_chunkFirstLine + row - _first);
 }
 } // namespace NovaTerm

@@ -58,6 +58,7 @@ inline QJsonValue legacyObservationSchema(const QJsonValue& value)
     }
     if (properties.contains("inputReadiness") && properties.contains("command") && properties.contains("control")) {
         properties.remove("screenSize"); properties.remove("viewportPartial"); properties.remove("lastCommand");
+        properties.remove("recentOutputStatus"); properties.remove("viewportPrefixMissing");
         properties.remove("terminalConfiguration"); properties.remove("ioStatus");
         const QJsonObject open{{"type", "object"}, {"additionalProperties", true}};
         properties.insert("inputReadiness", open); properties.insert("command", open); properties.insert("control", open);
@@ -97,7 +98,7 @@ inline QJsonValue withDirectInputContract(const QJsonValue& value)
     properties.insert("inputToken", token);
     if (name != "novaterm_request_elevation")
         properties.insert("relaxedAdmission", QJsonObject{{"type", "boolean"},
-            {"description", "Require current relaxed permission. Use true only with a single type=command action after list_sessions reports relaxedPermissions=true. Omit for text+line_ending and terminal replies."}});
+            {"description", "After list_sessions reports relaxedPermissions=true, set true for one fresh command or one nonempty text action followed by line_ending. Requires current relaxed permission. Omit for terminal replies and other input."}});
     input.insert("properties", properties); tool.insert("inputSchema", input);
     return tool;
 }

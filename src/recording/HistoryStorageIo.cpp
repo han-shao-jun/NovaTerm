@@ -22,7 +22,12 @@
 
 namespace NovaTerm::Recording::StorageIo {
 namespace {
-thread_local QString ioError;
+void setError(QString* outError, const QString& message)
+{
+    if (outError) {
+        *outError = message;
+    }
+}
 #ifdef Q_OS_WIN
 constexpr int IoRetryDelaysMs[] = {2, 4, 8, 16, 32, 64, 128, 256};
 #endif
@@ -113,21 +118,24 @@ bool regularFile(const QString& path, bool secure) {
 }
 bool privateFile(const QString& path) { return regularFile(path, true); }
 bool safeFile(const QString& path) { return regularFile(path, false); }
-bool removePrivateFile(const QString& path) {
-    ioError.clear();
-    if (!safePath(path)) { ioError = "unsafe file cleanup path"; return false; }
+bool removePrivateFile(const QString& path, QString* error) {
+    setError(error, {});
+    if (!safePath(path)) { setError(error, QStringLiteral("unsafe file cleanup path")); return false; }
     if (!QFileInfo::exists(path)) return true;
-    if (!safeFile(path)) { ioError = "unsafe file cleanup target"; return false; }
+    if (!safeFile(path)) { setError(error, QStringLiteral("unsafe file cleanup target")); return false; }
     const auto remove = [&] {
-        QFile file(path); if (file.remove()) return true; ioError = file.errorString(); return false;
+        QFile file(path);
+        if (file.remove()) return true;
+        setError(error, file.errorString());
+        return false;
     };
     if (remove()) return true;
 #ifdef Q_OS_WIN
     for (const int delay : IoRetryDelaysMs) {
         std::this_thread::sleep_for(std::chrono::milliseconds(delay));
-        if (!safePath(path)) { ioError = "unsafe file cleanup path"; return false; }
+        if (!safePath(path)) { setError(error, QStringLiteral("unsafe file cleanup path")); return false; }
         if (!QFileInfo::exists(path)) return true;
-        if (!safeFile(path)) { ioError = "unsafe file cleanup target"; return false; }
+        if (!safeFile(path)) { setError(error, QStringLiteral("unsafe file cleanup target")); return false; }
         if (remove()) return true;
     }
 #endif
@@ -152,9 +160,9 @@ bool secureTree(const QString& path) {
     }
     return true;
 }
-bool removePrivateTree(const QString& path) {
-    ioError.clear();
-    if (!safeTree(path)) { ioError = "unsafe capture cleanup path"; return false; }
+bool removePrivateTree(const QString& path, QString* error) {
+    setError(error, {});
+    if (!safeTree(path)) { setError(error, QStringLiteral("unsafe capture cleanup path")); return false; }
     if (QDir(path).removeRecursively()) return true;
 #ifdef Q_OS_WIN
     // Indexers/readers may briefly deny delete sharing. Retry the remaining
@@ -162,14 +170,14 @@ bool removePrivateTree(const QString& path) {
     // Active captures and leases are rejected by the owner before this boundary.
     for (const int delay : IoRetryDelaysMs) {
         std::this_thread::sleep_for(std::chrono::milliseconds(delay));
-        if (!safePath(path)) { ioError = "unsafe capture cleanup path"; return false; }
+        if (!safePath(path)) { setError(error, QStringLiteral("unsafe capture cleanup path")); return false; }
         if (!QFileInfo::exists(path)) return true;
-        if (!safeTree(path)) { ioError = "unsafe capture cleanup subtree"; return false; }
+        if (!safeTree(path)) { setError(error, QStringLiteral("unsafe capture cleanup subtree")); return false; }
         if (QDir(path).removeRecursively()) return true;
     }
-    ioError = QStringLiteral("capture deletion failed (Win32 %1)").arg(GetLastError());
+    setError(error, QStringLiteral("capture deletion failed (Win32 %1)").arg(GetLastError()));
 #else
-    ioError = QStringLiteral("capture deletion failed (errno %1)").arg(errno);
+    setError(error, QStringLiteral("capture deletion failed (errno %1)").arg(errno));
 #endif
     return false;
 }
@@ -222,16 +230,26 @@ bool syncDirectory(const QString& path) {
     const bool ok = ::fsync(fd) == 0; ::close(fd); return ok;
 #endif
 }
-bool replaceDurable(const QString& path, const QByteArray& bytes) {
-    ioError.clear();
-    if (!safePath(path)) return false;
+bool replaceDurable(const QString& path, const QByteArray& bytes, QString* error) {
+    setError(error, {});
+    if (!safePath(path)) {
+        setError(error, QStringLiteral("unsafe replacement path"));
+        return false;
+    }
     const QString temp = path + "." + QUuid::createUuid().toString(QUuid::WithoutBraces) + ".tmp";
     QFile file(temp);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return false;
-    if (!privateFile(temp) || file.write(bytes) != bytes.size() || !sync(file)) {
-        file.close(); QFile::remove(temp); return false;
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        setError(error, file.errorString());
+        return false;
     }
-    file.close(); bool ok;
+    if (!privateFile(temp) || file.write(bytes) != bytes.size() || !sync(file)) {
+        file.close();
+        QFile::remove(temp);
+        setError(error, QStringLiteral("temporary file write/sync failed"));
+        return false;
+    }
+    file.close();
+    bool ok;
 #ifdef Q_OS_WIN
     ok = MoveFileExW(reinterpret_cast<LPCWSTR>(temp.utf16()), reinterpret_cast<LPCWSTR>(path.utf16()),
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
@@ -251,13 +269,13 @@ bool replaceDurable(const QString& path, const QByteArray& bytes) {
 #endif
     if (!ok) {
 #ifdef Q_OS_WIN
-        ioError = QStringLiteral("atomic replacement failed (Win32 %1)").arg(replaceError);
+        setError(error, QStringLiteral("atomic replacement failed (Win32 %1)").arg(replaceError));
 #else
-        ioError = QStringLiteral("atomic replacement failed (errno %1)").arg(errno);
+        setError(error, QStringLiteral("atomic replacement failed (errno %1)").arg(errno));
 #endif
-        QFile::remove(temp); return false;
+        QFile::remove(temp);
+        return false;
     }
     return syncDirectory(QFileInfo(path).absolutePath());
 }
-QString error() { return ioError; }
 }

@@ -55,7 +55,7 @@ public:
     }
     bool wait(const std::shared_ptr<Record>& record, QString request, Completion done) {
         if (record->result) { done(*record->result); return true; }
-        if (record->waiters.size() >= size_t(Budget::MaxWireCalls)) { done(Error{ErrorCode::Busy}); return false; }
+        if (record->waiters.size() >= size_t(Budget::MaxOperationWaiters)) { done(Error{ErrorCode::Busy}); return false; }
         record->waiters.push_back({std::move(request), std::move(done)}); return true;
     }
     /** @brief 撤回尚未等待任何调用方的预留记录；不得影响已有结果的行。 */

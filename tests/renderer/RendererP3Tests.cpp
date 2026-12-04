@@ -19,6 +19,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QTest>
 #include <rhi/qrhi.h>
 #include <QtMath>
@@ -48,6 +49,20 @@ public:
     }
     static int stride(const TerminalRenderer& renderer) { return renderer._backgroundRowStrideVertices; }
     static QRhiBuffer* buffer(const TerminalRenderer& renderer) { return renderer._vertexBuffer.get(); }
+    static void setCellMetrics(TerminalRenderer& renderer, qreal width, qreal height) {
+        renderer._cellWidth = width;
+        renderer._cellHeight = height;
+    }
+    static int selectionStartColumn(const TerminalRenderer& renderer) {
+        return renderer._selStart.col;
+    }
+    static qreal cellWidth(const TerminalRenderer& renderer) {
+        return renderer._cellWidth;
+    }
+    static QString networkLinkAt(const TerminalRenderer& renderer,
+                                 const QPoint& cell) {
+        return renderer.networkLinkAt(cell);
+    }
     static QVector<int> highlight(TerminalRenderer& renderer, const NovaTerm::RendererSnapshot& snapshot) {
         return renderer.rowHighlightRoles(0, snapshot);
     }
@@ -240,6 +255,11 @@ private slots:
     void historyDoubleClickSelectsWord();
     void hardBreakSelectionKeepsNewline();
     void selectAllIncludesHistoryAndVisibleScreen();
+    void mouseSelectionUsesFractionalPointerCoordinates();
+    void terminalKeyboardInputClearsMouseSelection();
+    void networkLinkHitTestMapsUtf16OffsetsToTerminalColumns();
+    void alternateScreenChangeClearsMouseSelection();
+    void vtMouseTrackingRetainsCtrlLinkMouseEvents();
     void vtMouseTrackingClaimsLeftButtonGesture();
     void searchMatchesAppendByGeneration();
     void searchJumpReachesWrappedCell();
@@ -2156,6 +2176,103 @@ void RendererP3Tests::hardBreakSelectionKeepsNewline()
     QVERIFY(text.startsWith(QStringLiteral("AAA")));
 }
 
+void RendererP3Tests::mouseSelectionUsesFractionalPointerCoordinates()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    TerminalRendererTestAccess::setCellMetrics(renderer, 10.0, 10.0);
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput(QByteArrayLiteral("0123456789")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+
+    // 指针仍在第 3 列内部，靠近该 Cell 的右边界。
+    const QPointF pointer(29.7, 5.0);
+    QMouseEvent press(QEvent::MouseButtonPress, pointer, pointer,
+                      Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QVERIFY(QCoreApplication::sendEvent(&renderer, &press));
+    QCOMPARE(TerminalRendererTestAccess::selectionStartColumn(renderer), 2);
+}
+
+void RendererP3Tests::terminalKeyboardInputClearsMouseSelection()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput(QByteArrayLiteral("selected text"))
+                .fullyAccepted());
+    QVERIFY(core.waitForIdle());
+
+    QTest::mousePress(&renderer, Qt::LeftButton, {}, QPoint(1, 1));
+    QTest::mouseMove(&renderer, QPoint(80, 1));
+    QTest::mouseRelease(&renderer, Qt::LeftButton, {}, QPoint(80, 1));
+    QVERIFY(renderer.hasSelection());
+
+    QKeyEvent input(QEvent::KeyPress, Qt::Key_X, Qt::NoModifier,
+                    QStringLiteral("x"));
+    QCoreApplication::sendEvent(&renderer, &input);
+    QVERIFY(!renderer.hasSelection());
+
+    QTest::mousePress(&renderer, Qt::LeftButton, {}, QPoint(1, 1));
+    QTest::mouseMove(&renderer, QPoint(80, 1));
+    QTest::mouseRelease(&renderer, Qt::LeftButton, {}, QPoint(80, 1));
+    QVERIFY(renderer.hasSelection());
+    QTest::mouseDClick(&renderer, Qt::LeftButton, {}, QPoint(400, 100));
+    QVERIFY(!renderer.hasSelection());
+}
+
+void RendererP3Tests::networkLinkHitTestMapsUtf16OffsetsToTerminalColumns()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput(QString::fromUtf8("😀 https://example.com").toUtf8())
+                .fullyAccepted());
+    QVERIFY(core.waitForIdle());
+
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, QPoint(8, 0)),
+             QStringLiteral("https://example.com"));
+}
+
+void RendererP3Tests::alternateScreenChangeClearsMouseSelection()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput(QByteArrayLiteral("PRIMARY SCREEN")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+
+    QTest::mousePress(&renderer, Qt::LeftButton, {}, QPoint(1, 1));
+    QTest::mouseMove(&renderer, QPoint(81, 1));
+    QVERIFY(renderer.hasSelection());
+    QTest::mouseRelease(&renderer, Qt::LeftButton, {}, QPoint(81, 1));
+
+    QSignalSpy alternateSpy(&core, &TerminalCore::alternateScreenChanged);
+    QVERIFY(core.writeInput(QByteArrayLiteral("\x1b[?1049hALT"))
+                .fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY_WITH_TIMEOUT(!alternateSpy.isEmpty(), 1000);
+    QVERIFY(!renderer.hasSelection());
+}
+
+void RendererP3Tests::vtMouseTrackingRetainsCtrlLinkMouseEvents()
+{
+    TerminalCore core(80, 24);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput(QByteArrayLiteral("https://example.com\r\n\x1b[?1000h"))
+                .fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_COMPARE(core.mouseTrackingMode(), NovaTerm::MouseTrackingMode::Click);
+
+    QSignalSpy outputSpy(&core, &TerminalCore::outputData);
+    const int x = qRound(8 * TerminalRendererTestAccess::cellWidth(renderer)
+                         + TerminalRendererTestAccess::cellWidth(renderer) / 2);
+    QTest::mouseClick(&renderer, Qt::LeftButton, Qt::ControlModifier,
+                      QPoint(x, 1));
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY_WITH_TIMEOUT(!outputSpy.isEmpty(), 1000);
+}
+
 // VT 鼠标跟踪开启时左键手势归应用：本地选区让位、点击上报到输出流；
 // Shift+左键是本地选区的逃生口。opencode/htop 等依赖这一优先级。
 void RendererP3Tests::vtMouseTrackingClaimsLeftButtonGesture()
@@ -2444,6 +2561,13 @@ void RendererP3Tests::inputMethodCommitProducesUtf8()
     TerminalRenderer renderer(&core);
     QVERIFY(renderer.testAttribute(Qt::WA_InputMethodEnabled));
     QSignalSpy outputSpy(&core, &TerminalCore::outputData);
+    QVERIFY(core.writeInput(QByteArrayLiteral("ime selection"))
+                .fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTest::mousePress(&renderer, Qt::LeftButton, {}, QPoint(1, 1));
+    QTest::mouseMove(&renderer, QPoint(80, 1));
+    QTest::mouseRelease(&renderer, Qt::LeftButton, {}, QPoint(80, 1));
+    QVERIFY(renderer.hasSelection());
 
     QInputMethodEvent event;
     const QString committed = QString::fromUtf8(u8"中文🌟");
@@ -2451,6 +2575,7 @@ void RendererP3Tests::inputMethodCommitProducesUtf8()
     QCoreApplication::sendEvent(&renderer, &event);
 
     QVERIFY(event.isAccepted());
+    QVERIFY(!renderer.hasSelection());
     QVERIFY(core.waitForIdle());
     QTRY_VERIFY(!outputSpy.isEmpty());
 

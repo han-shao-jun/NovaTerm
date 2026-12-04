@@ -24,10 +24,11 @@ class SnapshotStore
 public:
     using Clock = std::function<qint64()>;
     using Loader = std::function<std::shared_ptr<const Snapshot>()>;
+    using Cacheable = std::function<bool(const Snapshot&)>;
 
     explicit SnapshotStore(Clock clock = {},
-        std::chrono::milliseconds interval = std::chrono::milliseconds{250})
-        : _clock(std::move(clock)), _intervalMs(interval.count())
+        std::chrono::milliseconds interval = std::chrono::milliseconds{250}, Cacheable cacheable = {})
+        : _clock(std::move(clock)), _cacheable(std::move(cacheable)), _intervalMs(interval.count())
     {
     }
 
@@ -54,7 +55,8 @@ public:
         auto snapshot = load ? load() : std::shared_ptr<const Snapshot>{};
         if (!snapshot)
             return {};
-        _entries.insert(session, Entry{epoch, cacheGeneration, now, snapshot});
+        if (!_cacheable || _cacheable(*snapshot))
+            _entries.insert(session, Entry{epoch, cacheGeneration, now, snapshot});
         return snapshot;
     }
 
@@ -73,6 +75,7 @@ private:
 
     QHash<QString, Entry> _entries;
     Clock _clock;
+    Cacheable _cacheable;
     qint64 _intervalMs{250};
 };
 

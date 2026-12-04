@@ -195,9 +195,11 @@ public:
 
     // ── 从 widget 坐标计算 cell 坐标（供外部使用）─────────────
     QPoint widgetToCell(const QPoint& pos) const;
+    QPoint widgetToCell(const QPointF& pos) const;
     // 与 widgetToCell 不同：返回屏幕行（0..rows-1），不随回看滚动偏移，
     // 供鼠标事件上报使用（终端协议上报的是可见屏幕坐标）。
     QPoint widgetToScreenCell(const QPoint& pos) const;
+    QPoint widgetToScreenCell(const QPointF& pos) const;
     RenderStatistics renderStatistics() const;
     RenderProgress renderProgress() const;
     void setTargetRefreshRate(int hz);
@@ -236,6 +238,7 @@ signals:
      *        轮询。滚轮、键盘回底、历史追加/淘汰与重排完成都会经此发布。
      */
     void scrollStateChanged(int maximumOffset, int offset);
+    void linkOpenFailed(const QString& link);
 
 protected:
     void initialize(QRhiCommandBuffer* cb) override;
@@ -358,6 +361,9 @@ private:
     int cellRowAt(int widgetY) const;
     int cellColAt(int widgetX) const;
     bool isDocumentPositionValid(const NovaTerm::Position& pos) const;
+    [[nodiscard]] QString networkLinkAt(const QPoint& screenCell) const;
+    void openNetworkLink(const QString& link);
+    void promotePendingLinkToSelection(const QPointF& position);
 
     /**
      * @brief 文档行是否为上一行的软换行延续。
@@ -573,6 +579,10 @@ private:
     // 不看 release 时刻的跟踪状态 —— 手势期间应用退出/进入鼠标模式
     // 不能切换半途手势的归属。
     bool _activeGestureIsVtMouse{false};
+    bool _pendingLinkClick{false};
+    QPointF _pendingLinkPressPosition;
+    QPoint _pendingLinkSelectionCell;
+    QString _pendingLinkUrl;
     QFuture<QPair<QString, QString>> _copyFuture;
     bool _copyInFlight{false};
     int _historyLoadingStatus{0};

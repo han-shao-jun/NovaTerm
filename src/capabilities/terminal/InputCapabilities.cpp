@@ -1,6 +1,5 @@
 #include "InputCapabilities.h"
 #include "mcp/contracts/TerminalInputValidation.h"
-#include <QScopeGuard>
 namespace NovaTerm::Capabilities::Terminal {
 namespace {
 bool matches(const InvocationLease& lease, const Mcp::SessionReference& reference)
@@ -30,30 +29,52 @@ InputCapabilities::InputCapabilities(CapabilityDispatcher& dispatcher, Mcp::Obse
             }
             if (admission != Mcp::InputAdmission::Replay) {
                 auto reserved = state.reserveInput(client, call.request, facts);
-                if (const auto* error = Mcp::errorIfAny(reserved)) { done(Mcp::Result<Mcp::InputAdmission>{*error}); return; }
-                auto finish = std::move(std::get<Mcp::ObservationState::InputReservation>(reserved));
-                const auto rollback = qScopeGuard([&finish] { finish(false); });
-                if (const auto reason = lease.check()) { done(*reason); return; }
+                if (const auto* error = Mcp::errorIfAny(reserved)) {
+                    done(Mcp::Result<Mcp::InputAdmission>{*error});
+                    return;
+                }
+                // InputReservation 析构时自动回滚未提交的预留。
+                auto reservation = std::move(std::get<Mcp::ObservationState::InputReservation>(reserved));
+                if (const auto reason = lease.check()) {
+                    done(*reason);
+                    return;
+                }
                 if (admission == Mcp::InputAdmission::Release) {
                     port.release(client, call.request);
-                    finish(true);
-                }
-                else {
+                    reservation.commit();
+                } else {
                     const bool acquired = port.acquire(client, reference);
-                    if (!alive()) { done(Rejection::Unavailable); return; }
-                    if (!acquired) {
-                        done(Mcp::Result<Mcp::InputAdmission>{Mcp::Error{Mcp::ErrorCode::TerminalBusy, "Terminal input is owned by another operation."}}); return;
+                    if (!alive()) {
+                        done(Rejection::Unavailable);
+                        return;
                     }
-                    if (const auto reason = lease.check()) { port.release(client, call.request); done(*reason); return; }
+                    if (!acquired) {
+                        done(Mcp::Result<Mcp::InputAdmission>{Mcp::Error{Mcp::ErrorCode::TerminalBusy, "Terminal input is owned by another operation."}});
+                        return;
+                    }
+                    if (const auto reason = lease.check()) {
+                        port.release(client, call.request);
+                        done(*reason);
+                        return;
+                    }
                     const bool submitted = port.submit(client, call.request);
-                    if (submitted) finish(true);
-                    if (!alive()) { done(Rejection::Unavailable); return; }
+                    if (submitted) {
+                        reservation.commit();
+                    }
+                    if (!alive()) {
+                        done(Rejection::Unavailable);
+                        return;
+                    }
                     if (!submitted) {
-                        done(Mcp::Result<Mcp::InputAdmission>{Mcp::Error{Mcp::ErrorCode::InputBusy, "Input was not accepted."}}); return;
+                        done(Mcp::Result<Mcp::InputAdmission>{Mcp::Error{Mcp::ErrorCode::InputBusy, "Input was not accepted."}});
+                        return;
                     }
                 }
-                if (!alive()) { done(Rejection::Unavailable); return; }
-                const bool retained = finish(true);
+                if (!alive()) {
+                    done(Rejection::Unavailable);
+                    return;
+                }
+                const bool retained = reservation.commit();
                 const auto after = port.facts(client, reference);
                 if (retained && !after.unavailable && after.session.session == facts.session.session
                     && after.session.epoch == facts.session.epoch && after.grant == facts.grant

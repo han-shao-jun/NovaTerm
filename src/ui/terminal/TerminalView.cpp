@@ -182,6 +182,11 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     connect(_renderer, &TerminalRenderer::historyReadMessage, this, [this](const QString& message) {
         _historyStatus->setText(message); _historyStatus->show();
     });
+    connect(_renderer, &TerminalRenderer::linkOpenFailed, this,
+            [this](const QString& link) {
+        NovaTerm::Ui::warn(this, tr("Open Link Failed"),
+                           tr("Could not open link: %1").arg(link));
+    });
 
     setFocusProxy(_renderer);
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -646,6 +651,7 @@ void TerminalView::pasteText(const QString& text)
     if (!_core || text.isEmpty() || fileTransferActive())
         return;
 
+    _renderer->clearSelection();
     _core->pasteText(text);
     _renderer->setFocus(Qt::ShortcutFocusReason);
 }
@@ -661,6 +667,7 @@ void TerminalView::submitText(const QString& text)
         return;
 
     // 粘贴与回车进入同一终端核心命令队列，保证命令完整写入后再执行。
+    _renderer->clearSelection();
     _core->pasteText(text);
     QKeyEvent enterEvent(QEvent::KeyPress, Qt::Key_Return,
                          Qt::NoModifier, QStringLiteral("\r"));

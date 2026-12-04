@@ -48,6 +48,7 @@ public:
     // Retained by leases; destruction of the authority makes it fail closed.
     std::function<std::optional<Rejection>()> validator(InvocationContext, Definition) const;
 private:
+    friend class TrustedPrincipal;
     struct State;
     std::shared_ptr<State> _state;
     static std::optional<Rejection> validate(const std::shared_ptr<State>&,

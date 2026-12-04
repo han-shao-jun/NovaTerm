@@ -12,14 +12,6 @@
 
 class ITransport;
 
-/** @brief 输入来源；后续统计和审计不得用布尔量混淆来源。 */
-enum class SessionInputOrigin
-{
-    User,
-    Mcp,
-    FileTransfer,
-};
-
 /**
  * @brief 保证用户输入优先的 Session 出站字节仲裁器。
  *

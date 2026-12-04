@@ -1,5 +1,6 @@
 /** @file ObservationState.cpp @brief 类型化输入准入、等待唤醒与失效规则。 */
 #include "ObservationState.h"
+#include "mcp/contracts/TerminalInputValidation.h"
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -97,6 +98,9 @@ struct ObservationState::InputHistory
         const TerminalControlFacts& facts) {
         return {{client, request.session}, facts.session.epoch, facts.grant,
             facts.cacheGeneration, request.operation};
+    }
+    static Key fromReservationKey(const ObservationState::InputReservation::Key& k) {
+        return {{k.client, k.session}, k.epoch, k.grant, k.cache, k.operation};
     }
     QHash<Key, Entry>::iterator erase(QHash<Key, Entry>::iterator it) {
         const auto scope = it.key().scope;
@@ -208,8 +212,12 @@ Result<InputAdmission> ObservationState::prepareInput(const ClientId& client,
     if (known != _inputs->records.cend())
         return Error{ErrorCode::InputSequenceConflict,
             "operationId already identifies an earlier accepted input; use a new ID for a new intent."};
-    if (request.requireRelaxedPermission && !facts.relaxedPermission)
-        return Error{ErrorCode::PermissionDenied, "Relaxed permission is disabled for this connection."};
+    if (request.requireRelaxedPermission) {
+        if (!facts.relaxedPermission)
+            return Error{ErrorCode::PermissionDenied, "Relaxed permission is disabled for this connection."};
+        const auto invalid = validateRelaxedTerminalActions(request.actions, request.replyToExecution.has_value());
+        if (!invalid.isEmpty()) return Error{ErrorCode::InvalidArgument, invalid};
+    }
     if (const auto error = validateInput(claims, client, facts)) return *error;
     const bool release = !request.actions.empty() && std::holds_alternative<ReleaseAction>(request.actions.front());
     const bool command = !request.actions.empty() && std::holds_alternative<CommandAction>(request.actions.front());
@@ -233,31 +241,108 @@ Result<InputAdmission> ObservationState::prepareInput(const ClientId& client,
     return InputAdmission::Submit;
 }
 
+ObservationState::InputReservation::InputReservation(
+    std::weak_ptr<InputHistory> history, Key key, quint64 serial, Clock clock)
+    : _history(std::move(history))
+    , _key(std::move(key))
+    , _serial(serial)
+    , _clock(std::move(clock))
+    , _active(true)
+{
+}
+
+ObservationState::InputReservation::~InputReservation()
+{
+    rollback();
+}
+
+ObservationState::InputReservation::InputReservation(InputReservation&& other) noexcept
+    : _history(std::move(other._history))
+    , _key(std::move(other._key))
+    , _serial(other._serial)
+    , _clock(std::move(other._clock))
+    , _active(std::exchange(other._active, false))
+{
+}
+
+ObservationState::InputReservation& ObservationState::InputReservation::operator=(InputReservation&& other) noexcept
+{
+    if (this != &other) {
+        rollback();
+        _history = std::move(other._history);
+        _key = std::move(other._key);
+        _serial = other._serial;
+        _clock = std::move(other._clock);
+        _active = std::exchange(other._active, false);
+    }
+    return *this;
+}
+
+bool ObservationState::InputReservation::commit()
+{
+    if (!_active) {
+        return false;
+    }
+    const auto owned = _history.lock();
+    if (!owned) {
+        _active = false;
+        return false;
+    }
+    auto it = owned->records.find(InputHistory::fromReservationKey(_key));
+    if (it == owned->records.end() || it->serial != _serial) {
+        _active = false;
+        return false;
+    }
+    if (it->accepted) {
+        // 重复提交幂等，不延长保留期。
+        return true;
+    }
+    it->accepted = true;
+    it->expires = _clock() + Budget::TerminalInputRecordRetention.count();
+    owned->nextExpiry = std::min(owned->nextExpiry, it->expires);
+    return true;
+}
+
+bool ObservationState::InputReservation::rollback()
+{
+    if (!_active) {
+        return false;
+    }
+    _active = false;
+    const auto owned = _history.lock();
+    if (!owned) {
+        return false;
+    }
+    auto it = owned->records.find(InputHistory::fromReservationKey(_key));
+    if (it == owned->records.end() || it->serial != _serial || it->accepted) {
+        return false;
+    }
+    owned->erase(it);
+    return true;
+}
+
 Result<ObservationState::InputReservation> ObservationState::reserveInput(const ClientId& client,
     const InteractTerminalRequest& request, const TerminalControlFacts& facts)
 {
     _inputs->prune(_clock());
     const auto key = InputHistory::key(client, request, facts);
-    if (_inputs->records.contains(key)) return Error{ErrorCode::InputBusy};
+    if (_inputs->records.contains(key)) {
+        return Error{ErrorCode::InputBusy};
+    }
     const bool releasing = !request.actions.empty()
-        && std::holds_alternative<ReleaseAction>(request.actions.front()) && facts.owner == client;
-    if (!_inputs->room(key.scope, releasing)) return Error{ErrorCode::Busy};
+        && std::holds_alternative<ReleaseAction>(request.actions.front())
+        && facts.owner == client;
+    if (!_inputs->room(key.scope, releasing)) {
+        return Error{ErrorCode::Busy};
+    }
     const auto serial = ++_inputs->nextSerial;
     _inputs->records.insert(key, {serial, 0, false});
     ++_inputs->counts[key.scope];
-    const std::weak_ptr<InputHistory> history = _inputs;
-    return InputReservation{[history, key, serial, clock = _clock](bool accepted) {
-        const auto owned = history.lock();
-        if (!owned) return false;
-        auto it = owned->records.find(key);
-        if (it == owned->records.end() || it->serial != serial) return false;
-        if (it->accepted) return true; // Replay/duplicate completion never extends retention.
-        if (!accepted) { owned->erase(it); return false; }
-        it->accepted = true;
-        it->expires = clock() + Budget::TerminalInputRecordRetention.count();
-        owned->nextExpiry = std::min(owned->nextExpiry, it->expires);
-        return true;
-    }};
+    InputReservation::Key reservationKey{
+        client, request.session, facts.session.epoch, facts.grant,
+        facts.cacheGeneration, request.operation
+    };
+    return InputReservation{_inputs, std::move(reservationKey), serial, _clock};
 }
 
 void ObservationState::inputAccepted(const ClientId& client, const InteractTerminalRequest& request,
@@ -268,8 +353,10 @@ void ObservationState::inputAccepted(const ClientId& client, const InteractTermi
     // Direct application-state users also report an already accepted operation.
     if (accepted == _inputs->records.cend()) {
         auto reserved = reserveInput(client, request, facts);
-        if (isError(reserved)) return;
-        std::get<InputReservation>(reserved)(true);
+        if (isError(reserved)) {
+            return;
+        }
+        std::get<InputReservation>(reserved).commit();
         accepted = _inputs->records.constFind(key);
     }
     if (accepted == _inputs->records.cend() || !accepted->accepted) return;

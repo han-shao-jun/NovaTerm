@@ -822,13 +822,17 @@ void AuthorizationTests::requestSchedulerEnforcesBudgetsAndCancellation()
     QCOMPARE(scheduler.enqueue(QStringLiteral("peer-1"), QStringLiteral("c"), delivery(QStringLiteral("c"))),
         Admission::Accepted);
     QCOMPARE(scheduler.enqueue(QStringLiteral("peer-1"), QStringLiteral("d"), delivery(QStringLiteral("d"))),
+        Admission::Accepted);
+    QCOMPARE(scheduler.enqueue(QStringLiteral("peer-1"), QStringLiteral("e"), delivery(QStringLiteral("e"))),
+        Admission::Accepted);
+    QCOMPARE(scheduler.enqueue(QStringLiteral("peer-1"), QStringLiteral("f"), delivery(QStringLiteral("f"))),
         Admission::QueueFull);
     QCOMPARE(scheduler.queuedCount(QStringLiteral("peer-1")), 3);
 
     auto ready = scheduler.takeReady();
     QCOMPARE(ready.size(), std::size_t(2));
     QCOMPARE(scheduler.activeCount(QStringLiteral("peer-1")), 2);
-    QCOMPARE(scheduler.queuedCount(QStringLiteral("peer-1")), 1);
+    QCOMPARE(scheduler.queuedCount(QStringLiteral("peer-1")), 3);
     for (auto& item : ready)
         item.run();
     QCOMPARE(delivered, QStringList({QStringLiteral("a"), QStringLiteral("b")}));
@@ -844,13 +848,13 @@ void AuthorizationTests::requestSchedulerEnforcesBudgetsAndCancellation()
     scheduler.cancel(QStringLiteral("peer-1"), QStringLiteral("c"));
     scheduler.complete(QStringLiteral("peer-1"), QStringLiteral("a"));
     QCOMPARE(scheduler.activeCount(QStringLiteral("peer-1")), 1);
-    QCOMPARE(scheduler.enqueue(QStringLiteral("peer-1"), QStringLiteral("e"),
-                 delivery(QStringLiteral("e"))), Admission::Accepted);
+    QCOMPARE(scheduler.enqueue(QStringLiteral("peer-1"), QStringLiteral("f"),
+                 delivery(QStringLiteral("f"))), Admission::Accepted);
     ready = scheduler.takeReady();
     QCOMPARE(ready.size(), std::size_t(1));
-    QCOMPARE(ready[0].request, QStringLiteral("e"));
+    QCOMPARE(ready[0].request, QStringLiteral("d"));
     ready[0].run();
-    QCOMPARE(delivered.last(), QStringLiteral("e"));
+    QCOMPARE(delivered.last(), QStringLiteral("d"));
     QVERIFY(!scheduler.contains(QStringLiteral("peer-1"), QStringLiteral("c")));
 
     scheduler.removePeer(QStringLiteral("peer-1"));

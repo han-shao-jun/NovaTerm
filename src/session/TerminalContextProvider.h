@@ -44,6 +44,18 @@ public:
         std::chrono::system_clock::time_point capturedAt{};
     };
     explicit TerminalContextProvider(TerminalCore* core) : _core(core) {}
+    /** @brief 屏幕匹配只采集活动屏幕及其软换行前缀。 */
+    [[nodiscard]] std::shared_ptr<const NovaTerm::PublishedTerminalState> tryScreen()
+    {
+        if (!_core) return {};
+        const auto generation = _core->cacheGeneration();
+        auto screen = _core->tryTerminalState(0, TerminalStateCache::MaxBytes,
+            TerminalStateCache::MaxLines, false);
+        if (!screen) return publishedSnapshot(generation);
+        if (screen->cacheGeneration != generation || generation != _core->cacheGeneration()) return {};
+        return std::make_shared<const NovaTerm::PublishedTerminalState>(
+            NovaTerm::PublishedTerminalState{std::move(*screen), std::chrono::system_clock::now()});
+    }
     /** @brief 取当前有界摘要；先直接 try-read，模型忙时退到 Parser 发布的不可变快照。
      *
      * 顺序很重要：try-read 是非阻塞 try-lock，模型空闲时总能取到**最新**数据，
@@ -65,39 +77,28 @@ public:
                 invalidateCache();
                 return {};
             }
-            if (!_initialized || next->revision != _state.revision
+            if (next->historyIncomplete())
+                return partialSnapshot(std::move(*next), std::chrono::system_clock::now());
+            if (!_snapshot || !_initialized || next->revision != _state.revision
                 || next->cacheGeneration != _state.cacheGeneration)
                 acceptState(std::move(*next));
             _capturedAt = std::chrono::system_clock::now();
-        } else if (NovaTerm::publishedContextSnapshotEnabled()) {
-            // 传自己的高水位，使发布物的 truncated/增量语义与直接捕获一致；
-            // 固定传 0 会让发布物恒带 truncated，消费方每次都被迫全量重发。
-            const auto published = _core->requestPublishedTerminalState(_historyId);
-            if (!published)
-                return {};
-            // A valid age/revision cannot resurrect a capture from before clear.
-            if (published->state.cacheGeneration != generation
-                || published->state.cacheGeneration != _core->cacheGeneration())
-                return {};
-            // 年龄判据双侧拒绝：system_clock 被 NTP 回拨时年龄为负，只判上界会
-            // 让任意旧发布物通过；负值同样按不可用处理。
-            const auto age = std::chrono::system_clock::now()
-                - published->capturedAt;
-            if (age < std::chrono::seconds(0) || age > MaxPublishAge)
-                return {};
+        } else {
+            const auto published = publishedSnapshot(generation);
+            if (!published) return {};
             // 只接受前进的 revision。发布物是「请求时」的快照，可能落后于上一次
             // 成功的 try-read；接受更旧的 revision 会走 acceptState 的回退分支清空
             // 缓存，而 _historyId 不随之归零，缓存无法重建。
-            if (_initialized && published->state.revision <= _state.revision) {
+            if (_snapshot && published->state.revision <= _state.revision) {
                 // 没有更新可取：沿用既有快照，不伪造 capturedAt。
                 if (_snapshot && _snapshot->state.cacheGeneration == _core->cacheGeneration())
                     return _snapshot;
                 return {};
             }
+            if (published->state.historyIncomplete())
+                return partialSnapshot(published->state, published->capturedAt);
             acceptState(published->state);
             _capturedAt = published->capturedAt;
-        } else {
-            return {};
         }
         if (!_snapshot) {
             auto snapshot = std::make_shared<Snapshot>();
@@ -121,6 +122,27 @@ private:
      *  解析器仍在提交，发布物会按 250 ms 闸门持续刷新；该上限只是解析器停摆时
      *  的兜底闸门，宁可返回 Busy 也不把旧快照当当前数据。 */
     static constexpr std::chrono::seconds MaxPublishAge{2};
+
+    [[nodiscard]] std::shared_ptr<const NovaTerm::PublishedTerminalState> publishedSnapshot(
+        NovaTerm::u64 generation) const
+    {
+        if (!NovaTerm::publishedContextSnapshotEnabled()) return {};
+        const auto published = _core->requestPublishedTerminalState(_historyId);
+        if (!published || published->state.cacheGeneration != generation
+            || generation != _core->cacheGeneration()) return {};
+        const auto age = std::chrono::system_clock::now() - published->capturedAt;
+        return age >= std::chrono::seconds(0) && age <= MaxPublishAge ? published : nullptr;
+    }
+
+    [[nodiscard]] std::shared_ptr<const Snapshot> partialSnapshot(NovaTerm::TerminalState screen,
+        std::chrono::system_clock::time_point capturedAt) const
+    {
+        if (screen.cacheGeneration != _core->cacheGeneration()) return {};
+        auto snapshot = std::make_shared<Snapshot>();
+        snapshot->state = std::move(screen);
+        snapshot->capturedAt = capturedAt;
+        return snapshot;
+    }
 
     void invalidateCache()
     {

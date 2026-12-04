@@ -97,9 +97,11 @@ struct HistoryChunkStore::Impl {
         // The private directory is already validated and pinned. Re-walking all
         // historical chunks on every commit is unnecessary; validate the actual
         // publication path, and revalidate individual chunks when they are read.
+        QString ioError;
         if (!StorageIo::safePath(directory + "/manifest.json") || !allow(IoPoint::ManifestReplace)
-            || !StorageIo::replaceDurable(directory + "/manifest.json", manifestBytes(manifest(seal, reason))))
-            return fail("manifest publication failed: " + StorageIo::error());
+            || !StorageIo::replaceDurable(directory + "/manifest.json", manifestBytes(manifest(seal, reason)), &ioError)) {
+            return fail("manifest publication failed: " + ioError);
+        }
         return true;
     }
 };
@@ -195,7 +197,10 @@ bool HistoryChunkStore::recover() {
     // a corrupt/wrong schema. No index content is evidence of committed bytes.
     for (const auto& suffix : {"", "-wal", "-shm"}) {
         const auto path = p.directory + "/index.sqlite" + suffix;
-        if (!StorageIo::removePrivateFile(path)) return p.fail("cannot replace derived index: " + StorageIo::error());
+        QString ioError;
+        if (!StorageIo::removePrivateFile(path, &ioError)) {
+            return p.fail("cannot replace derived index: " + ioError);
+        }
     }
     if (!p.index.open(p.directory) || !p.index.beginRebuild()) return p.fail("index recovery failed");
     const auto listed = QDir(p.directory + "/chunks").entryList({"*.bin"}, QDir::Files, QDir::Name);

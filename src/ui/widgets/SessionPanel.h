@@ -98,8 +98,8 @@ private:
     void deleteItem(const SessionId& id);
     void deleteSessions(const QList<SessionId>& ids); ///< 一次确认删除历史快照
     [[nodiscard]] QList<SessionId> selectedSessionIds() const; ///< 按面板顺序选中项
-    using SavedConnection = std::variant<SerialConfig, SshConfig>;
-    [[nodiscard]] std::optional<SavedConnection> restoredConnection(const RuntimeConfig&, QString& reason) const;
+    [[nodiscard]] std::optional<SerialConfig> restoreSerialConfig(const RuntimeConfig& runtime) const;
+    [[nodiscard]] std::optional<SshConfig> restoreSshConfig(const RuntimeConfig& runtime, QString& reason) const;
     void reconnectSession(const SessionId& id); ///< 按稳定 ID 重连，允许树被重建
     void reconnectItem(QTreeWidgetItem* item);
     void upsert(RuntimeConfig runtime, const QByteArray& secret = {});

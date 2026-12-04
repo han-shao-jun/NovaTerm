@@ -69,9 +69,6 @@ public:
     const GlyphCacheStatistics& statistics() const { return _statistics; }
 
 private:
-    // 缓存条目：atlas 中的位置 + 最近使用帧号（LRU 依据）。
-    struct Entry { GlyphLocation location; quint64 lastUsedFrame{0}; };
-
     // 条目数硬上限（每条 ~250 B 含 QHash 节点与 key 堆，上限约 8 MB）。
     // CJK 常用字形集（数千）与基本区全集（~3 万）都能装下；超限先清扫
     // 死条目（atlas 页已回收的），仍超则整表清空重建——与 FontManager
@@ -86,7 +83,7 @@ private:
     [[nodiscard]] bool purgeStaleEntries();
 
     GlyphAtlas _atlas;
-    QHash<GlyphKey, Entry> _entries;
+    QHash<GlyphKey, GlyphLocation> _entries;
     GlyphCacheStatistics _statistics;
 };
 

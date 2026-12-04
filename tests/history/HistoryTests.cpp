@@ -145,6 +145,17 @@ void cachePressureTests() {
     require(busy.status() == HistoryReadStatus::Busy, "pinned limit bypassed");
     auto parser = reader->read(other, 0, HistoryReadMode::Parser); require(bool(parser), "reserved parser decode failed");
     pin = {}; resources.trim(); require(resources.statistics().decodedBytes == 0, "cache charge leaked");
+
+    auto bad = std::make_shared<EncodedHistoryBlock>(*block);
+    bad->encoding = HistoryEncoding::Lz4;
+    bad->payload.assign(1, '\0');
+    const auto failed = reader->read(bad, 0, HistoryReadMode::Synchronous);
+    require(failed.status() == HistoryReadStatus::DecodeError, "corrupt block was accepted");
+    require(resources.statistics().decodedBytes == 0, "failed decode left a charge");
+    *bad = *block; // 单线程修复夹具，验证同一块没有残留正在解码标记。
+    require(bool(reader->read(bad, 0, HistoryReadMode::Synchronous)), "failed decode left the block busy");
+    resources.trim();
+    require(resources.statistics().decodedBytes == 0, "recovered block leaked a cache charge");
 }
 void multiStoreAndCancellationTests() {
     auto runtime = std::make_shared<HistoryCompressionService>();

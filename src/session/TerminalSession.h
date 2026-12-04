@@ -83,6 +83,12 @@ public:
             _contextProvider = std::make_unique<TerminalContextProvider>(_core);
         return _contextProvider->trySnapshot();
     }
+    [[nodiscard]] std::shared_ptr<const NovaTerm::PublishedTerminalState> tryTerminalScreen()
+    {
+        if (!_contextProvider)
+            _contextProvider = std::make_unique<TerminalContextProvider>(_core);
+        return _contextProvider->tryScreen();
+    }
     /** @brief 传输层指针（未附加时为 nullptr）。 */
     [[nodiscard]] ITransport* transport() const { return _transport.data(); }
     [[nodiscard]] const SessionInputPump* inputPump() const noexcept { return _inputPump; }

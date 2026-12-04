@@ -3,7 +3,6 @@ qt_add_library(novaterm_mcp_contracts STATIC
     contracts/Identifiers.cpp contracts/Identifiers.h
     contracts/Errors.cpp contracts/Errors.h
     contracts/Budget.h
-    contracts/TaskPhases.h
     contracts/SessionBinding.h contracts/TransferBinding.h
     contracts/Permissions.h
     contracts/ClearRequest.h

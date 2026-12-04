@@ -681,63 +681,67 @@ void SessionPanel::saveHistory()
         qWarning() << "Failed to save session history:" << error;
 }
 
-std::optional<SessionPanel::SavedConnection> SessionPanel::restoredConnection(const RuntimeConfig& runtime,
+std::optional<SerialConfig> SessionPanel::restoreSerialConfig(const RuntimeConfig& runtime) const
+{
+    const auto& values = runtime.transport;
+    SerialConfig config;
+    config.portName = values.value(QStringLiteral("portName")).toString();
+    config.baudRate = values.value(QStringLiteral("baudRate")).toInt();
+    config.dataBits = static_cast<QSerialPort::DataBits>(
+        values.value(QStringLiteral("dataBits")).toInt());
+    config.parity = static_cast<QSerialPort::Parity>(
+        values.value(QStringLiteral("parity")).toInt());
+    config.stopBits = static_cast<QSerialPort::StopBits>(
+        values.value(QStringLiteral("stopBits")).toInt());
+    config.flowControl = static_cast<QSerialPort::FlowControl>(
+        values.value(QStringLiteral("flowControl")).toInt());
+    config.reconnectSeconds = values.value(QStringLiteral("reconnectSeconds"), 0).toInt();
+    config.lfImpliesCr = values.value(QStringLiteral("lfImpliesCr"), false).toBool();
+    config.interactivePromptPattern = values.value(QStringLiteral("interactivePromptPattern")).toString();
+    config.interactiveLineEnding = values.value(QStringLiteral("interactiveLineEnding"), QStringLiteral("cr")).toString();
+    config.interactiveRemoteEcho = values.value(QStringLiteral("interactiveRemoteEcho"), true).toBool();
+    config.label = values.value(QStringLiteral("label")).toString();
+    if (!config.isValid()) {
+        return std::nullopt;
+    }
+    return config;
+}
+
+std::optional<SshConfig> SessionPanel::restoreSshConfig(const RuntimeConfig& runtime,
     QString& reason) const
 {
     reason.clear();
-    const auto values = runtime.transport;
-    if (runtime.transportKind == TransportKind::Serial) {
-        SerialConfig config;
-        config.portName = values.value(QStringLiteral("portName")).toString();
-        config.baudRate = values.value(QStringLiteral("baudRate")).toInt();
-        config.dataBits = static_cast<QSerialPort::DataBits>(
-            values.value(QStringLiteral("dataBits")).toInt());
-        config.parity = static_cast<QSerialPort::Parity>(
-            values.value(QStringLiteral("parity")).toInt());
-        config.stopBits = static_cast<QSerialPort::StopBits>(
-            values.value(QStringLiteral("stopBits")).toInt());
-        config.flowControl = static_cast<QSerialPort::FlowControl>(
-            values.value(QStringLiteral("flowControl")).toInt());
-        config.reconnectSeconds = values.value(QStringLiteral("reconnectSeconds"), 0).toInt();
-        config.lfImpliesCr = values.value(QStringLiteral("lfImpliesCr"), false).toBool();
-        config.interactivePromptPattern = values.value(QStringLiteral("interactivePromptPattern")).toString();
-        config.interactiveLineEnding = values.value(QStringLiteral("interactiveLineEnding"), QStringLiteral("cr")).toString();
-        config.interactiveRemoteEcho = values.value(QStringLiteral("interactiveRemoteEcho"), true).toBool();
-        config.label = values.value(QStringLiteral("label")).toString();
-        if (config.isValid()) return SavedConnection{config};
-        reason = "configuration_invalid"; return std::nullopt;
-    }
-    if (runtime.transportKind == TransportKind::Ssh) {
-        SshConfig config;
-        config.host = values.value(QStringLiteral("host")).toString();
-        config.username = values.value(QStringLiteral("username")).toString();
-        config.port = static_cast<quint16>(
-            values.value(QStringLiteral("port")).toUInt());
-        config.authMethod = values.value(QStringLiteral("authMethod")).toString();
-        config.privateKeyPath = values.value(
-            QStringLiteral("privateKeyPath")).toString();
-        config.terminalType = values.value(QStringLiteral("terminalType")).toString();
-        config.keepAliveSeconds = values.value(
-            QStringLiteral("keepAliveSeconds")).toInt();
-        config.label = values.value(QStringLiteral("label")).toString();
-        config.interactiveShellKind = values.value(QStringLiteral("interactiveShellKind")).toString();
-        if (!runtime.credentialRef.isEmpty()) {
-            const auto secret = _credentials->get(runtime.credentialRef);
-            if (secret) {
-                if (config.authMethod == QStringLiteral("password"))
-                    config.password = QString::fromUtf8(*secret);
-                else
-                    config.keyPassphrase = QString::fromUtf8(*secret);
+    const auto& values = runtime.transport;
+    SshConfig config;
+    config.host = values.value(QStringLiteral("host")).toString();
+    config.username = values.value(QStringLiteral("username")).toString();
+    config.port = static_cast<quint16>(
+        values.value(QStringLiteral("port")).toUInt());
+    config.authMethod = values.value(QStringLiteral("authMethod")).toString();
+    config.privateKeyPath = values.value(
+        QStringLiteral("privateKeyPath")).toString();
+    config.terminalType = values.value(QStringLiteral("terminalType")).toString();
+    config.keepAliveSeconds = values.value(
+        QStringLiteral("keepAliveSeconds")).toInt();
+    config.label = values.value(QStringLiteral("label")).toString();
+    config.interactiveShellKind = values.value(QStringLiteral("interactiveShellKind")).toString();
+    if (!runtime.credentialRef.isEmpty()) {
+        const auto secret = _credentials->get(runtime.credentialRef);
+        if (secret) {
+            if (config.authMethod == QStringLiteral("password")) {
+                config.password = QString::fromUtf8(*secret);
+            } else {
+                config.keyPassphrase = QString::fromUtf8(*secret);
             }
         }
-        if (!config.isValid()) {
-            reason = config.authMethod == QStringLiteral("password") && config.password.isEmpty()
-                ? QStringLiteral("authentication_required") : QStringLiteral("configuration_invalid");
-            return std::nullopt;
-        }
-        return SavedConnection{config};
     }
-    reason = "configuration_invalid"; return std::nullopt;
+    if (!config.isValid()) {
+        reason = config.authMethod == QStringLiteral("password") && config.password.isEmpty()
+            ? QStringLiteral("authentication_required")
+            : QStringLiteral("configuration_invalid");
+        return std::nullopt;
+    }
+    return config;
 }
 
 void SessionPanel::rebuildTree()
@@ -927,21 +931,22 @@ void SessionPanel::reconnectSession(const SessionId& id)
             values.value(QStringLiteral("workingDirectory")).toString());
         return;
     }
-    if (runtime.transportKind == TransportKind::Serial || runtime.transportKind == TransportKind::Ssh) {
+    if (runtime.transportKind == TransportKind::Serial) {
+        if (const auto config = restoreSerialConfig(runtime)) {
+            emit serialReconnectRequested(*config);
+        }
+        return;
+    }
+    if (runtime.transportKind == TransportKind::Ssh) {
         QString reason;
-        const auto configuration = restoredConnection(runtime, reason);
-        if (!configuration) {
-            if (runtime.transportKind == TransportKind::Ssh)
-                emit reconnectUnavailable(reason == "authentication_required"
-                    ? tr("The saved password for this session is unavailable. Edit the session and enter the password again.")
-                    : tr("The saved SSH credential is unavailable. Create the session again to refresh it."));
+        const auto config = restoreSshConfig(runtime, reason);
+        if (!config) {
+            emit reconnectUnavailable(reason == QStringLiteral("authentication_required")
+                ? tr("The saved password for this session is unavailable. Edit the session and enter the password again.")
+                : tr("The saved SSH credential is unavailable. Create the session again to refresh it."));
             return;
         }
-        std::visit([this](const auto& config) {
-            using Type = std::decay_t<decltype(config)>;
-            if constexpr (std::is_same_v<Type, SerialConfig>) emit serialReconnectRequested(config);
-            else emit sshReconnectRequested(config);
-        }, *configuration);
+        emit sshReconnectRequested(*config);
         return;
     }
     if (runtime.transportKind == TransportKind::Telnet) {

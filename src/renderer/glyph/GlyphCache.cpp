@@ -23,14 +23,13 @@ std::optional<GlyphLocation> GlyphCache::findEntry(const GlyphKey& key,
         return std::nullopt;
     // 条目存在但其所在 atlas 页可能已被回收（generation 变更）。
     // 此时位置无效，清理条目并按未命中处理。
-    if (!_atlas.isValid(found->location)) {
+    if (!_atlas.isValid(found.value())) {
         _entries.erase(found);
         ++_statistics.staleEntries;
         return std::nullopt;
     }
-    found->lastUsedFrame = frameNumber;
-    _atlas.touch(found->location, frameNumber);
-    return found->location;
+    _atlas.touch(found.value(), frameNumber);
+    return found.value();
 }
 
 std::optional<GlyphLocation> GlyphCache::find(const GlyphKey& key,
@@ -47,7 +46,7 @@ std::optional<GlyphLocation> GlyphCache::find(const GlyphKey& key,
 bool GlyphCache::purgeStaleEntries()
 {
     for (auto it = _entries.begin(); it != _entries.end();) {
-        if (_atlas.isValid(it->location)) {
+        if (_atlas.isValid(it.value())) {
             ++it;
             continue;
         }
@@ -81,7 +80,7 @@ std::optional<GlyphLocation> GlyphCache::insert(const GlyphBitmap& bitmap,
         if (purgeStaleEntries())
             _entries.clear();
     }
-    _entries.insert(bitmap.key, Entry{*location, frameNumber});
+    _entries.insert(bitmap.key, *location);
     ++_statistics.inserts;
     return location;
 }

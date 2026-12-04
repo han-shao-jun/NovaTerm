@@ -29,32 +29,30 @@ LocalShellTransport::~LocalShellTransport()
 
 void LocalShellTransport::setShellProgram(const QString& program)
 {
-    _shellProgram = program;
     _config.profile.executable = program;
-    if (_config.profile.name.isEmpty())
+    if (_config.profile.name.isEmpty()) {
         _config.profile.name = program;
+    }
 }
 
 void LocalShellTransport::setShellArgs(const QStringList& args)
 {
-    _shellArgs = args;
     _config.profile.arguments = args;
 }
 
 void LocalShellTransport::setWorkingDirectory(const QString& dir)
 {
-    _workingDir = dir;
     _config.workingDirectory = dir;
 }
 
 void LocalShellTransport::setEnvironment(const QStringList& env)
 {
-    _environment = env;
     QProcessEnvironment environment;
     for (const QString& entry : env) {
         const qsizetype equals = entry.indexOf(QLatin1Char('='));
-        if (equals > 0)
+        if (equals > 0) {
             environment.insert(entry.left(equals), entry.mid(equals + 1));
+        }
     }
     _config.environment = environment;
 }
@@ -62,17 +60,11 @@ void LocalShellTransport::setEnvironment(const QStringList& env)
 void LocalShellTransport::setShellProfile(const LocalShellProfile& profile)
 {
     _config.profile = profile;
-    _shellProgram = profile.executable;
-    _shellArgs = profile.arguments;
-    _workingDir = profile.workingDirectory;
 }
 
 void LocalShellTransport::setSessionConfig(const LocalShellConfig& config)
 {
     _config = config;
-    _shellProgram = config.profile.executable;
-    _shellArgs = config.profile.arguments;
-    _workingDir = config.effectiveWorkingDirectory();
 }
 
 void LocalShellTransport::setLifecycleState(LifecycleState state)
@@ -174,13 +166,11 @@ bool LocalShellTransport::connectToHost()
         return false;
     }
     if (!_config.isValid()) {
-        QString shell = _shellProgram;
-        if (shell.isEmpty())
-            shell = LocalShellProfiles::platformDefault().executable;
+        const QString shell = _config.profile.executable.isEmpty()
+            ? LocalShellProfiles::platformDefault().executable
+            : _config.profile.executable;
         _config.profile.name = shell;
         _config.profile.executable = shell;
-        _config.profile.arguments = _shellArgs;
-        _config.workingDirectory = _workingDir;
     }
 
     _errorString.clear();
@@ -312,16 +302,15 @@ bool LocalShellTransport::connectToHost()
         return false;
     }
     if (!_config.isValid()) {
-        QString shell = _shellProgram;
+        QString shell = _config.profile.executable;
         if (shell.isEmpty()) {
             shell = QString::fromLocal8Bit(qgetenv("ComSpec"));
-            if (shell.isEmpty())
+            if (shell.isEmpty()) {
                 shell = QStringLiteral("cmd.exe");
+            }
         }
         _config.profile.name = shell;
         _config.profile.executable = shell;
-        _config.profile.arguments = _shellArgs;
-        _config.workingDirectory = _workingDir;
     }
 
     _errorString.clear();

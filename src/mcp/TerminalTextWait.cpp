@@ -326,8 +326,7 @@ public:
         else if (now() >= state->deadline) finish(requestKey, state, "timeout");
     }
     void readScreen(const QString& requestKey, const std::shared_ptr<State>& state, const SessionDirectory::Entry& entry) {
-        const auto read = observation.snapshot(entry.id, entry.epoch,
-            [&entry] { return entry.session->tryTerminalContext(); }, nullptr, state->generation);
+        const auto read = observation.screen(entry, state->generation);
         if (!read) {
             if (now() >= state->deadline) {
                 if (state->initialized) finish(requestKey, state, "timeout");
@@ -341,7 +340,7 @@ public:
         state->capturedAt = QDateTime::fromMSecsSinceEpoch(capturedMs, QTimeZone::UTC).toString(Qt::ISODateWithMs);
         const bool first = !state->initialized;
         const auto revision = QString::number(read->state.revision);
-        state->screenTruncated = read->state.truncated;
+        state->screenTruncated = read->state.viewportTruncated;
         const bool changed = state->screenNeedsScan || state->revision != revision;
         state->initialized = true;
         state->revision = revision;

@@ -27,35 +27,80 @@ bool validKey(const QString& key)
     const auto scalars = key.toUcs4();
     return scalars.size() == 1 && QChar::isPrint(scalars.front());
 }
+QString validateTextAction(const QString& text, bool disallowControls, bool requireNonEmpty,
+    qsizetype& totalBytes)
+{
+    if (!validText(text) || (requireNonEmpty && text.isEmpty())) {
+        return QStringLiteral("Invalid argument: actions");
+    }
+    if (disallowControls && controls(text)) {
+        return QStringLiteral("text and command cannot contain C0 or DEL characters.");
+    }
+    totalBytes += text.toUtf8().size();
+    return {};
 }
+
+QString validateKeyAction(const KeyAction& value)
+{
+    if (!validText(value.key) || value.key.toUtf8().size() > 16 || !validKey(value.key)) {
+        return QStringLiteral("Invalid terminal key.");
+    }
+    QSet<int> modifiers;
+    for (const auto modifier : value.modifiers) {
+        const int number = static_cast<int>(modifier);
+        if (number < static_cast<int>(KeyModifier::Shift)
+            || number > static_cast<int>(KeyModifier::Ctrl)
+            || modifiers.contains(number)) {
+            return QStringLiteral("Invalid argument: actions");
+        }
+        modifiers.insert(number);
+    }
+    return {};
+}
+} // namespace
+
 QString validateTerminalActions(const std::vector<TerminalAction>& actions)
 {
-    if (actions.empty() || actions.size() > size_t(Budget::MaxTerminalActions)) return "Invalid argument: actions";
-    qsizetype total = 0;
-    for (const auto& action : actions) {
-        const auto error = std::visit([&total, count = actions.size()](const auto& value) -> QString {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, TextAction> || std::is_same_v<T, PasteAction> || std::is_same_v<T, CommandAction>) {
-                const auto& text = [&value]() -> const QString& {
-                    if constexpr (std::is_same_v<T, CommandAction>) return value.command; else return value.text;
-                }();
-                if (!validText(text) || (std::is_same_v<T, CommandAction> && text.isEmpty())) return "Invalid argument: actions";
-                if constexpr (std::is_same_v<T, CommandAction>) if (count != 1) return "command and release must be the only action.";
-                if constexpr (!std::is_same_v<T, PasteAction>) if (controls(text)) return "text and command cannot contain C0 or DEL characters.";
-                total += text.toUtf8().size();
-            } else if constexpr (std::is_same_v<T, KeyAction>) {
-                if (!validText(value.key) || value.key.toUtf8().size() > 16 || !validKey(value.key)) return "Invalid terminal key.";
-                QSet<int> modifiers;
-                for (const auto modifier : value.modifiers) {
-                    const auto number = int(modifier);
-                    if (number < int(KeyModifier::Shift) || number > int(KeyModifier::Ctrl) || modifiers.contains(number)) return "Invalid argument: actions";
-                    modifiers.insert(number);
-                }
-            } else if constexpr (std::is_same_v<T, ReleaseAction>) if (count != 1) return "command and release must be the only action.";
-            return {};
-        }, action);
-        if (!error.isEmpty()) return error;
+    if (actions.empty() || actions.size() > static_cast<size_t>(Budget::MaxTerminalActions)) {
+        return QStringLiteral("Invalid argument: actions");
     }
-    return total > Budget::MaxTerminalActionTextBytes ? QString("Combined action text exceeds 16 KiB.") : QString{};
+    qsizetype totalBytes = 0;
+    for (const auto& action : actions) {
+        QString error;
+        if (const auto* text = std::get_if<TextAction>(&action)) {
+            error = validateTextAction(text->text, /*disallowControls=*/true, /*requireNonEmpty=*/false, totalBytes);
+        } else if (const auto* paste = std::get_if<PasteAction>(&action)) {
+            error = validateTextAction(paste->text, /*disallowControls=*/false, /*requireNonEmpty=*/false, totalBytes);
+        } else if (const auto* command = std::get_if<CommandAction>(&action)) {
+            error = validateTextAction(command->command, /*disallowControls=*/true, /*requireNonEmpty=*/true, totalBytes);
+            if (error.isEmpty() && actions.size() != 1) {
+                error = QStringLiteral("command and release must be the only action.");
+            }
+        } else if (const auto* key = std::get_if<KeyAction>(&action)) {
+            error = validateKeyAction(*key);
+        } else if (std::holds_alternative<ReleaseAction>(action)) {
+            if (actions.size() != 1) {
+                error = QStringLiteral("command and release must be the only action.");
+            }
+        }
+        if (!error.isEmpty()) {
+            return error;
+        }
+    }
+    return totalBytes > Budget::MaxTerminalActionTextBytes
+        ? QStringLiteral("Combined action text exceeds 16 KiB.")
+        : QString{};
+}
+
+QString validateRelaxedTerminalActions(const std::vector<TerminalAction>& actions, bool replying)
+{
+    if (!replying) {
+        if (actions.size() == 1 && std::holds_alternative<CommandAction>(actions.front())) return {};
+        if (actions.size() == 2 && std::holds_alternative<LineEndingAction>(actions.back())) {
+            if (const auto* text = std::get_if<TextAction>(&actions.front()); text && !text->text.isEmpty())
+                return {};
+        }
+    }
+    return "relaxedAdmission requires one command or one text action followed by line_ending and cannot reply to running input.";
 }
 }

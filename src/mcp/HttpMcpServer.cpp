@@ -39,12 +39,12 @@ constexpr qsizetype RawRequestLimit = BodyLimit + HeaderLimit;
 // HTTP 头转为 JSON 时最坏有六倍转义；同时覆盖 method/path 字段。
 constexpr qsizetype EnvelopeLimit = BodyLimit + 128 * 1024;
 // 单次最大请求可同时保留 guard、Qt transaction/body 与待投递 JSON 信封。
-// 原始交换与信封共享额度；32个请求与16个 socket 仍各有独立数量上限。
+// 原始交换与信封共享额度；请求与 socket 各有独立数量上限。
 constexpr qsizetype InputLimit = 4 * RawRequestLimit + 128 * 1024;
 constexpr qsizetype OutputLimit = 4 * 1024 * 1024;
 constexpr qsizetype GlobalOutputLimit = 8 * 1024 * 1024;
 constexpr qsizetype SocketBuffer = 16 * 1024;
-constexpr int SocketLimit = 16;
+constexpr int SocketLimit = Budget::MaxHttpSockets;
 constexpr int RequestLimit = 32;
 using Status = QHttpServerResponder::StatusCode;
 using PeerEndpoint = std::pair<QHostAddress, quint16>;

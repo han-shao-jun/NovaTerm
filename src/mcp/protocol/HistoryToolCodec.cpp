@@ -38,33 +38,38 @@ QJsonObject outputData(const QString& name) {
 }
 }
 QJsonArray HistoryToolCodec::catalog() {
-    const QJsonObject output{{"type", "object"}, {"required", QJsonArray{"schemaVersion", "ok"}},
-        {"properties", QJsonObject{{"schemaVersion", QJsonObject{{"const", 1}}},
-            {"ok", QJsonObject{{"type", "boolean"}}}, {"data", QJsonObject{{"type", "object"}}},
-            {"error", QJsonObject{{"type", "object"}}}}}, {"additionalProperties", false}};
-    QJsonArray result;
-    const auto add = [&](QString name, QString description, QJsonObject properties, QJsonArray required) {
-        auto outputSchema = output;
-        auto outputProperties = outputSchema.value("properties").toObject();
-        outputProperties.insert("data", outputData(name)); outputSchema.insert("properties", outputProperties);
-        outputSchema.insert("oneOf", QJsonArray{
-            QJsonObject{{"properties", QJsonObject{{"ok", QJsonObject{{"const", true}}}}}, {"required", QJsonArray{"data"}}, {"not", QJsonObject{{"required", QJsonArray{"error"}}}}},
-            QJsonObject{{"properties", QJsonObject{{"ok", QJsonObject{{"const", false}}}}}, {"required", QJsonArray{"error"}}, {"not", QJsonObject{{"required", QJsonArray{"data"}}}}}});
-        result.append(QJsonObject{{"name", name}, {"description", description},
-            {"inputSchema", QJsonObject{{"type", "object"}, {"properties", properties}, {"required", required}, {"additionalProperties", false}}},
-            {"outputSchema", outputSchema}, {"annotations", QJsonObject{{"readOnlyHint", true}, {"destructiveHint", false}, {"idempotentHint", true}, {"openWorldHint", false}}}});
-    };
-    add("novaterm_list_captures", "Find saved recordings, including offline ones, for read_history or search_history. Does not start recording; use list_sessions for live terminals.",
-        {{"limit", number(200, 50)}, {"cursor", text(1024)}}, {});
-    add("novaterm_read_history", "Read original recording bytes as base64 using a captureId from list_captures. Page with cursor=nextCursor and preserve gap metadata; use read_context for the live screen.",
-        {{"captureId", text(36, true)}, {"cursor", text(1024)}, {"maxBytes", number(65536, 65536)}}, {"captureId"});
-    add("novaterm_search_history", "Find literal text in a saved recording; mode=raw_bytes takes base64 instead. Continue with cursor=nextCursor and unchanged criteria; incomplete scanning cannot prove absence.",
-        {{"captureId", text(36, true)}, {"cursor", text(1024)}, {"query", text(5464, true)},
-            {"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"text", "raw_bytes"}}, {"default", "text"}}},
-            {"maxMatches", number(128, 128)}}, {"captureId", "query"});
-    for (qsizetype i = 0; i < result.size(); ++i)
-        result[i] = Presentation::decorate(result[i].toObject());
-    return result;
+    static const QJsonArray cached = [] {
+        const QJsonObject output{{"type", "object"}, {"required", QJsonArray{"schemaVersion", "ok"}},
+            {"properties", QJsonObject{{"schemaVersion", QJsonObject{{"const", 1}}},
+                {"ok", QJsonObject{{"type", "boolean"}}}, {"data", QJsonObject{{"type", "object"}}},
+                {"error", QJsonObject{{"type", "object"}}}}}, {"additionalProperties", false}};
+        QJsonArray result;
+        const auto add = [&](QString name, QString description, QJsonObject properties, QJsonArray required) {
+            auto outputSchema = output;
+            auto outputProperties = outputSchema.value("properties").toObject();
+            outputProperties.insert("data", outputData(name));
+            outputSchema.insert("properties", outputProperties);
+            outputSchema.insert("oneOf", QJsonArray{
+                QJsonObject{{"properties", QJsonObject{{"ok", QJsonObject{{"const", true}}}}}, {"required", QJsonArray{"data"}}, {"not", QJsonObject{{"required", QJsonArray{"error"}}}}},
+                QJsonObject{{"properties", QJsonObject{{"ok", QJsonObject{{"const", false}}}}}, {"required", QJsonArray{"error"}}, {"not", QJsonObject{{"required", QJsonArray{"data"}}}}}});
+            result.append(QJsonObject{{"name", name}, {"description", description},
+                {"inputSchema", QJsonObject{{"type", "object"}, {"properties", properties}, {"required", required}, {"additionalProperties", false}}},
+                {"outputSchema", outputSchema}, {"annotations", QJsonObject{{"readOnlyHint", true}, {"destructiveHint", false}, {"idempotentHint", true}, {"openWorldHint", false}}}});
+        };
+        add("novaterm_list_captures", "Find saved recordings, including offline ones, for read_history or search_history. Does not start recording; use list_sessions for live terminals.",
+            {{"limit", number(200, 50)}, {"cursor", text(1024)}}, {});
+        add("novaterm_read_history", "Read original recording bytes as base64 using a captureId from list_captures. Page with cursor=nextCursor and preserve gap metadata; use read_context for the live screen.",
+            {{"captureId", text(36, true)}, {"cursor", text(1024)}, {"maxBytes", number(65536, 65536)}}, {"captureId"});
+        add("novaterm_search_history", "Find literal text in a saved recording; mode=raw_bytes takes base64 instead. Continue with cursor=nextCursor and unchanged criteria; incomplete scanning cannot prove absence.",
+            {{"captureId", text(36, true)}, {"cursor", text(1024)}, {"query", text(5464, true)},
+                {"mode", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"text", "raw_bytes"}}, {"default", "text"}}},
+                {"maxMatches", number(128, 128)}}, {"captureId", "query"});
+        for (qsizetype i = 0; i < result.size(); ++i) {
+            result[i] = Presentation::decorate(result[i].toObject());
+        }
+        return result;
+    }();
+    return cached;
 }
 bool HistoryToolCodec::known(const QString& name) {
     return name == "novaterm_list_captures" || name == "novaterm_read_history" || name == "novaterm_search_history";
@@ -109,13 +114,15 @@ QString HistoryToolCodec::validate(const QString& name, const QJsonObject& args)
     }
     return {};
 }
-QString HistoryToolCodec::toolName(const HistoryToolRequest& request) {
-    return std::visit([](const auto& value) -> QString {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, ListCapturesRequest>) return "novaterm_list_captures";
-        else if constexpr (std::is_same_v<T, ReadHistoryRequest>) return "novaterm_read_history";
-        else return "novaterm_search_history";
-    }, request);
+QString HistoryToolCodec::toolName(const HistoryToolRequest& request)
+{
+    if (std::holds_alternative<ListCapturesRequest>(request)) {
+        return QStringLiteral("novaterm_list_captures");
+    }
+    if (std::holds_alternative<ReadHistoryRequest>(request)) {
+        return QStringLiteral("novaterm_read_history");
+    }
+    return QStringLiteral("novaterm_search_history");
 }
 Result<HistoryToolRequest> HistoryToolCodec::decode(const QString& name, const QJsonObject& args) {
     const auto invalid = validate(name, args);

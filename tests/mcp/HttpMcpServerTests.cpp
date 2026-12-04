@@ -196,7 +196,8 @@ void HttpMcpServerTests::sameSourcePortSocketsRespectLimit()
     const int port = listen(server);
     QVERIFY(port > 0);
     std::vector<std::unique_ptr<QTcpSocket>> sockets;
-    for (int i = 0; i < 16; ++i) {
+    constexpr int limit = NovaTerm::Mcp::Budget::MaxHttpSockets;
+    for (int i = 0; i < limit; ++i) {
         auto socket = std::make_unique<QTcpSocket>();
         const auto address = QHostAddress(i % 2 ? "127.0.0.2" : "127.0.0.1");
         const auto sourcePort = i % 2 ? sockets.back()->localPort() : quint16(0);
@@ -205,13 +206,13 @@ void HttpMcpServerTests::sameSourcePortSocketsRespectLimit()
         QVERIFY(socket->waitForConnected());
         sockets.push_back(std::move(socket));
     }
-    QTRY_COMPARE(server.statistics().value("liveSockets").toInt(), 16);
+    QTRY_COMPARE(server.statistics().value("liveSockets").toInt(), limit);
     QTcpSocket overflow;
     overflow.connectToHost("127.0.0.1", quint16(port));
     QVERIFY(overflow.waitForConnected());
     collect(overflow);
     QCOMPARE(overflow.state(), QAbstractSocket::UnconnectedState);
-    QCOMPARE(server.statistics().value("peakSockets").toInt(), 16);
+    QCOMPARE(server.statistics().value("peakSockets").toInt(), limit);
 }
 
 void HttpMcpServerTests::lanAddressBindsAlongsideLoopback()
@@ -670,7 +671,7 @@ void HttpMcpServerTests::socketLimitAndStopWithoutGuiRoundtrip()
     const int port = listen(server);
     QVERIFY(port > 0);
     std::vector<std::unique_ptr<QTcpSocket>> sockets;
-    for (int i = 0; i < 17; ++i) {
+    for (int i = 0; i <= NovaTerm::Mcp::Budget::MaxHttpSockets; ++i) {
         auto socket = std::make_unique<QTcpSocket>();
         socket->connectToHost("127.0.0.1", quint16(port));
         QVERIFY(socket->waitForConnected());

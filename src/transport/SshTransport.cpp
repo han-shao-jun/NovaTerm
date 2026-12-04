@@ -782,7 +782,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
             [](socket_t, int, void* context) {
                 static_cast<SshWorkerWakeup*>(context)->consume();
                 return 0;
-            }, _wakeup.get()) != SSH_OK) {
+            }, wakeup.get()) != SSH_OK) {
         reportError(QStringLiteral("Cannot register SSH worker wakeup socket."),
                     TransportErrorCategory::Io);
         ssh_event_free(event);

@@ -17,6 +17,8 @@ namespace NovaTerm {
 /** @brief 首尾/定位/淘汰仅访问索引，不物化 Cell。 */
 isize chunkLineCount(const ScrollbackChunk& chunk);
 HistoryLineIndex chunkLineInfo(const ScrollbackChunk& chunk, isize row);
+PinnedHistoryChunk pinChunk(ScrollbackChunkPtr chunk,
+                            HistoryReadMode mode = HistoryReadMode::Synchronous);
 PinnedHistoryLine pinChunkLine(ScrollbackChunkPtr chunk, isize row,
                               HistoryReadMode mode = HistoryReadMode::Synchronous);
 isize estimateChunkBytes(const ScrollbackChunk& chunk);

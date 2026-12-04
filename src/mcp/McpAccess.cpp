@@ -400,17 +400,17 @@ bool AccessStore::canRead(const QString& clientId, const SessionDirectory::Entry
 bool AccessStore::canTransferFiles(const QString& clientId,
                                    const SessionDirectory::Entry& entry) const
 {
-    // 执行类权限：要求当前连接代际一致，重连后必须重新授权。
+    // 执行类权限：要求当前连接就绪且代际一致，重连后由 AuthorizationService::snapshot 自动剥离。
+    if (!_enabled || !_clients.contains(ClientId{clientId})) {
+        return false;
+    }
     const auto facts = factsOf(entry);
     if (!facts.sessionRunning || !facts.transportConnected
         || !facts.transportMatchesSession || !facts.generationMatches
-        || facts.binding.epoch.isEmpty() || facts.binding.attachment.isEmpty())
+        || facts.binding.epoch.isEmpty() || facts.binding.attachment.isEmpty()) {
         return false;
-    const auto row = grantRow(clientId, entry);
-    return row && row->selection.fileTransfer
-        && row->binding.epoch == facts.binding.epoch
-        && row->binding.generation == facts.binding.generation
-        && row->binding.targetFingerprint == facts.binding.targetFingerprint;
+    }
+    return _authorization.snapshot(ClientId{clientId}, facts).selection.fileTransfer;
 }
 
 quint64 AccessStore::tokenEpoch() const
@@ -442,36 +442,47 @@ void AccessStore::removeSessionGrant(const QString& sessionId)
 bool AccessStore::canControlTerminal(const QString& clientId,
     const SessionDirectory::Entry& entry) const
 {
-    if (!entry.session || entry.state != SessionState::Running
-        || entry.session->state() != SessionState::Running || !entry.transport
-        || !entry.transport->isConnected() || entry.session->transport() != entry.transport
-        || entry.session->statistics().generation != entry.generation) return false;
-    const auto row = grantRow(clientId, entry);
-    return row && row->selection.read && row->binding.epoch.str() == entry.epoch
-        && row->binding.targetFingerprint.value_or(QString{}) == entry.targetFingerprint
-        && row->selection.fullTerminalInput;
+    if (!_enabled || !_clients.contains(ClientId{clientId})) {
+        return false;
+    }
+    const auto facts = factsOf(entry);
+    if (!facts.sessionRunning || !facts.transportConnected
+        || !facts.transportMatchesSession || !facts.generationMatches) {
+        return false;
+    }
+    const auto selection = _authorization.snapshot(ClientId{clientId}, facts).selection;
+    return selection.read && selection.fullTerminalInput;
 }
 
 bool AccessStore::canUseElevation(const QString& clientId,
     const SessionDirectory::Entry& entry) const
 {
-    const auto row = grantRow(clientId, entry);
-    return canControlTerminal(clientId, entry) && row && row->selection.elevation;
+    if (!_enabled || !_clients.contains(ClientId{clientId})) {
+        return false;
+    }
+    const auto facts = factsOf(entry);
+    if (!facts.sessionRunning || !facts.transportConnected
+        || !facts.transportMatchesSession || !facts.generationMatches) {
+        return false;
+    }
+    const auto selection = _authorization.snapshot(ClientId{clientId}, facts).selection;
+    return selection.read && selection.fullTerminalInput && selection.elevation;
 }
 
 bool AccessStore::canClearTerminal(const QString& clientId,
     const SessionDirectory::Entry& entry) const
 {
+    if (!_enabled || !_clients.contains(ClientId{clientId})) {
+        return false;
+    }
     const auto facts = factsOf(entry);
     if (!facts.sessionRunning || !facts.transportConnected
         || !facts.transportMatchesSession || !facts.generationMatches
-        || facts.binding.epoch.isEmpty() || facts.binding.attachment.isEmpty())
+        || facts.binding.epoch.isEmpty() || facts.binding.attachment.isEmpty()) {
         return false;
-    const auto row = grantRow(clientId, entry);
-    return row && row->selection.read && row->selection.clearTerminal
-        && row->binding.epoch == facts.binding.epoch
-        && row->binding.generation == facts.binding.generation
-        && row->binding.targetFingerprint == facts.binding.targetFingerprint;
+    }
+    const auto selection = _authorization.snapshot(ClientId{clientId}, facts).selection;
+    return selection.read && selection.clearTerminal;
 }
 
 QString AccessStore::elevationReference(const SessionDirectory::Entry& entry,

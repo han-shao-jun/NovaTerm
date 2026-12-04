@@ -69,44 +69,45 @@ inline bool releasesFirst(const InteractTerminalRequest& request)
         const auto total = wait + Budget::WireDeadlineMargin;
         return ToolDeadline{total, total};
     };
-    return std::visit([&](const auto& request) -> ToolDeadline {
-        using T = std::decay_t<decltype(request)>;
-        if constexpr (std::is_same_v<T, ToolRequest>) {
-            return std::visit([&](const auto& tool) -> ToolDeadline {
-                using U = std::decay_t<decltype(tool)>;
-                if constexpr (std::is_same_v<U, ReadContextRequest>) {
-                    if (tool.wait) return waiting(*tool.wait);
-                    // 无等待的 compact 读取仍要留足一次性投影的交付时间。
-                    return tool.projection == ProjectionMode::Compact
-                        ? withMargin(Budget::DefaultToolTimeout) : quick;
-                } else if constexpr (std::is_same_v<U, InteractTerminalRequest>) {
-                    return DeadlineDetail::releasesFirst(tool)
-                        ? quick : waiting(DeadlineDetail::interactWait(tool));
-                } else if constexpr (std::is_same_v<U, RequestElevationRequest>) {
-                    return waiting(DeadlineDetail::waitOf(
-                        tool.wait, milliseconds{Budget::MaxTerminalWaitMs}));
-                } else {
-                    return quick;
-                }
-            }, request);
-        } else if constexpr (std::is_same_v<T, HistoryToolRequest>) {
-            return std::visit([&](const auto& history) -> ToolDeadline {
-                using H = std::decay_t<decltype(history)>;
-                if constexpr (std::is_same_v<H, SearchHistoryRequest>)
-                    return withMargin(Budget::HistorySearchTimeout);
-                else return quick;
-            }, request);
-        } else if constexpr (std::is_same_v<T, ClearRequest>) {
-            return withMargin(Budget::ClearTerminalTimeout);
-        } else if constexpr (std::is_same_v<T, WaitTextRequest>) {
-            return waiting(request.wait);
-        } else if constexpr (std::is_same_v<T, TerminalTaskRequest>) {
-            return withMargin(Budget::TerminalTaskTimeout);
-        } else {
-            // 文件传输只受理并返回 transferId，进度与结果由查询读取。
-            return quick;
+
+    if (const auto* tool = std::get_if<ToolRequest>(&call)) {
+        if (const auto* read = std::get_if<ReadContextRequest>(tool)) {
+            if (read->wait) {
+                return waiting(*read->wait);
+            }
+            // 无等待的 compact 读取仍要留足一次性投影的交付时间。
+            return read->projection == ProjectionMode::Compact
+                ? withMargin(Budget::DefaultToolTimeout)
+                : quick;
         }
-    }, call);
+        if (const auto* interact = std::get_if<InteractTerminalRequest>(tool)) {
+            return DeadlineDetail::releasesFirst(*interact)
+                ? quick
+                : waiting(DeadlineDetail::interactWait(*interact));
+        }
+        if (const auto* elevation = std::get_if<RequestElevationRequest>(tool)) {
+            return waiting(DeadlineDetail::waitOf(
+                elevation->wait, milliseconds{Budget::MaxTerminalWaitMs}));
+        }
+        return quick;
+    }
+    if (const auto* history = std::get_if<HistoryToolRequest>(&call)) {
+        if (std::holds_alternative<SearchHistoryRequest>(*history)) {
+            return withMargin(Budget::HistorySearchTimeout);
+        }
+        return quick;
+    }
+    if (std::holds_alternative<ClearRequest>(call)) {
+        return withMargin(Budget::ClearTerminalTimeout);
+    }
+    if (const auto* waitText = std::get_if<WaitTextRequest>(&call)) {
+        return waiting(waitText->wait);
+    }
+    if (std::holds_alternative<TerminalTaskRequest>(call)) {
+        return withMargin(Budget::TerminalTaskTimeout);
+    }
+    // 文件传输只受理并返回 transferId，进度与结果由查询读取。
+    return quick;
 }
 
 } // namespace NovaTerm::Mcp

@@ -1,13 +1,21 @@
 #include "CapabilityAuthorization.h"
 namespace NovaTerm::Capabilities {
-struct CapabilityAuthorization::State { Lookup lookup; bool alive{true}; };
+struct CapabilityAuthorization::State {
+    Lookup lookup;
+    bool alive{true};
+};
 struct TrustedPrincipal::Seal {
     PrincipalId principal;
     EntryKind kind{EntryKind::Mcp};
-    std::weak_ptr<void> authority;
+    std::weak_ptr<CapabilityAuthorization::State> authority;
     bool active{true};
 };
-void TrustedPrincipal::close() const { if (_seal) _seal->active = false; }
+void TrustedPrincipal::close() const
+{
+    if (_seal) {
+        _seal->active = false;
+    }
+}
 CapabilityAuthorization::CapabilityAuthorization(Lookup lookup)
     : _state(std::make_shared<State>(State{std::move(lookup), true})) {}
 CapabilityAuthorization::~CapabilityAuthorization() { _state->alive = false; }
@@ -47,7 +55,11 @@ std::optional<Rejection> CapabilityAuthorization::validate(const std::shared_ptr
     return std::nullopt;
 }
 std::optional<Rejection> CapabilityAuthorization::validate(const InvocationContext& context,
-    const Definition& definition) const { const auto state = _state; return validate(state, context, definition); }
+    const Definition& definition) const
+{
+    const auto state = _state;
+    return validate(state, context, definition);
+}
 std::function<std::optional<Rejection>()> CapabilityAuthorization::validator(
     InvocationContext context, Definition definition) const
 {

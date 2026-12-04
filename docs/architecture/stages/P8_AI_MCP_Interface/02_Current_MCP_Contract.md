@@ -55,7 +55,7 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - `novaterm_list_sessions` 列出获准读取的在线会话及保留终端缓存的断开会话。MCP 不打开、查询或关闭保存连接；本机手动保存会话界面继续保留。
 - 每个新就绪连接默认授予读取、文件传输、完整输入、托管提权和清空五项权限。同一绑定内手动撤权不会被状态刷新恢复，重连建立新绑定后重新应用默认选择；旧窗口仍按身份、连接代际和行版本拒绝。文件传输是独立执行类权限：不要求读取或完整输入，可只授权传输而不共享终端内容；读取撤销不级联撤销传输，传输撤销立即拒绝新请求并停止活动传输。
 - 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
-- `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 只接受单个新 `command` 动作。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
+- `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 接受单个新 `command` 动作，或一个非空 `text` 后紧跟一个 `line_ending`。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
 - 托管提权的默认勾选只代表授权，可信目标、认证适配器及实际就绪检查保持。当前适配器不可用，不能因默认授权而读取或发送密码。
 - 目录/UART目标预授权及独立文件授权窗口已移除，改为会话级“允许文件传输”单项授权。上传下载直接指定路径，首次上传通过工具响应要求Agent询问用户一次，再携带一次性凭据确认；同路径/目标/覆盖组合持久记忆。已有录制在MCP启用后即可读取，无逐条范围授权；录制仍手动启动。
 
@@ -360,7 +360,7 @@ Observe the target for context, then omit inputToken for direct admission after 
 | epoch | string | 是 | maxLength=64 |
 | inputToken | string | 否 | minLength=1,maxLength=4096；省略直接准入，显式值严格校验 |
 | operationId | string | 是 | maxLength=36 |
-| relaxedAdmission | boolean | 否 | true 要求当前连接已授予宽松权限，只接受单个 command |
+| relaxedAdmission | boolean | 否 | true 要求当前连接已授予宽松权限，接受单个 command 或一个非空 text 加 line_ending |
 | replyToExecutionId | string | 否 | maxLength=64 |
 | requireVerifiedReady | boolean | 否 | — |
 | responseMode | string | 否 | enum=compact/full；default="compact" |
@@ -424,6 +424,8 @@ actions支持text、paste、key、line_ending、command、release六分支。key
 - command默认attention最多30秒；text/key等默认change最多1秒。仍在运行用nextToken作为sinceToken，waitFor=attention/waitMs=30000；completion只等完成或必要控制事件。
 - 已知耗时命令优先一次启动任务并按 taskId 查询；查询只读且不续租，服务端在原控制上下文中管理租约。客户端等待超时不等于任务停止；服务端任务期限到达时状态为 unknown，不自动中断远端进程。
 - 控制/命令状态独立于250ms基础屏幕采样；capturedAt可能相同而控制状态已变，不能伪装新采样时间。
+- 滚动历史冷块通过共享历史 worker 解码。`read_context` 允许返回屏幕时，历史未就绪仍交付本次屏幕，`recentOutputStatus` 为 `pending`、`busy` 或 `unavailable`，`recentOutput=[]`、`resetRequired=true`、`nextToken=null`，不推进历史摘要水位。首行缺少滚动历史中的软换行前缀时返回 `viewportPrefixMissing=true`。`captureId` 和 `expandToken` 仅覆盖本次实际采集内容。
+- 首次没有可用屏幕，或 `includeViewport=false` 且摘要未就绪时，服务端在原 RPC 期限内异步短等，采样准备预算为 100ms。仍无法采样则返回可重试的 `BUSY`。`wait_text(source=screen)` 只采集屏幕文本及其软换行前缀。
 - 用户键盘/粘贴/接管优先，旧inputToken失效；活动命令追加输入带replyToExecutionId，不能让迟到答复落入新提示符。
 - 显式旧令牌路径的 inputToken 自生成起最多有效两分钟，独立于单次等待的30秒上限；接管、撤权、缓存清空、会话换代仍可提前使其失效。普通输出变化不保证令牌失效，输入前仍须观察最新屏幕。
 - 观察nextToken保存人工输入和控制代际。携带接管前游标续读时，无论接管发生在调用前还是等待中，attention/completion/change均返回control_changed；只读不重新取得输入权，新返回游标消化本次变化。缺少控制基线的旧格式在无法区分已发生变化时保守返回state_changed。普通人工输入不使日志位置失效；清空、撤权和连接换代仍按原失效规则处理。
@@ -489,7 +491,7 @@ ToolCodec及HTTP/wire测试，不从历史错误码推断当前存在对应工�
 
 | 范围 | 当前数值/含义 |
 | --- | --- |
-| 接入/调度 | MaxClients4，每peer活动2/排队4，MaxWireCalls6 |
+| 接入/调度 | MaxClients4，每peer活动8/排队10，MaxWireCalls18，HTTP socket 全局上限19 |
 | 观察 | 合并250ms，waiters全局32，控制会话32，最长wait30000ms |
 | capture | 连接4、客户端4/客户端scope全局32、TTL60000ms |
 | full/compact | full默认65536字节/256行、硬限262144/1024；compact4096/24、最终8192字节 |

@@ -1,18 +1,23 @@
 #pragma once
 #include "mcp/contracts/ToolRequests.h"
 #include "capabilities/CapabilityTypes.h"
+
 namespace NovaTerm::Mcp {
-// Terminal domain mapping only. New unrelated domains do not change this set.
-template<class Request> const char* terminalCapabilityName();
-template<> inline const char* terminalCapabilityName<ListSessionsRequest>() { return "session.list"; }
-template<> inline const char* terminalCapabilityName<ReadContextRequest>() { return "terminal.context.read"; }
-template<> inline const char* terminalCapabilityName<SearchContextRequest>() { return "terminal.context.search"; }
-template<> inline const char* terminalCapabilityName<InteractTerminalRequest>() { return "terminal.interact"; }
-template<> inline const char* terminalCapabilityName<RequestElevationRequest>() { return "terminal.elevation.request"; }
+/** @brief 将终端工具请求映射到对应的能力 ID（仅涵盖核心终端工具集）。 */
 inline Capabilities::CapabilityId terminalCapability(const ToolRequest& request)
 {
-    return std::visit([](const auto& value) {
-        return Capabilities::CapabilityId{QString::fromLatin1(terminalCapabilityName<std::decay_t<decltype(value)>>())};
-    }, request);
+    if (std::holds_alternative<ListSessionsRequest>(request)) {
+        return Capabilities::CapabilityId{QStringLiteral("session.list")};
+    }
+    if (std::holds_alternative<ReadContextRequest>(request)) {
+        return Capabilities::CapabilityId{QStringLiteral("terminal.context.read")};
+    }
+    if (std::holds_alternative<SearchContextRequest>(request)) {
+        return Capabilities::CapabilityId{QStringLiteral("terminal.context.search")};
+    }
+    if (std::holds_alternative<InteractTerminalRequest>(request)) {
+        return Capabilities::CapabilityId{QStringLiteral("terminal.interact")};
+    }
+    return Capabilities::CapabilityId{QStringLiteral("terminal.elevation.request")};
 }
-}
+} // namespace NovaTerm::Mcp

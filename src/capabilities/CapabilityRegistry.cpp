@@ -1,22 +1,23 @@
 #include "CapabilityRegistry.h"
-#include <type_traits>
+
 namespace NovaTerm::Capabilities {
-ResourceKind resourceKind(const ResourceBinding& binding) { return static_cast<ResourceKind>(binding.index()); }
+ResourceKind resourceKind(const ResourceBinding& binding)
+{
+    if (std::holds_alternative<DirectoryBinding>(binding)) {
+        return ResourceKind::Directory;
+    }
+    if (std::holds_alternative<SessionBinding>(binding)) {
+        return ResourceKind::Session;
+    }
+    if (std::holds_alternative<HistoryCaptureBinding>(binding)) {
+        return ResourceKind::HistoryCapture;
+    }
+    return ResourceKind::ImportedFile;
+}
+
 bool sameResource(const ResourceBinding& a, const ResourceBinding& b)
 {
-    if (a.index() != b.index()) return false;
-    return std::visit([&b](const auto& left) {
-        using T = std::decay_t<decltype(left)>;
-        const auto& right = std::get<T>(b);
-        if constexpr (std::is_same_v<T, DirectoryBinding>) return true;
-        else if constexpr (std::is_same_v<T, SessionBinding>)
-            return left.session == right.session && left.attachment == right.attachment
-                && left.epoch == right.epoch && left.connectionGeneration == right.connectionGeneration
-                && left.targetFingerprint == right.targetFingerprint;
-        else if constexpr (std::is_same_v<T, ImportedFileBinding>)
-            return left.id == right.id && left.contentHash == right.contentHash && left.size == right.size;
-        else return left.id == right.id && left.generation == right.generation;
-    }, a);
+    return a == b;
 }
 bool CapabilityRegistry::add(Definition definition)
 {

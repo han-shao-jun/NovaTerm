@@ -575,6 +575,8 @@ public:
         // 无需拿 modelMutex 即可同步读取；回调在 worker 线程解析时触发。
         observer.alternateScreenChanged = [this](bool active) {
             alternateScreenActive.store(active, std::memory_order_release);
+            pendingAlternateScreen = active;
+            alternateScreenChangedPending = true;
         };
         observer.mouseModeChanged = [this](NovaTerm::MouseTrackingMode mode) {
             mouseTrackingMode.store(int(mode), std::memory_order_release);
@@ -659,48 +661,67 @@ public:
 
     void executeCommand(const ParserCommand& command)
     {
-        processingUserInput = command.type == CommandType::KeyboardCharacter
+        const bool isUserInput = command.type == CommandType::KeyboardCharacter
             || command.type == CommandType::KeyboardKey || command.type == CommandType::Paste
             || command.type == CommandType::MouseButton || command.type == CommandType::MouseMove
             || command.type == CommandType::SendSelection;
+        NovaTerm::ScopedValueRollback<bool> userInputGuard(processingUserInput, isUserInput);
         switch (command.type) {
         case CommandType::AgentInput: {
-            encodingAgent = true;
-            agentEncodingValid = true;
-            encodedAgent.clear();
-            for (const auto& action : command.actions) {
-                const auto text = QString::fromUtf8(action.text);
-                const int mods = int(action.modifiers & 7);
-                if (action.kind == NovaTerm::TerminalInputAction::Kind::Bytes) {
-                    if (action.text.size() > size_t(AgentInputByteLimit - encodedAgent.size())) agentEncodingValid = false;
-                    else encodedAgent.append(action.text.data(), qsizetype(action.text.size()));
-                } else if (action.kind == NovaTerm::TerminalInputAction::Kind::Key) {
-                    if (action.key != NovaTerm::InputKey::None) {
-                        VTermKey key;
-                        if (KeyMapper::keyToVTermKey(static_cast<NovaTerm::Key>(action.key), key))
-                            adapter->keyboardKey(int(key), mods);
-                        else agentEncodingValid = false;
+            // 临时开启 encodingAgent，使 libvterm 同步触发的 observer.output
+            // 改道写入 encodedAgent 而不是普通输出队列；作用域退出自动复位。
+            {
+                NovaTerm::ScopedValueRollback<bool> agentEncodingGuard(encodingAgent, true);
+                agentEncodingValid = true;
+                encodedAgent.clear();
+                for (const auto& action : command.actions) {
+                    const auto text = QString::fromUtf8(action.text);
+                    const int mods = int(KeyMapper::modToVTermMod(
+                        static_cast<NovaTerm::KeyModifier>(action.modifiers)));
+                    if (action.kind == NovaTerm::TerminalInputAction::Kind::Bytes) {
+                        if (action.text.size() > size_t(AgentInputByteLimit - encodedAgent.size())) {
+                            agentEncodingValid = false;
+                        } else {
+                            encodedAgent.append(action.text.data(), qsizetype(action.text.size()));
+                        }
+                    } else if (action.kind == NovaTerm::TerminalInputAction::Kind::Key) {
+                        if (action.key != NovaTerm::Key::None) {
+                            VTermKey key;
+                            if (KeyMapper::keyToVTermKey(action.key, key)) {
+                                adapter->keyboardKey(int(key), mods);
+                            } else {
+                                agentEncodingValid = false;
+                            }
+                        } else {
+                            const auto scalars = text.toUcs4();
+                            if (scalars.size() != 1) {
+                                agentEncodingValid = false;
+                                break;
+                            }
+                            uint32_t cp = scalars.front();
+                            if ((mods & VTERM_MOD_CTRL) && KeyMapper::codepointToControlCharacter(cp, cp)) {
+                                adapter->keyboardUnichar(cp, mods & ~VTERM_MOD_CTRL);
+                            } else {
+                                adapter->keyboardUnichar(cp, mods);
+                            }
+                        }
                     } else {
-                        const auto scalars = text.toUcs4();
-                        if (scalars.size() != 1) { agentEncodingValid = false; break; }
-                        uint32_t cp = scalars.front();
-                        if ((mods & VTERM_MOD_CTRL) && KeyMapper::codepointToControlCharacter(cp, cp))
-                            adapter->keyboardUnichar(cp, mods & ~VTERM_MOD_CTRL);
-                        else adapter->keyboardUnichar(cp, mods);
+                        QString normalized = text;
+                        const bool paste = action.kind == NovaTerm::TerminalInputAction::Kind::Paste;
+                        if (paste) {
+                            normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
+                            normalized.replace(QChar('\n'), QChar('\r'));
+                            adapter->startPaste();
+                        }
+                        for (const auto cp : normalized.toUcs4()) {
+                            adapter->keyboardUnichar(cp, VTERM_MOD_NONE);
+                        }
+                        if (paste) {
+                            adapter->endPaste();
+                        }
                     }
-                } else {
-                    QString normalized = text;
-                    const bool paste = action.kind == NovaTerm::TerminalInputAction::Kind::Paste;
-                    if (paste) {
-                        normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\r"));
-                        normalized.replace(QChar('\n'), QChar('\r'));
-                        adapter->startPaste();
-                    }
-                    for (const auto cp : normalized.toUcs4()) adapter->keyboardUnichar(cp, VTERM_MOD_NONE);
-                    if (paste) adapter->endPaste();
                 }
             }
-            encodingAgent = false;
             auto data = agentEncodingValid ? std::move(encodedAgent) : QByteArray{};
             // 保留和用户/协议输出的顺序，使此前用户输入先触发 Session 抢占。
             pendingOutput.push_back({std::move(data), false, command.operation, agentEncodingValid});
@@ -813,7 +834,9 @@ public:
         if (!contextRequested.exchange(false, std::memory_order_acq_rel))
             return;
         const auto current = std::atomic_load(&publishedContext);
-        if (current && current->state.revision == modelRevision) {
+        if (current && current->state.revision == modelRevision
+            && current->state.cacheGeneration == scrollback.cacheGeneration()
+            && !current->state.historyIncomplete()) {
             contextReuseCount.fetch_add(1, std::memory_order_relaxed);
             return;
         }
@@ -825,7 +848,6 @@ public:
         published->state = owner->terminalStateLocked(
             sinceLineId, NovaTerm::TerminalState::MaxBytes,
             NovaTerm::TerminalState::MaxLines);
-        if (published->state.historyBusy) return;
         published->capturedAt = std::chrono::system_clock::now();
         std::atomic_store(&publishedContext,
             std::shared_ptr<const NovaTerm::PublishedTerminalState>(
@@ -847,6 +869,9 @@ public:
         const bool bellValue = std::exchange(bellPending, false);
         const bool scrollbackValue = std::exchange(scrollbackChanged, false);
         const int screenScrollRows = std::exchange(pendingScreenScrollRows, 0);
+        const bool alternateScreenValue = pendingAlternateScreen;
+        const bool alternateScreenValueChanged =
+            std::exchange(alternateScreenChangedPending, false);
         QVector<EncodedOutput> output;
         output.swap(pendingOutput);
         QVector<ClearCompletion> clears;
@@ -856,7 +881,8 @@ public:
         const u64 revisionValue = std::exchange(pendingRevision, 0);
 
         if (damageValue.isEmpty() && !cursorValue && titles.isEmpty() && !bellValue
-            && !scrollbackValue && screenScrollRows == 0 && output.isEmpty()
+            && !scrollbackValue && screenScrollRows == 0
+            && !alternateScreenValueChanged && output.isEmpty()
             && clears.isEmpty() && invalidations.isEmpty()) {
             return;
         }
@@ -865,7 +891,8 @@ public:
             owner,
             [target = owner, damageValue = std::move(damageValue),
              revisionValue, cursorValue, titles = std::move(titles), bellValue,
-             scrollbackValue, screenScrollRows, output = std::move(output),
+             scrollbackValue, screenScrollRows, alternateScreenValue,
+             alternateScreenValueChanged, output = std::move(output),
              clears = std::move(clears), invalidations = std::move(invalidations)]() {
                 for (const auto generation : invalidations)
                     emit target->cacheInvalidated(generation);
@@ -881,6 +908,8 @@ public:
                 }
                 if (screenScrollRows > 0)
                     emit target->screenScrolled(screenScrollRows);
+                if (alternateScreenValueChanged)
+                    emit target->alternateScreenChanged(alternateScreenValue);
                 for (const NovaTerm::DirtyRegion& region : damageValue)
                     emit target->damage(region, revisionValue);
                 if (cursorValue)
@@ -977,6 +1006,8 @@ public:
     bool bellPending{false};
     bool scrollbackChanged{false};
     int pendingScreenScrollRows{0};
+    bool pendingAlternateScreen{false};
+    bool alternateScreenChangedPending{false};
     // 解析器侧模式的 GUI 可读缓存（worker 写、GUI 读），见 createAdapter。
     std::atomic<bool> alternateScreenActive{false};
     std::atomic<int> mouseTrackingMode{0};
@@ -1336,6 +1367,18 @@ bool TerminalCore::getCell(int row, int col, NovaTerm::Cell& out) const
     return true;
 }
 
+std::vector<NovaTerm::Cell> TerminalCore::screenRowSnapshot(int row) const
+{
+    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
+    if (row < 0 || row >= _runtime->screen.rows())
+        return {};
+    const auto* first = _runtime->screen.cellAt(row, 0);
+    if (!first)
+        return {};
+    return std::vector<NovaTerm::Cell>(
+        first, first + _runtime->screen.columns());
+}
+
 bool TerminalCore::rowContinuation(int row) const
 {
     std::lock_guard<std::mutex> locker(_runtime->modelMutex);
@@ -1359,14 +1402,13 @@ NovaTerm::TerminalState TerminalCore::terminalState(
 }
 
 std::optional<NovaTerm::TerminalState> TerminalCore::tryTerminalState(
-    NovaTerm::u64 sinceLineId, std::size_t maxBytes, std::size_t maxLines) const
+    NovaTerm::u64 sinceLineId, std::size_t maxBytes, std::size_t maxLines,
+    bool includeRecentOutput) const
 {
     std::unique_lock<std::mutex> locker(_runtime->modelMutex, std::try_to_lock);
     if (!locker.owns_lock())
         return std::nullopt;
-    auto result = terminalStateLocked(sinceLineId, maxBytes, maxLines);
-    if (result.historyBusy) return std::nullopt;
-    return result;
+    return terminalStateLocked(sinceLineId, maxBytes, maxLines, includeRecentOutput);
 }
 
 std::optional<NovaTerm::u64> TerminalCore::tryModelRevision() const
@@ -1423,7 +1465,8 @@ TerminalCore::publishedContextStatistics() const noexcept
 }
 
 NovaTerm::TerminalState TerminalCore::terminalStateLocked(
-    NovaTerm::u64 sinceLineId, std::size_t maxBytes, std::size_t maxLines) const
+    NovaTerm::u64 sinceLineId, std::size_t maxBytes, std::size_t maxLines,
+    bool includeRecentOutput) const
 {
     NovaTerm::TerminalState result;
     result.revision = _runtime->modelRevision;
@@ -1475,6 +1518,8 @@ NovaTerm::TerminalState TerminalCore::terminalStateLocked(
         appendScalar(result.title, cp);
     const int rows = _runtime->screen.rows();
     const int columns = _runtime->screen.columns();
+    result.rows = rows;
+    result.columns = columns;
     for (int row = 0; row < rows && remaining > 0; ++row) {
         const bool continuation = _runtime->screen.rowContinuation(row);
         if (!continuation || result.viewport.empty()) {
@@ -1484,7 +1529,10 @@ NovaTerm::TerminalState TerminalCore::terminalStateLocked(
             if (row == 0 && continuation && !result.alternateScreen) {
                 const auto prefix = _runtime->scrollback.logicalLineAt(
                     _runtime->scrollback.lineCount() - 1, NovaTerm::HistoryReadMode::CacheOnly);
-                if (!prefix && prefix.status() != NovaTerm::HistoryReadStatus::NotFound) result.historyBusy = true;
+                if (!prefix && prefix.status() != NovaTerm::HistoryReadStatus::NotFound) {
+                    result.viewportPrefixMissing = true;
+                    result.historyStatus = prefix.status();
+                }
                 if (prefix && !prefix->hardBreak) {
                     // 前缀最多占一半预算，并从尾部取，保留当前屏幕的输出空间。
                     constexpr std::size_t MaxUtf8CellBytes = NovaTerm::MaxCharsPerCell * 4;
@@ -1511,7 +1559,8 @@ NovaTerm::TerminalState TerminalCore::terminalStateLocked(
         for (int col = 0; col < end && remaining > 0; ++col)
             appendCell(text, *_runtime->screen.cellAt(row, col));
     }
-    if (!result.alternateScreen) {
+    result.viewportTruncated = result.truncated || result.viewportPrefixMissing || remaining == 0;
+    if (includeRecentOutput && !result.alternateScreen && !result.historyIncomplete()) {
         const auto count = _runtime->scrollback.lineCount();
         const auto first = std::max<NovaTerm::isize>(0, count - NovaTerm::isize(maxLines));
         if (first > 0) {
@@ -1523,7 +1572,7 @@ NovaTerm::TerminalState TerminalCore::terminalStateLocked(
             const auto info = _runtime->scrollback.lineInfoAt(index);
             if (info.id <= sinceLineId || !info.hardBreak) continue;
             const auto line = _runtime->scrollback.logicalLineAt(index, NovaTerm::HistoryReadMode::CacheOnly);
-            if (!line) { result.historyBusy = true; result.truncated = true; break; }
+            if (!line) { result.historyStatus = line.status(); break; }
             if (result.recentOutput.size() + result.viewport.size() >= maxLines) {
                 result.truncated = true;
                 break;
@@ -1536,7 +1585,9 @@ NovaTerm::TerminalState TerminalCore::terminalStateLocked(
         }
         std::reverse(result.recentOutput.begin(), result.recentOutput.end());
     }
-    if (remaining == 0)
+    if (result.historyIncomplete())
+        result.recentOutput.clear();
+    if (remaining == 0 || result.historyIncomplete())
         result.truncated = true;
     return result;
 }

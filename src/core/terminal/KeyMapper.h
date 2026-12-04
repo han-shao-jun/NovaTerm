@@ -9,59 +9,11 @@
  */
 #pragma once
 #include "core/CoreTypes.h"
+#include "core/terminal/TerminalInput.h"
 
 #include <vterm_keycodes.h>
 
 #include <cstdint>
-
-namespace NovaTerm {
-
-// 非文本特殊键，对应 libvterm 的 VTermKey 集合。文本字符不走此枚举，
-// 而是作为码点经 keyboardUnichar 路径处理。
-enum class Key : u8
-{
-    None,
-    Enter,
-    Tab,
-    Backspace,
-    Escape,
-    Up,
-    Down,
-    Left,
-    Right,
-    Insert,
-    Delete,
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
-};
-
-// 键盘修饰符位标志。与 VTermModifier 语义一致，但不引入 Qt。
-enum class KeyModifier : u8
-{
-    None = 0,
-    Shift = 1 << 0,
-    Alt = 1 << 1,
-    Ctrl = 1 << 2,
-};
-
-inline KeyModifier operator|(KeyModifier a, KeyModifier b)
-{
-    return KeyModifier(u8(a) | u8(b));
-}
-inline KeyModifier& operator|=(KeyModifier& a, KeyModifier b)
-{
-    a = a | b;
-    return a;
-}
-inline bool hasModifier(KeyModifier set, KeyModifier flag)
-{
-    return (u8(set) & u8(flag)) != 0;
-}
-
-} // namespace NovaTerm
 
 namespace KeyMapper {
 

@@ -122,9 +122,45 @@ class ObservationState
 {
 public:
     using Clock = std::function<qint64()>;
-    // true commits accepted input; false rolls back only this pending reservation.
-    // The closure is safe even if its ObservationState owner has been destroyed.
-    using InputReservation = std::function<bool(bool)>;
+    struct InputHistory;
+
+    /**
+     * @brief 输入预留的 RAII 守卫：析构时自动回滚未提交的预留，即使所有者已销毁也安全。
+     */
+    class InputReservation
+    {
+    public:
+        InputReservation() = default;
+        ~InputReservation();
+        InputReservation(const InputReservation&) = delete;
+        InputReservation& operator=(const InputReservation&) = delete;
+        InputReservation(InputReservation&& other) noexcept;
+        InputReservation& operator=(InputReservation&& other) noexcept;
+
+        /** @brief 确认输入已被接收；重复调用幂等，不延长保留期。 */
+        bool commit();
+        /** @brief 回滚尚未提交的预留；已提交或所有者已销毁时返回 false。 */
+        bool rollback();
+
+    private:
+        friend class ObservationState;
+        struct Key
+        {
+            ClientId client;
+            SessionId session;
+            Epoch epoch;
+            ClientAccessVersion grant;
+            quint64 cache{0};
+            OperationId operation;
+        };
+        InputReservation(std::weak_ptr<InputHistory> history, Key key, quint64 serial, Clock clock);
+
+        std::weak_ptr<InputHistory> _history;
+        Key _key;
+        quint64 _serial{0};
+        Clock _clock;
+        bool _active{false};
+    };
     explicit ObservationState(Clock clock);
     ObservationState(const ObservationState&) = delete;
     ObservationState& operator=(const ObservationState&) = delete;
@@ -191,7 +227,6 @@ private:
     Clock _clock;
     QList<Waiting> _waiting;
     QHash<Scope, Replay> _replays;
-    struct InputHistory;
     std::shared_ptr<InputHistory> _inputs;
     QHash<Scope, QList<QByteArray>> _hints;
     QHash<SessionId, Activity> _activity;

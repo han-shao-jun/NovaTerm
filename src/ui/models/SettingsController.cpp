@@ -141,6 +141,7 @@ SettingsController::Outcome SettingsController::submit(const SessionPermissionRo
         || (grant.selection.fullTerminalInput && connectedSession(*entry));
     outcome.row.capability = sessionCapabilities(
         *entry, row.client.str(), _service->access());
+    outcome.row.elevationSelectable = outcome.row.capability.elevationGrantSelectable;
     return outcome;
 }
 

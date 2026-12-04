@@ -80,8 +80,10 @@ public:
     PinnedHistoryLine lineAt(isize row);
 private:
     ScrollbackSnapshot _snapshot;
-    PinnedHistoryLine _pin;
-    isize _pinnedRow{-1}, _first{-1}, _last{-1};
+    PinnedHistoryChunk _chunk;
+    isize _first{-1};
+    isize _last{-1};
+    isize _chunkFirstLine{0};
 };
 
 // 滚动历史的尾部增量视图。只携带增量维护显示布局所需的最小信息 ——
