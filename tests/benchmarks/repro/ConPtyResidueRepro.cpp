@@ -122,7 +122,6 @@ int main(int argc, char** argv)
     if (!core.waitForIdle())
         return 4;
     TerminalRenderer renderer(&core);
-    renderer.setConservativeLiveScrollRendering(true);  // Windows default
     renderer.resize(1000, 600);
     renderer.show();
     renderer.raise();

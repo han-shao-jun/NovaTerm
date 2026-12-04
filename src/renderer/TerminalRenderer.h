@@ -168,24 +168,6 @@ public:
     void scrollToLine(int line);
     void scrollLines(int delta);
 
-    /**
-     * @brief 宿主声明本地 shell 是否需要"保守"的活动屏幕上滚渲染。
-     *
-     * @note 保留此入口只为兼容 `TerminalView::startLocalShell()` 的既有调用。
-     *       它原先用来在"滚动时旋转行槽位环的快路径"与"每批滚动都重建最终
-     *       快照"之间二选一，而快路径在所有生产配置下都不可达
-     *       （`_conservativeLiveScrollRendering` 默认为 true，宿主对除
-     *       wsl.exe 外的每个本地 shell 都传 true），已随该快路径一并删除。
-     *       因此本函数当前不再改变任何渲染行为。
-     *
-     *       若要重新启用该快路径，判定依据（"这个 shell 是否发出光标定位
-     *       重写"）必须来自 shell profile 而不是可执行文件名，且需要
-     *       `LocalShellProfile` 增加一个能力位、在 `TerminalView` 里按该位
-     *       调用本函数。参见 docs/architecture/stages/P5_Glyph_and_GPU_Pipeline.md
-     *       的 live-scroll 行槽位一节。
-     */
-    void setConservativeLiveScrollRendering(bool enabled);
-
     // ── 选区 ───────────────────────────────────────────────────
     QString selectedText() const;
     bool hasSelection() const;

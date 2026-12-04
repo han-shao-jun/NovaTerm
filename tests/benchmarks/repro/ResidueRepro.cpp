@@ -48,13 +48,12 @@ QByteArray longRow(char seed, int cols)
     return row;
 }
 
-void runScenario(int mode, TerminalCore& core, TerminalRenderer& renderer)
+// 渲染器只剩整帧重建一条滚动路径，因此只跑一轮，不再做快/慢路径对照。
+void runScenario(TerminalCore& core, TerminalRenderer& renderer)
 {
     const int rows = core.rows();
     const int cols = core.columns();
     QTextStream out(stdout);
-    out << "── mode=" << mode
-        << " (conservative=" << (mode == 0 ? "fast" : "full") << ")\n";
 
     // 1) Fill the screen with long lines.
     QByteArray fill;
@@ -100,7 +99,7 @@ void runScenario(int mode, TerminalCore& core, TerminalRenderer& renderer)
     out << "converged=" << (converged ? "yes" : "NO") << '\n';
     waitEvents(300);
     const QImage grab = renderer.grab().toImage();
-    const QString path = QStringLiteral("residue_mode%1.png").arg(mode);
+    const QString path = QStringLiteral("residue.png");
     const bool saved = grab.save(path);
     out << "grabbed=" << grab.size().width() << 'x' << grab.size().height()
         << " saved=" << saved << " -> " << path << '\n';
@@ -112,24 +111,21 @@ int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
 
-    for (int mode = 0; mode < 2; ++mode) {
-        TerminalCore core(60, 12);
-        if (!core.waitForIdle())
-            return 4;
-        TerminalRenderer renderer(&core);
-        renderer.setConservativeLiveScrollRendering(mode == 1);
-        renderer.resize(640, 260);
-        renderer.show();
-        renderer.raise();
-        renderer.activateWindow();
-        waitEvents(600);
-        if (!renderer.windowHandle() || !renderer.windowHandle()->isExposed()) {
-            QTextStream(stderr) << "widget not exposed in mode " << mode << '\n';
-            return 2;
-        }
-        runScenario(mode, core, renderer);
-        renderer.close();
-        waitEvents(200);
+    TerminalCore core(60, 12);
+    if (!core.waitForIdle())
+        return 4;
+    TerminalRenderer renderer(&core);
+    renderer.resize(640, 260);
+    renderer.show();
+    renderer.raise();
+    renderer.activateWindow();
+    waitEvents(600);
+    if (!renderer.windowHandle() || !renderer.windowHandle()->isExposed()) {
+        QTextStream(stderr) << "widget not exposed\n";
+        return 2;
     }
+    runScenario(core, renderer);
+    renderer.close();
+    waitEvents(200);
     return 0;
 }

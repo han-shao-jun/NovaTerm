@@ -679,13 +679,6 @@ void TerminalRenderer::publishScrollState()
     emit scrollStateChanged(maximumOffset, _scrollLine);
 }
 
-void TerminalRenderer::setConservativeLiveScrollRendering(bool enabled)
-{
-    // 保留入口但不再改变行为，见头文件说明：live-scroll 行槽位旋转快路径
-    // 已删除（它在生产配置下不可达），因此没有可切换的第二种滚动策略。
-    Q_UNUSED(enabled);
-}
-
 // ═══════════════════════════════════════════════════════════════════
 //  选区
 // ═══════════════════════════════════════════════════════════════════
@@ -1057,11 +1050,10 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     // cmd 与 PowerShell 全部落进重建分支 —— 快路径在生产中不可达，却留下
     // 一整套行身份哈希槽位分配（RowSlotMap::update）与其计数器。
     //
-    // 判定所需的"这个 shell 是否发光标定位重写"是 LocalShellProfile 的能力
-    // 位，宿主侧尚未提供（TerminalView 只能按可执行文件名 == wsl.exe 判断，
-    // 见 setConservativeLiveScrollRendering 的说明），因此这里只保留已被
-    // 四种传输 × 三个平台验证过的那一支；快路径连同 RowSlotMap::update
-    // 一并删除，见 gpu/RowSlotMap.h 文件头。
+    // 判定所需的"这个 shell 是否发光标定位重写"应作为 LocalShellProfile
+    // 的能力位由宿主声明，目前尚未提供，因此这里只保留已被四种传输 × 三个平台
+    // 验证过的重建分支；旧的行槽位旋转快路径连同 RowSlotMap::update 已删除，
+    // 见 gpu/RowSlotMap.h 文件头。
     if (pendingLiveScrollRows > 0) {
         resetWidgetRowMapping(rows);
         fullFramePending = true;

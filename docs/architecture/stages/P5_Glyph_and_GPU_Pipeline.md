@@ -292,8 +292,8 @@ sequenceDiagram
 **⚠ 实现现状（2026-10-05 更新）：本节的槽位复用尚未在生产中启用，代码已删除。**
 
 2026-10-05 的全项目 review 发现：`RowSlotMap::update()` 这套 identity→slot
-复用**没有任何生产调用者**。`_conservativeLiveScrollRendering` 默认 `true`，
-`TerminalView::startLocalShell()` 只对 `wsl.exe` 置 false，因此除 wsl.exe 外的
+复用**没有任何生产调用者**。当时 `_conservativeLiveScrollRendering` 默认 `true`，
+`TerminalView::startLocalShell()` 只对 `wsl.exe` 置 false（该成员与特判现已删除），因此除 wsl.exe 外的
 每个 shell 都走整帧重建 + `uploadAllRows`。实测（xcb + opengl，6 秒
 `steady_scroll`）该路径的 CPU 帧成本约为快路径的 **6 倍**
 （5.1–5.5 ms vs ~1.0 ms p50），GPU 上传 512 MB vs 23.7 MB。
@@ -305,16 +305,18 @@ sequenceDiagram
 
 - 已删除：`RowSlotMap::update()` / `RowSlotUpdate` / `VisibleRowIdentity` /
   `qHash(VisibleRowIdentity,…)` / `mappingRevision()` / `mappingOnlyUpdates` /
-  `rowSlotsReused` / `rowSlotsCreated` / `rowsNeedingRebuildAfterMapping()`。
+  `rowSlotsReused` / `rowSlotsCreated` / `rowsNeedingRebuildAfterMapping()`，
+  以及已成空壳的 `TerminalRenderer::setConservativeLiveScrollRendering()` 与
+  `TerminalView::startLocalShell()` 中的 `wsl.exe` 文件名特判。
 - **保留**：`RowSlotMap::rotateRowsUp()` —— 恢复快路径时只需补回 `update()` 那一半。
 - 行为变化：对除 `wsl.exe` 外的 shell **无变化**（本就走整帧路径）；
   `wsl.exe` 由「轮转 + 只重建进入行」改为整帧重建。功能不回退（画面正确），
   只是滚动时 CPU 开销上升。
 - 验收判据同步换成「每帧最多重建两个可见网格」，`rowsP95` 仍作为诊断量输出。
 
-恢复快路径需要三处约 15 行的改动：给 `LocalShellProfile` 加
-`emitsCursorPositionedRewrites` 能力标志、在四个 profile 里分别置值、
-`TerminalView::startLocalShell()` 改传该标志而不是比较可执行文件名。
+恢复快路径需要：给 `LocalShellProfile` 加 `emitsCursorPositionedRewrites`
+能力标志并在各 profile 中赋值，由 `TerminalView::startLocalShell()` 显式传给
+渲染器（不再按可执行文件名猜测），并补回对应的槽位映射更新分支。
 
 滚动映射改变时的原设计意图（保留供恢复参考）：
 
