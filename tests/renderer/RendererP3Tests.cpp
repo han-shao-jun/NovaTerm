@@ -255,6 +255,7 @@ private slots:
     void zoomOutReflowKeepsScrollbackPosition();
     void columnChangeRequestsReflowRowChangeDoesNot();
     void scrollStateTracksHistoryGrowthAndOffset();
+    void alternateScreenHasNoScrollRange();
     void softWrappedSelectionCopiesAsSingleLine();
     void wrappedHistoryDragSelectsDisplayedRows();
     void historyDoubleClickSelectsWord_data();
@@ -1936,6 +1937,51 @@ void RendererP3Tests::scrollStateTracksHistoryGrowthAndOffset()
     QCOMPARE(scrollState.constLast().at(0).toInt(),
              renderer.maximumScrollOffset());
     QCOMPARE(scrollState.constLast().at(1).toInt(), 0);
+}
+
+// 备用屏没有回滚区：进入时离开回看位置、量程归零且不能滚入主屏历史；
+// 退出后主屏量程原样恢复（与 xterm / Windows Terminal 一致）。
+void RendererP3Tests::alternateScreenHasNoScrollRange()
+{
+    TerminalCore core(80, 6);
+    TerminalRenderer renderer(&core);
+    QSignalSpy scrollState(&renderer, &TerminalRenderer::scrollStateChanged);
+
+    QByteArray input;
+    for (int i = 0; i < 50; ++i)
+        input += QByteArrayLiteral("primary-history\r\n");
+    QVERIFY(core.writeInput(input).fullyAccepted());
+    QVERIFY(core.waitForIdle(1000));
+    QTRY_VERIFY_WITH_TIMEOUT(renderer.maximumScrollOffset() > 0, 2000);
+    const int primaryRange = renderer.maximumScrollOffset();
+    renderer.scrollLines(10);
+    QCOMPARE(renderer.scrollOffset(), 10);
+
+    scrollState.clear();
+    QVERIFY(core.writeInput(QByteArrayLiteral("\x1b[?1049hALT")).fullyAccepted());
+    QVERIFY(core.waitForIdle(1000));
+    QTRY_VERIFY_WITH_TIMEOUT(core.isAlternateScreen(), 2000);
+    QTRY_COMPARE_WITH_TIMEOUT(renderer.scrollOffset(), 0, 2000);
+    QCOMPARE(renderer.maximumScrollOffset(), 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!scrollState.isEmpty()
+        && scrollState.constLast().at(0).toInt() == 0
+        && scrollState.constLast().at(1).toInt() == 0, 2000);
+
+    // Shift+滚轮 / 拖动滚动条走 scrollLines/scrollToLine，同样不能进入主屏历史。
+    renderer.scrollLines(5);
+    QCOMPARE(renderer.scrollOffset(), 0);
+    renderer.scrollToTop();
+    QCOMPARE(renderer.scrollOffset(), 0);
+
+    scrollState.clear();
+    QVERIFY(core.writeInput(QByteArrayLiteral("\x1b[?1049l")).fullyAccepted());
+    QVERIFY(core.waitForIdle(1000));
+    QTRY_VERIFY_WITH_TIMEOUT(!core.isAlternateScreen(), 2000);
+    QTRY_VERIFY_WITH_TIMEOUT(!scrollState.isEmpty()
+        && scrollState.constLast().at(0).toInt() == primaryRange, 2000);
+    QCOMPARE(renderer.maximumScrollOffset(), primaryRange);
+    renderer.scrollLines(5);
+    QCOMPARE(renderer.scrollOffset(), 5);
 }
 
 namespace {

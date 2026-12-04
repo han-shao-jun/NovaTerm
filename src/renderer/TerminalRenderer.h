@@ -151,6 +151,7 @@ public:
      * @note  布局常驻时等于 historyDisplayRowCount()；全量重排进行中布局暂
      *        为空，此时回退到逻辑行数 —— 与 scrollToLine() 的钳制口径一致，
      *        滚动条不会在每次列宽变化时先塌缩到 0 再恢复。
+     *        备用屏期间恒为 0（备用屏没有回滚区），退出后恢复主屏量程。
      */
     [[nodiscard]] int maximumScrollOffset() const;
     /**

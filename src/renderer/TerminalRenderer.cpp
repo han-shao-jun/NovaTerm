@@ -204,7 +204,14 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
             });
 
     connect(_core, &TerminalCore::alternateScreenChanged, this,
-            [this](bool) { clearSelection(); });
+            [this](bool active) {
+        clearSelection();
+        // 进入备用屏时离开回看位置，否则视口停在主屏历史上，而鼠标上报
+        // 下的滚轮归程序，用户无法回到实时画面。进出都发布量程变化。
+        if (active)
+            scrollToBottom();
+        publishScrollState();
+    });
     connect(_core, &TerminalCore::historyDataReady, this, [this] { requestFullFrame(); });
     connect(_core, &TerminalCore::cursorMoved, this, [this]() {
         updatePreeditOverlay();
@@ -539,6 +546,10 @@ bool TerminalRenderer::isModifierOnlyKey(int key)
 
 int TerminalRenderer::maximumScrollOffset() const
 {
+    // 备用屏没有回滚区（与 xterm / Windows Terminal 一致）：主屏历史不能与
+    // 备用屏实时内容拼接显示，退出备用屏后量程原样恢复。
+    if (_core->isAlternateScreen())
+        return 0;
     return _historyLayout.isEmpty()
         ? _core->scrollbackLineCount() : int(_historyLayout.size());
 }
