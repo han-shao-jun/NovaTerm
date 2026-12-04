@@ -162,4 +162,8 @@ Linux 凭据使用 freedesktop Secret Service（如 gnome-keyring / KWallet）�
 项目源码采用 GPLv2+，详见 [LICENSE](LICENSE)。使用开源 Qt HTTP Server 构建并
 分发的组合程序需遵守 GPLv3 分发要求，发行包附带 [LICENSE.GPL3](LICENSE.GPL3)。
 LZ4 库采用 [BSD-2-Clause](third_party/lz4-1.10.0/lib/LICENSE)；
+Windows 发行包随附微软 ConPTY 运行时（`conpty.dll`、`OpenConsole.exe`），采用
+[MIT](third_party/conpty-1.25.261109001/LICENSE)，来源与哈希见
+[说明](third_party/conpty-1.25.261109001/README.md)；本地 Shell 优先使用它，
+设置环境变量 `NOVATERM_CONPTY=system` 可改用系统 ConPTY。
 其他依赖的许可见各自源码目录。

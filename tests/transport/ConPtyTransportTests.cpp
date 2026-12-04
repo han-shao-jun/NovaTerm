@@ -1,3 +1,4 @@
+#include "platform/windows/conpty/ConPtyApi.h"
 #include "platform/windows/conpty/ConPtySession.h"
 #include "session/LocalShellProfile.h"
 #include "transport/ITransport.h"
@@ -121,6 +122,7 @@ private slots:
     void startFailureRollsBackAndCanRestart();
     void injectedStartupStagesRollBack();
     void repeatedLifecycleReturnsResourcesToBaseline();
+    void bundledConPtyIsPreferredAndForwardsTuiModes();
 };
 
 void ConPtyTransportTests::initTestCase()
@@ -520,4 +522,33 @@ void ConPtyTransportTests::repeatedLifecycleReturnsResourcesToBaseline()
 }
 
 QTEST_GUILESS_MAIN(ConPtyTransportTests)
+void ConPtyTransportTests::bundledConPtyIsPreferredAndForwardsTuiModes()
+{
+    using NovaTerm::Windows::ConPtyApi;
+    using NovaTerm::Windows::ConPtyBackend;
+    const QDir binary(QCoreApplication::applicationDirPath());
+    const bool shipped = QFileInfo::exists(binary.filePath(QStringLiteral("conpty.dll")))
+        && QFileInfo::exists(binary.filePath(QStringLiteral("OpenConsole.exe")));
+    const bool forcedSystem = qEnvironmentVariable("NOVATERM_CONPTY")
+        .compare(QStringLiteral("system"), Qt::CaseInsensitive) == 0;
+    QVERIFY(ConPtyApi::resolve());
+    QCOMPARE(ConPtyApi::backend(),
+             shipped && !forcedSystem ? ConPtyBackend::Bundled : ConPtyBackend::System);
+    if (ConPtyApi::backend() != ConPtyBackend::Bundled)
+        QSKIP("随包 ConPTY 未部署或被 NOVATERM_CONPTY=system 关闭；系统 ConPTY 会吞掉这些模式。");
+
+    LocalShellTransport transport;
+    transport.setSessionConfig(childConfig({QStringLiteral("modes")}));
+    QByteArray output;
+    connect(&transport, &ITransport::readyRead, this,
+            [&output](const QByteArray& data) { output.append(data); });
+    QSignalSpy disconnected(&transport, &ITransport::disconnected);
+    QVERIFY(transport.connectToHost());
+    QVERIFY(disconnected.wait(10000));
+    QVERIFY2(output.contains("MODES_SENT"), output.constData());
+    QVERIFY2(output.contains("\x1b[?1049h"), output.constData());
+    QVERIFY2(output.contains("\x1b[?1000h"), output.constData());
+    QVERIFY2(output.contains("\x1b[?1006h"), output.constData());
+}
+
 #include "ConPtyTransportTests.moc"

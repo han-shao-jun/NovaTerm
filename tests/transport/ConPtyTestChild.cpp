@@ -154,6 +154,22 @@ int runSizeProbe()
                     + std::to_string(rows) + "\n") ? 0 : 51;
 }
 
+// 输出全屏 TUI 常用的备用屏与鼠标模式序列，检查伪控制台是否原样转发。
+int runModeProbe()
+{
+    HANDLE output = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                nullptr, OPEN_EXISTING, 0, nullptr);
+    DWORD mode = 0;
+    if (output == INVALID_HANDLE_VALUE || !GetConsoleMode(output, &mode)
+        || !SetConsoleMode(output, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
+        return 60;
+    if (!writeAll("\x1b[?1049h\x1b[?1000h\x1b[?1006hMODES_SENT\n"))
+        return 61;
+    Sleep(500);
+    return writeAll("\x1b[?1006l\x1b[?1000l\x1b[?1049l") ? 0 : 62;
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
@@ -180,6 +196,8 @@ int wmain(int argc, wchar_t** argv)
         return runDuplex(number(argv[2]), number(argv[3]));
     if (mode == L"size")
         return runSizeProbe();
+    if (mode == L"modes")
+        return runModeProbe();
     return 3;
 }
 #else

@@ -592,6 +592,9 @@ add_subdirectory(resources)
                 shell32
         )
         add_dependencies(novaterm_conpty_tests novaterm_conpty_test_child)
+        if(TARGET novaterm_conpty_runtime)
+            add_dependencies(novaterm_conpty_tests novaterm_conpty_runtime)
+        endif()
         add_test(NAME novaterm_conpty_tests COMMAND novaterm_conpty_tests)
         set_tests_properties(novaterm_conpty_tests PROPERTIES
             WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"

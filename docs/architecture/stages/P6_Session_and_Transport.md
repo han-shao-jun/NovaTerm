@@ -391,6 +391,16 @@ CloseMode 至少区分 Graceful 与 Abort。析构可执行有界 Abort，但正
 
 Local shell 命令解析属于 Profile/SessionFactory，Transport 接收已解析启动参数，不读取 UI 控件。
 
+伪控制台来源：`ConPtyApi::resolve()` 优先加载 NovaTerm.exe 同目录随包的 `conpty.dll`
+（需同目录 `OpenConsole.exe`，来源见 `third_party/conpty-1.25.261109001/README.md`），
+只按绝对路径加载、依赖限定 DLL 目录与 System32；缺文件或缺导出时整组回退 kernel32，
+两套函数不混用，`ConPtyApi::backend()` 报告实际来源，`NOVATERM_CONPTY=system` 强制系统版本。
+原因：Windows 10 系统 ConPTY 对全屏 TUI 只转发视口重绘并吞掉 `?1049h` 与鼠标模式，
+Claude Code 等程序的历史不进回滚区、滚轮也无法上报。本机 19045 对照（`! seq 1 200`）：
+系统版 34/200 行到达，随包版 200/200；`bundledConPtyIsPreferredAndForwardsTuiModes` 验证模式透传。
+随包后 `latestResizeWins` 由失败变为通过；两项句柄计数用例仍失败（结束句柄低于基线），
+随包 ConPTY 是否消除步骤 6 的句柄问题未单独排查。
+
 2026-10-19 ConPTY 句柄专项：独立工具增加类型/PID/存活状态诊断、管道对照、
 关闭顺序和等待参数；诊断 NT API 仅用于手工复现，不进入生产。
 当前 Windows 的泄漏仍存在，未验证其他 Windows 版本或独立 conpty.dll。

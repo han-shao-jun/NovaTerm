@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NovaTerm VERSION 0.2.165 LANGUAGES CXX C)
+project(NovaTerm VERSION 0.2.166 LANGUAGES CXX C)
 
 # ═══════════════════════════════════════════════════════════════════
 #  1. 通用平台编译参数
@@ -514,6 +514,38 @@ set(CMAKE_CTEST_ARGUMENTS
 
 include(CTest)
 
+# ── Windows: 随包 ConPTY（microsoft/terminal，MIT）──────────────────
+# 系统自带 ConPTY 会吞掉备用屏与鼠标模式，全屏 TUI 无法回滚。conpty.dll 与
+# OpenConsole.exe 必须同目录；ConPtyApi 在 exe 目录找到两者时优先使用，
+# 否则回退 kernel32。来源与哈希见 third_party/conpty-*/README.md。
+# 须定义在 add_subdirectory(tests) 之前，conpty 测试依赖同一复制目标。
+if(WIN32)
+    set(NOVATERM_CONPTY_DIR "${CMAKE_SOURCE_DIR}/third_party/conpty-1.25.261109001")
+    if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(ARM64|arm64)$")
+        set(_novaterm_conpty_arch "arm64")
+    elseif(CMAKE_CXX_COMPILER_ARCHITECTURE_ID MATCHES "^(x64|AMD64)$")
+        set(_novaterm_conpty_arch "x64")
+    else()
+        set(_novaterm_conpty_arch "")
+    endif()
+    set(NOVATERM_CONPTY_FILES "")
+    if(_novaterm_conpty_arch AND EXISTS "${NOVATERM_CONPTY_DIR}/${_novaterm_conpty_arch}/conpty.dll")
+        set(NOVATERM_CONPTY_FILES
+            "${NOVATERM_CONPTY_DIR}/${_novaterm_conpty_arch}/conpty.dll"
+            "${NOVATERM_CONPTY_DIR}/${_novaterm_conpty_arch}/OpenConsole.exe")
+        add_custom_target(novaterm_conpty_runtime
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NOVATERM_CONPTY_FILES}
+                "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}"
+            COMMENT "Copying bundled ConPTY next to NovaTerm.exe")
+        add_dependencies(NovaTerm novaterm_conpty_runtime)
+        message(STATUS "Bundled ConPTY (${_novaterm_conpty_arch}) will be deployed from ${NOVATERM_CONPTY_DIR}")
+    else()
+        message(WARNING "Bundled ConPTY not found for architecture '${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}' — local shells use the system ConPTY")
+    endif()
+    unset(_novaterm_conpty_arch)
+endif()
+
 # 测试、人工检查与性能基准由子目录独立维护。
 add_subdirectory(tests)
 
@@ -731,6 +763,13 @@ if(WIN32 AND EXISTS "${CLINK_SRC_DIR}/clink_x64.exe")
     )
     install(FILES "${CMAKE_SOURCE_DIR}/resources/clink/novaterm_prompt.lua"
         DESTINATION "${CMAKE_INSTALL_BINDIR}/clink-scripts")
+endif()
+
+# 随包 ConPTY 与 NovaTerm.exe 同目录安装，MIT 许可随发行包保留。
+if(WIN32 AND NOVATERM_CONPTY_FILES)
+    install(FILES ${NOVATERM_CONPTY_FILES} DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES "${NOVATERM_CONPTY_DIR}/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/novaterm" RENAME LICENSE.conpty)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

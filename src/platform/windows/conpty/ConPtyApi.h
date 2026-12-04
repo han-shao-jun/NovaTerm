@@ -2,8 +2,9 @@
  * @file   ConPtyApi.h
  * @brief  Windows ConPTY API 动态解析与句柄包装。
  *
- * 通过运行时 GetProcAddress 解析 CreatePseudoConsole/ResizePseudoConsole/
- * ClosePseudoConsole，支持低版本 Windows 回退。PseudoConsoleHandle 对 HPCON
+ * 运行时解析伪控制台函数：优先使用 NovaTerm.exe 同目录随包的 conpty.dll
+ * （微软 Windows Terminal 项目发布，透传备用屏与鼠标模式），否则回退 kernel32
+ * 的系统 ConPTY。环境变量 NOVATERM_CONPTY=system 强制使用系统版本。PseudoConsoleHandle 对 HPCON
  * 做 RAII 封装。windowsErrorMessage/hresultMessage 提供本地化错误描述。
  */
 #pragma once
@@ -23,12 +24,20 @@ using ResizePseudoConsoleFunction = HRESULT(WINAPI*)(HPCON, COORD);
 /// ClosePseudoConsole 函数指针类型
 using ClosePseudoConsoleFunction = void(WINAPI*)(HPCON);
 
+/// 已解析的 ConPTY 实现来源。
+enum class ConPtyBackend {
+    None,    ///< 尚未解析或解析失败
+    Bundled, ///< 随包 conpty.dll + OpenConsole.exe
+    System,  ///< kernel32 系统 ConPTY
+};
+
 /**
  * @brief ConPTY API 动态解析器（线程安全单例式）。
  *
- * resolve() 通过 GetModuleHandleW + GetProcAddress 查找 kernel32 中的
- * ConPTY 函数，原子发布完整解析集（部分查找不污染全局缓存）。所有
- * getter 加锁返回已解析的函数指针。
+ * resolve() 先尝试随包 conpty.dll，再回退 kernel32；三个函数取自同一模块，
+ * 原子发布完整解析集（部分查找不污染全局缓存）。首次成功后结果固定到进程结束，
+ * 已创建的伪控制台始终用创建它的同一套函数关闭。所有 getter 加锁返回已解析值。
+ * 随包查找依赖 QCoreApplication 已构造（取应用目录）；否则直接用系统版本。
  */
 class ConPtyApi final
 {
@@ -39,6 +48,9 @@ public:
      * @return true 表示已成功解析或之前已解析；false 表示平台不支持。
      */
     static bool resolve(QString* error = nullptr);
+
+    /** @brief 已解析的实现来源（未解析时为 None）。 */
+    static ConPtyBackend backend();
 
     /** @brief 获取 CreatePseudoConsole 函数指针（未解析时为 nullptr）。 */
     static CreatePseudoConsoleFunction create();
