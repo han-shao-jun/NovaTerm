@@ -345,6 +345,19 @@ private slots:
         f.authorization.revoke(f.context.principalId, f.id);
         QCOMPARE(search(service, q, f.context).error, QString("PERMISSION_DENIED"));
     }
+    void storageErrorReturnsSourceUnavailableEvenWhenRecordsEmpty() {
+        Fixture f; f.add("payload"); f.grant();
+        auto port = f.port();
+        port.readCommitted = [](HistoryCaptureId, HistoryRange, auto callback) {
+            ReadResult r;
+            r.error = QStringLiteral("io error");
+            callback(std::move(r));
+            return true;
+        };
+        HistorySearchService service(std::move(port), f.authorization);
+        HistorySearchRequest q; q.captureId = f.id; q.query = "payload";
+        QCOMPARE(search(service, q, f.context).error, QString("SOURCE_UNAVAILABLE"));
+    }
 };
 QTEST_GUILESS_MAIN(HistorySearchTests)
 #include "HistorySearchTests.moc"

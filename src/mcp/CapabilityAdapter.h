@@ -6,9 +6,11 @@
  * 控制器分支只在这里出现，界面和业务查询不重复这些规则。
  */
 #pragma once
-#include "capabilities/terminal/ReadCapabilities.h"
+#include "capabilities/CapabilityDispatcher.h"
 
 #include "mcp/application/CapabilityResolver.h"
+#include "mcp/application/CaptureSearch.h"
+#include "mcp/application/CaptureStore.h"
 #include "mcp/contracts/ToolRequests.h"
 #include "mcp/tasks/ReadUseCases.h"
 #include "session/SessionDirectory.h"
@@ -33,6 +35,12 @@ class ObservationService;
 
 /** @brief 将统一能力视图编码为工具返回的元数据。 */
 [[nodiscard]] QJsonObject capabilityMetadata(const CapabilitySnapshot& capability);
+
+/** @brief 搜索作用域枚举到内部协议字符串。 */
+[[nodiscard]] QString searchScopeName(SearchScope scope);
+/** @brief 编码 `novaterm_search_context` 成功载荷，供两条调用链共用。 */
+[[nodiscard]] QJsonObject encodeSearchContextPayload(
+    const CaptureId& captureId, const CaptureRecord& record, const CaptureSearchResult& found);
 
 /** @brief Session、观察服务与 MCP 令牌/结果编码的只读集成适配器。 */
 class ReadUseCaseAdapter final : public ReadSessionPort

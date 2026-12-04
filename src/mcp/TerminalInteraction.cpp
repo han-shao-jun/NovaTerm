@@ -2,14 +2,12 @@
 #include "CapabilityAdmission.h"
 #include "capabilities/terminal/InputCapabilities.h"
 #include "capabilities/terminal/ObservationCapabilities.h"
-#include "capabilities/terminal/SearchCapabilities.h"
 #include "McpAccess.h"
 #include "McpProtocol.h"
 #include "CapabilityAdapter.h"
 #include "ObservationService.h"
 #include "mcp/contracts/Budget.h"
 #include "mcp/application/ObservationState.h"
-#include "protocol/ProtocolProjectionSizer.h"
 #include "protocol/ToolCodec.h"
 #include "session/SessionTerminalController.h"
 #include "session/SessionInputPump.h"
@@ -676,7 +674,7 @@ public:
         };
         install();
         const auto encodedSize = [&] {
-            return ProtocolProjectionSizer::encodedToolResultBytes(data);
+            return encodedToolResultBytes(data);
         };
         while (compact && encodedSize() > Budget::CompactFinalPayloadBytes
         && !selected.isEmpty()) {
@@ -783,42 +781,62 @@ public:
             generation, true, value->value("offset").toInt(), value->value("byte").toInt()));
     }
     void search(const QString& client, const SessionDirectory::Entry& entry,
-                const SearchContextRequest& request, Completion done, const Capabilities::InvocationContext& context) {
+                const SearchContextRequest& request, Completion done,
+                const Capabilities::InvocationContext& context)
+    {
         const auto captured = observation->captures().find(request.capture.str());
         if (!captured || !state.captureAvailable(*captured, ClientId{client},
             {SessionId{entry.id}, Epoch{entry.epoch}}, ClientAccessVersion{access->version(client)},
             entry.session->core()->cacheGeneration())) {
-            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available.")); return;
+            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available."));
+            return;
         }
-        const Capabilities::Terminal::SearchCapabilities ports{dispatcher,
-            [record = *captured](const auto&, const auto&) -> Result<CaptureRecord> { return record; },
-            [](CaptureRecord record, SearchContextRequest query, auto deliver) {
-                const auto scope = query.scope == SearchScope::Viewport ? QStringLiteral("viewport")
-                    : query.scope == SearchScope::RecentOutput ? QStringLiteral("recent_output") : QStringLiteral("both");
-                deliver(searchCapture(record, query.query, query.caseSensitive, scope, query.maxMatches));
-            }};
         auto searchContext = context;
         searchContext.operation = Capabilities::OperationId{context.operation.value() + "/search"};
-        const QPointer<TerminalInteraction> guard(q);
-        ports.search.invoke(request, searchContext, [this, guard, client, record = *captured, done = std::move(done)](auto value) {
-            if (!guard) return;
-            const auto current = sessions->find(record.session);
-            if (!current || !current->session || !access->canRead(client, *current)
-                || !state.captureAvailable(record, ClientId{client},
-                    {SessionId{current->id}, Epoch{current->epoch}}, ClientAccessVersion{access->version(client)},
-                    current->session->core()->cacheGeneration())) {
-                done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available.")); return;
-            }
-            const auto* domain = std::get_if<Result<Capabilities::Terminal::ContextSearchResult>>(&value);
-            if (!domain) { done(ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(value)))); return; }
-            if (const auto* error = errorIfAny(*domain)) { done(ToolCodec::encodeFailure(*error)); return; }
-            const auto& result = std::get<Capabilities::Terminal::ContextSearchResult>(*domain);
-            QJsonArray matches;
-            for (const auto& match : result.search.matches) matches.append(QJsonObject{{"source", match.source},
-                {"lineIndex", match.lineIndex}, {"startByte", match.startByte}, {"endByte", match.endByte}});
-            done(success({{"captureId", result.capture.str()}, {"revision", result.revision}, {"matches", matches},
-                {"limited", result.search.limited}, {"sourceTruncated", result.sourceTruncated}, {"outputTruncated", result.outputTruncated}}));
-        });
+        auto admitted = dispatcher.admit(
+            Capabilities::CapabilityId{QStringLiteral("terminal.context.search")}, searchContext);
+        if (const auto* rejection = std::get_if<Capabilities::Rejection>(&admitted)) {
+            done(ToolCodec::encodeFailure(capabilityError(*rejection)));
+            return;
+        }
+        auto& lease = std::get<Capabilities::InvocationLease>(admitted);
+        const auto* binding = std::get_if<Capabilities::SessionBinding>(&lease.context().resource);
+        if (!binding || binding->session.value() != request.session.str()
+            || binding->epoch.value() != request.epoch.str()) {
+            done(ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
+            return;
+        }
+        if (request.query.isEmpty() || request.query.toUtf8().size() > 1024
+            || request.maxMatches < 1 || request.maxMatches > 100) {
+            done(ToolCodec::encodeFailure(Error{ErrorCode::InvalidArgument}));
+            return;
+        }
+        const auto& record = *captured;
+        if (record.session != binding->session.value() || record.epoch != binding->epoch.value()
+            || (record.scope == CaptureScope::Client && (record.owner != lease.context().principal.value()
+                || record.grantVersion != lease.context().accessVersion))) {
+            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available."));
+            return;
+        }
+        const auto found = searchCapture(record, request.query, request.caseSensitive,
+            searchScopeName(request.scope), request.maxMatches);
+        if (const auto reason = lease.check()) {
+            done(ToolCodec::encodeFailure(capabilityError(*reason)));
+            return;
+        }
+        const auto current = sessions->find(record.session);
+        if (!current || !current->session || !access->canRead(client, *current)
+            || !state.captureAvailable(record, ClientId{client},
+                {SessionId{current->id}, Epoch{current->epoch}}, ClientAccessVersion{access->version(client)},
+                current->session->core()->cacheGeneration())) {
+            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available."));
+            return;
+        }
+        if (found.interrupted) {
+            done(ToolCodec::encodeFailure(Error{ErrorCode::DeadlineExceeded}));
+            return;
+        }
+        done(success(encodeSearchContextPayload(request.capture, record, found)));
     }
     void cancel(const QString& request) {
         observationPorts.cancel(RequestId{request});

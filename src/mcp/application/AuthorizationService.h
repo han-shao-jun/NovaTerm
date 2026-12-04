@@ -7,14 +7,25 @@
  */
 #pragma once
 
-#include "GrantStore.h"
+#include "mcp/contracts/Permissions.h"
 #include "mcp/contracts/Errors.h"
 
+#include <QHash>
+#include <cstddef>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
 namespace NovaTerm::Mcp {
+
+/** @brief 一行运行期授权；与 `SessionBinding` 一起保存，重连后按绑定区分。 */
+struct GrantRow
+{
+    SessionBinding binding;
+    PermissionSelection selection;
+    GrantRevision revision;
+};
 
 /** @brief 当前会话事实；由 SessionGateway 在解析绑定时填充。 */
 struct GrantFacts
@@ -76,8 +87,10 @@ private:
                                                       const SessionBinding& current);
     [[nodiscard]] static bool readyForInput(const GrantFacts& facts);
 
+    void saveRow(const ClientId& client, const SessionId& session, GrantRow row);
+
     AuthorizationPorts _ports;
-    GrantStore _store;
+    QHash<ClientId, QHash<SessionId, GrantRow>> _rows;
 };
 
 } // namespace NovaTerm::Mcp

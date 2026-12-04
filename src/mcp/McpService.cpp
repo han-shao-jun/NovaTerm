@@ -10,14 +10,12 @@
 #include "transport/SshTransport.h"
 #include "transport/SerialTransport.h"
 #include "CapabilityAdmission.h"
-#include "capabilities/terminal/SearchCapabilities.h"
 #include "capabilities/McpCapabilityAdapter.h"
 #include "TerminalInteraction.h"
 #include "McpProtocol.h"
 #include "protocol/ToolCodec.h"
 #include "protocol/ToolDeadline.h"
 #include "HistoryCapabilityAdapter.h"
-#include "ResourceComposition.h"
 #include "CapabilityAdapter.h"
 #include "LogReadAdapter.h"
 #include "TerminalClearAdapter.h"
@@ -80,9 +78,10 @@ public:
         std::shared_ptr<Capabilities::McpCapabilityAdapter> capabilities;
     };
     struct SearchMailbox {
-        explicit SearchMailbox(Service* service) : receiver(service) {}
+        SearchMailbox(Service* service, Impl* ownerImpl) : receiver(service), impl(ownerImpl) {}
         std::mutex mutex;
         Service* receiver;
+        Impl* impl;
     };
     struct PendingRequest {
         QString connection, id, tool;
@@ -144,7 +143,7 @@ public:
         : q(owner), stateDirectory(stateDir.isEmpty() ? dataDirectory() : std::move(stateDir)),
           instanceDirectory(runtimeDir.isEmpty() ? runtimeDirectory() : std::move(runtimeDir)),
           access(stateDirectory, std::move(credentials), owner),
-          sessions(owner), history(access, resources ? std::move(resources) : makeResourceSharingService(access, stateDirectory), owner),
+          sessions(owner), history(access, resources ? std::move(resources) : makeResourceSharingService(access), owner),
           io(HttpMcpEndpoint::Backend{
               [this](const QByteArray& token) { return access.authenticate(token); },
               [this](const QString& id, const QString& client) {
@@ -288,6 +287,7 @@ public:
         if (searchMailbox) {
             const std::lock_guard<std::mutex> lock(searchMailbox->mutex);
             searchMailbox->receiver = nullptr;
+            searchMailbox->impl = nullptr;
         }
         searchMailbox.reset();
         if (workers) {
@@ -785,52 +785,72 @@ public:
         if (!captured || captured->scope != CaptureScope::Connection || captured->owner != pending->connection
             || captured->session != entry.id || captured->epoch != entry.epoch
             || !entry.session || captured->cacheGeneration != entry.session->core()->cacheGeneration()) {
-            complete(key, error("CAPTURE_NOT_AVAILABLE")); return;
+            complete(key, error("CAPTURE_NOT_AVAILABLE"));
+            return;
+        }
+        if (!admit(pending)) {
+            return;
+        }
+        const auto* binding = std::get_if<Capabilities::SessionBinding>(&pending->lease->context().resource);
+        if (!binding || binding->session.value() != typed.session.str()
+            || binding->epoch.value() != typed.epoch.str()) {
+            complete(key, ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
+            return;
+        }
+        if (typed.query.isEmpty() || typed.query.toUtf8().size() > 1024
+            || typed.maxMatches < 1 || typed.maxMatches > 100) {
+            complete(key, ToolCodec::encodeFailure(Error{ErrorCode::InvalidArgument}));
+            return;
         }
         if (!workers) {
             workers = std::make_unique<QThreadPool>();
-            workers->setMaxThreadCount(1); workers->setExpiryTimeout(1000);
-            searchMailbox = std::make_shared<SearchMailbox>(q);
+            workers->setMaxThreadCount(1);
+            workers->setExpiryTimeout(1000);
+            searchMailbox = std::make_shared<SearchMailbox>(q, this);
         }
         const auto mailbox = searchMailbox;
         const auto cancelled = pending->cancelled;
-        const Capabilities::Terminal::SearchCapabilities ports{capabilityDispatcher,
-            [record = *captured](const auto&, const auto&) -> Result<CaptureRecord> { return record; },
-            [this, mailbox, cancelled](CaptureRecord record, SearchContextRequest request, auto done) {
-                workers->start(QRunnable::create([mailbox, cancelled, record = std::move(record), request = std::move(request), done = std::move(done)] {
-                    NovaTerm::setCurrentThreadName("nvterm-mcp-srch");
-                    QElapsedTimer timer; timer.start();
-                    const auto scope = request.scope == SearchScope::Viewport ? QStringLiteral("viewport")
-                        : request.scope == SearchScope::RecentOutput ? QStringLiteral("recent_output") : QStringLiteral("both");
-                    const auto found = searchCapture(record, request.query, request.caseSensitive, scope, request.maxMatches,
-                        [cancelled, &timer] { return *cancelled || timer.elapsed() > 100; });
-                    if (*cancelled) return;
-                    const std::lock_guard<std::mutex> lock(mailbox->mutex);
-                    if (!mailbox->receiver) return;
-                    QMetaObject::invokeMethod(mailbox->receiver, [cancelled, found, done] {
-                        if (!*cancelled) done(found);
-                    }, Qt::QueuedConnection);
-                }));
-            }};
-        const QPointer<Service> guard(q);
-        ports.search.invoke(typed, *pending->invocation,
-            [this, guard, key, session = entry.id, epoch = entry.epoch, generation = captured->cacheGeneration](auto value) {
-            if (!guard) return;
-            const auto current = sessions.find(session);
-            if (!current || !current->session || current->epoch != epoch
-                || current->session->core()->cacheGeneration() != generation) {
-                complete(key, error("CAPTURE_NOT_AVAILABLE")); return;
+        const auto record = *captured;
+        workers->start(QRunnable::create([mailbox, cancelled, key, record, typed]() mutable {
+            NovaTerm::setCurrentThreadName("nvterm-mcp-srch");
+            QElapsedTimer timer;
+            timer.start();
+            const auto found = searchCapture(record, typed.query, typed.caseSensitive,
+                searchScopeName(typed.scope), typed.maxMatches,
+                [cancelled, &timer] { return *cancelled || timer.elapsed() > 100; });
+            if (*cancelled) {
+                return;
             }
-            const auto* domain = std::get_if<Result<Capabilities::Terminal::ContextSearchResult>>(&value);
-            if (!domain) { complete(key, ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(value)))); return; }
-            if (const auto* failure = errorIfAny(*domain)) { complete(key, ToolCodec::encodeFailure(*failure)); return; }
-            const auto& result = std::get<Capabilities::Terminal::ContextSearchResult>(*domain);
-            QJsonArray matches;
-            for (const auto& match : result.search.matches) matches.append(QJsonObject{{"source", match.source},
-                {"lineIndex", match.lineIndex}, {"startByte", match.startByte}, {"endByte", match.endByte}});
-            complete(key, success({{"captureId", result.capture.str()}, {"revision", result.revision}, {"matches", matches},
-                {"limited", result.search.limited}, {"sourceTruncated", result.sourceTruncated}, {"outputTruncated", result.outputTruncated}}));
-        });
+            const std::lock_guard<std::mutex> lock(mailbox->mutex);
+            if (!mailbox->receiver || !mailbox->impl) {
+                return;
+            }
+            auto* impl = mailbox->impl;
+            QMetaObject::invokeMethod(mailbox->receiver, [impl, cancelled, key, capture = typed.capture, record, found]() {
+                if (*cancelled) {
+                    return;
+                }
+                auto* active = impl->findRequest(key);
+                if (!active || !active->lease) {
+                    return;
+                }
+                if (const auto reason = active->lease->check()) {
+                    impl->complete(key, ToolCodec::encodeFailure(capabilityError(*reason)));
+                    return;
+                }
+                const auto current = impl->sessions.find(record.session);
+                if (!current || !current->session || current->epoch != record.epoch
+                    || current->session->core()->cacheGeneration() != record.cacheGeneration) {
+                    impl->complete(key, error("CAPTURE_NOT_AVAILABLE"));
+                    return;
+                }
+                if (found.interrupted) {
+                    impl->complete(key, ToolCodec::encodeFailure(Error{ErrorCode::DeadlineExceeded}));
+                    return;
+                }
+                impl->complete(key, success(encodeSearchContextPayload(capture, record, found)));
+            }, Qt::QueuedConnection);
+        }));
     }
 
     Service* q;

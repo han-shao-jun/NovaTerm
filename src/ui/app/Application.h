@@ -8,6 +8,7 @@
  */
 #pragma once
 #include <QObject>
+#include <QPalette>
 #include <memory>
 namespace NovaTerm::Recording { class HistoryService; }
 namespace NovaTerm::Resources { class ResourceSharingService; }
@@ -46,6 +47,9 @@ public:
     [[nodiscard]] NovaTerm::Mcp::Service* mcpService() const { return _mcpService.get(); }
     [[nodiscard]] NovaTerm::Recording::HistoryService* historyRecording() const { return _historyRecording.get(); }
     [[nodiscard]] std::shared_ptr<NovaTerm::Resources::ResourceSharingService> resourceSharing() const { return _resourceSharing; }
+
+    /** @brief 构建与当前深/浅应用主题匹配的完整 16 角色调色板（与终端配色严格分离）。 */
+    [[nodiscard]] static QPalette makePalette(bool darkMode);
 
     /**
      * @brief 在 QApplication 仍存活时主动销毁 MainWindow。

@@ -889,52 +889,9 @@ MainWindow::MainWindow(QWidget* parent, std::shared_ptr<NovaTerm::HistoryCompres
         // 快速连接面板标题、各停靠面板的标题栏文字。自绘控件与显式设了 palette
         // 的标签（如 SystemMonitorPanel::applyTheme）不受影响，所以故障只吃掉
         // 一部分文字，很容易被误判成个别控件的问题。
-        if (mode == ElaThemeType::Dark) {
-            QPalette p;
-            // ElaTheme 深色 WindowBase: #202020, BasicBase: #343434
-            p.setColor(QPalette::Window,          QColor(0x20, 0x20, 0x20));
-            p.setColor(QPalette::Base,            QColor(0x34, 0x34, 0x34));
-            p.setColor(QPalette::AlternateBase,   QColor(0x2A, 0x2A, 0x2A));
-            p.setColor(QPalette::WindowText,      QColor(0xF0, 0xF0, 0xF0));
-            p.setColor(QPalette::Text,            QColor(0xF0, 0xF0, 0xF0));
-            p.setColor(QPalette::Button,          QColor(0x34, 0x34, 0x34));
-            p.setColor(QPalette::ButtonText,      QColor(0xF0, 0xF0, 0xF0));
-            // 派生色 — QScrollBar 等原生控件用这些角色绘制
-            p.setColor(QPalette::Mid,             QColor(0x40, 0x40, 0x40));
-            p.setColor(QPalette::Dark,            QColor(0x18, 0x18, 0x18));
-            p.setColor(QPalette::Shadow,          QColor(0x10, 0x10, 0x10));
-            p.setColor(QPalette::Light,           QColor(0x48, 0x48, 0x48));
-            p.setColor(QPalette::Midlight,        QColor(0x3C, 0x3C, 0x3C));
-            p.setColor(QPalette::Highlight,       QColor(0x00, 0x78, 0xD4));
-            p.setColor(QPalette::HighlightedText, QColor(0xFF, 0xFF, 0xFF));
-            p.setColor(QPalette::BrightText,      QColor(0xFF, 0x44, 0x44));
-            p.setColor(QPalette::Link,            QColor(0x4D, 0xA6, 0xFF));
-            app->setPalette(p);
-            setPalette(p); // 同步 MainWindow 独立 palette
-        } else {
-            QPalette p;
-            // ElaTheme 浅色 WindowBase: #ECECEC, BasicBase: #FDFDFD,
-            // BasicText: 黑, BasicHover: #F3F3F3, BasicBorderDeep: #9A9A9A
-            p.setColor(QPalette::Window,          QColor(0xEC, 0xEC, 0xEC));
-            p.setColor(QPalette::Base,            QColor(0xFF, 0xFF, 0xFF));
-            p.setColor(QPalette::AlternateBase,   QColor(0xF7, 0xF7, 0xF7));
-            p.setColor(QPalette::WindowText,      QColor(0x00, 0x00, 0x00));
-            p.setColor(QPalette::Text,            QColor(0x00, 0x00, 0x00));
-            p.setColor(QPalette::Button,          QColor(0xFD, 0xFD, 0xFD));
-            p.setColor(QPalette::ButtonText,      QColor(0x00, 0x00, 0x00));
-            // 派生色 — 与深色分支一一对应，缺一个就会残留对端主题的值
-            p.setColor(QPalette::Mid,             QColor(0xC8, 0xC8, 0xC8));
-            p.setColor(QPalette::Dark,            QColor(0x9A, 0x9A, 0x9A));
-            p.setColor(QPalette::Shadow,          QColor(0x76, 0x76, 0x76));
-            p.setColor(QPalette::Light,           QColor(0xFF, 0xFF, 0xFF));
-            p.setColor(QPalette::Midlight,        QColor(0xF3, 0xF3, 0xF3));
-            p.setColor(QPalette::Highlight,       QColor(0x00, 0x78, 0xD4));
-            p.setColor(QPalette::HighlightedText, QColor(0xFF, 0xFF, 0xFF));
-            p.setColor(QPalette::BrightText,      QColor(0xC0, 0x00, 0x00));
-            p.setColor(QPalette::Link,            QColor(0x00, 0x67, 0xC0));
-            app->setPalette(p);
-            setPalette(p);
-        }
+        const QPalette palette = Application::makePalette(mode == ElaThemeType::Dark);
+        app->setPalette(palette);
+        setPalette(palette); // 同步 MainWindow 独立 palette
     });
     initWindow();
 

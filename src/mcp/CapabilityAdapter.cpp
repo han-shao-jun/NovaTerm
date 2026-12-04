@@ -139,19 +139,38 @@ Result<ContextCursor> contextCursor(const QString& encoded, const QByteArray& ke
 }
 } // namespace
 
-namespace {
-template<class Query, class Value>
-Result<Value> invokeRead(const Capabilities::TypedCapabilityPort<Query, Result<Value>>& port,
-    Query query, const Capabilities::InvocationContext& context)
+QString searchScopeName(SearchScope scope)
 {
-    Result<Value> result{Error{ErrorCode::SessionNotAvailable}};
-    port.invoke(std::move(query), context, [&result](Capabilities::Result<Result<Value>> value) {
-        if (const auto* accepted = std::get_if<Result<Value>>(&value)) result = *accepted;
-        else result = capabilityError(std::get<Capabilities::Rejection>(value));
-    });
-    return result;
+    if (scope == SearchScope::Viewport) {
+        return QStringLiteral("viewport");
+    }
+    if (scope == SearchScope::RecentOutput) {
+        return QStringLiteral("recent_output");
+    }
+    return QStringLiteral("both");
 }
-} // namespace
+
+QJsonObject encodeSearchContextPayload(
+    const CaptureId& captureId, const CaptureRecord& record, const CaptureSearchResult& found)
+{
+    QJsonArray matches;
+    for (const auto& match : found.matches) {
+        matches.append(QJsonObject{
+            {"source", match.source},
+            {"lineIndex", match.lineIndex},
+            {"startByte", match.startByte},
+            {"endByte", match.endByte}
+        });
+    }
+    return QJsonObject{
+        {"captureId", captureId.str()},
+        {"revision", record.revision},
+        {"matches", matches},
+        {"limited", found.limited},
+        {"sourceTruncated", record.sourceTruncated},
+        {"outputTruncated", record.outputTruncated}
+    };
+}
 
 ReadUseCaseAdapter::ReadUseCaseAdapter(Ports ports, Capabilities::CapabilityDispatcher& dispatcher,
     const Capabilities::InvocationContext& context)
@@ -239,10 +258,20 @@ Result<QJsonObject> ReadUseCaseAdapter::listSessions(const QByteArray& key, cons
         if (const auto* error = errorIfAny(decoded)) return *error;
         cursor = std::get<DirectoryCursor>(decoded);
     }
-    const Capabilities::Terminal::ReadCapabilities ports{_dispatcher, *this};
-    const auto result = invokeRead(ports.sessions,
-        Capabilities::Terminal::SessionListQuery{request.limit, cursor}, _context);
-    if (const auto* error = errorIfAny(result)) return *error;
+    auto admitted = _dispatcher.admit(
+        Capabilities::CapabilityId{QStringLiteral("session.list")}, _context);
+    if (const auto* rejection = std::get_if<Capabilities::Rejection>(&admitted)) {
+        return capabilityError(*rejection);
+    }
+    auto& lease = std::get<Capabilities::InvocationLease>(admitted);
+    const auto result = ReadUseCases{*this}.listSessions(
+        ClientId{lease.context().principal.value()}, request.limit, cursor);
+    if (const auto reason = lease.check()) {
+        return capabilityError(*reason);
+    }
+    if (const auto* error = errorIfAny(result)) {
+        return *error;
+    }
     const auto& page = std::get<SessionPage>(result);
     QJsonArray rows;
     for (const auto& row : page.sessions) {
@@ -290,9 +319,29 @@ Result<QJsonObject> ReadUseCaseAdapter::readContext(const SessionDirectory::Entr
     query.maxBytes = request.maxBytes.value_or(Budget::ObservationDefaultPayloadBytes);
     query.maxLines = request.maxLines.value_or(Budget::ObservationDefaultLines);
     query.cacheGeneration = entry.session->core()->cacheGeneration();
-    const Capabilities::Terminal::ReadCapabilities ports{_dispatcher, *this};
-    const auto result = invokeRead(ports.context, Capabilities::Terminal::ContextReadQuery{query, cursor}, _context);
-    if (const auto* error = errorIfAny(result)) return *error;
+    auto admitted = _dispatcher.admit(
+        Capabilities::CapabilityId{QStringLiteral("terminal.context.read")}, _context);
+    if (const auto* rejection = std::get_if<Capabilities::Rejection>(&admitted)) {
+        return capabilityError(*rejection);
+    }
+    auto& lease = std::get<Capabilities::InvocationLease>(admitted);
+    const auto* binding = std::get_if<Capabilities::SessionBinding>(&lease.context().resource);
+    if (!binding || binding->session.value() != query.session.session.str()
+        || binding->epoch.value() != query.session.epoch.str()) {
+        return capabilityError(Capabilities::Rejection::ResourceMismatch);
+    }
+    if (query.maxBytes < 1 || query.maxBytes > Budget::MaxTextBytes
+        || query.maxLines < 1 || query.maxLines > 1024) {
+        return Error{ErrorCode::InvalidArgument};
+    }
+    const auto result = ReadUseCases{*this}.readContext(
+        ClientId{lease.context().principal.value()}, std::move(query), cursor);
+    if (const auto reason = lease.check()) {
+        return capabilityError(*reason);
+    }
+    if (const auto* error = errorIfAny(result)) {
+        return *error;
+    }
     const auto& page = std::get<ContextPage>(result);
     const auto& observed = page.summary;
     if (observed.cacheGeneration != entry.session->core()->cacheGeneration())

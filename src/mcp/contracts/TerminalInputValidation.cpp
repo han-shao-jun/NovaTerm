@@ -1,5 +1,6 @@
 #include "TerminalInputValidation.h"
 #include "Budget.h"
+#include <QDataStream>
 #include <QSet>
 #include <QStringList>
 namespace NovaTerm::Mcp {
@@ -102,5 +103,25 @@ QString validateRelaxedTerminalActions(const std::vector<TerminalAction>& action
         }
     }
     return "relaxedAdmission requires one command or one text action followed by line_ending and cannot reply to running input.";
+}
+
+void appendTerminalActionsForHash(QDataStream& stream, const std::vector<TerminalAction>& actions)
+{
+    stream << quint32(actions.size());
+    for (const auto& action : actions) {
+        stream << quint8(action.index());
+        if (const auto* text = std::get_if<TextAction>(&action)) {
+            stream << text->text;
+        } else if (const auto* paste = std::get_if<PasteAction>(&action)) {
+            stream << paste->text;
+        } else if (const auto* command = std::get_if<CommandAction>(&action)) {
+            stream << command->command;
+        } else if (const auto* key = std::get_if<KeyAction>(&action)) {
+            stream << key->key << quint32(key->modifiers.size());
+            for (const auto modifier : key->modifiers) {
+                stream << quint8(modifier);
+            }
+        }
+    }
 }
 }

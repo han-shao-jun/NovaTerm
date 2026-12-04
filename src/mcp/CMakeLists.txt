@@ -14,7 +14,6 @@ target_link_libraries(novaterm_mcp_contracts PUBLIC Qt6::Core)
 
 # 纯应用服务：授权事务与运行期授权存储；不依赖 Session、HTTP 或 Widgets。
 qt_add_library(novaterm_mcp_application STATIC
-    application/GrantStore.cpp application/GrantStore.h
     application/AuthorizationService.cpp application/AuthorizationService.h
     application/CapabilityResolver.cpp application/CapabilityResolver.h
     application/RequestScheduler.cpp application/RequestScheduler.h
@@ -43,7 +42,6 @@ qt_add_library(novaterm_mcp_protocol STATIC McpProtocol.cpp McpProtocol.h
     protocol/HistoryToolCodec.cpp protocol/HistoryToolCodec.h
     protocol/HistoryToolRequest.h protocol/ToolCall.h
     protocol/BackendEvents.h
-    protocol/ProtocolProjectionSizer.cpp protocol/ProtocolProjectionSizer.h
     WireSession.cpp WireSession.h)
 target_include_directories(novaterm_mcp_protocol PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(novaterm_mcp_protocol PUBLIC novaterm_mcp_contracts Qt6::Core Qt6::Network
@@ -82,7 +80,6 @@ qt_add_library(novaterm_mcp_runtime STATIC
     McpAccess.cpp McpAccess.h
     McpService.cpp McpService.h
     HistoryCapabilityAdapter.cpp HistoryCapabilityAdapter.h
-    ResourceComposition.cpp ResourceComposition.h
     CapabilityAdapter.cpp CapabilityAdapter.h
     ObservationService.cpp ObservationService.h
     TerminalInteraction.cpp TerminalInteraction.h

@@ -48,7 +48,7 @@ GrantSnapshot AuthorizationService::snapshot(const ClientId& client,
     view.binding = facts.binding;
     if (_ports.clientVersion)
         view.accessVersion = _ports.clientVersion(client);
-    const auto row = _store.find(client, facts.binding.session);
+    const auto row = this->row(client, facts.binding.session);
     if (!row || facts.binding.session.isEmpty()
         || row->binding.attachment != facts.binding.attachment)
         return view;
@@ -80,7 +80,7 @@ Result<GrantSnapshot, AuthorizationError> AuthorizationService::change(
     if (!sameBinding(change.binding, facts.binding))
         return reject(AuthorizationRejection::StaleBinding);
 
-    const auto row = _store.find(change.client, facts.binding.session);
+    const auto row = this->row(change.client, facts.binding.session);
     const bool rowApplies = row.has_value() && !facts.binding.session.isEmpty()
         && row->binding.attachment == facts.binding.attachment;
     const quint64 expected = rowApplies ? row->revision.value() : 0;
@@ -185,7 +185,7 @@ Result<GrantSnapshot, AuthorizationError> AuthorizationService::change(
     next.binding = facts.binding;
     next.selection = selection;
     next.revision = GrantRevision{(rowApplies ? row->revision.value() : 0) + 1};
-    _store.save(change.client, facts.binding.session, next);
+    saveRow(change.client, facts.binding.session, next);
 
     GrantSnapshot applied;
     applied.client = change.client;
@@ -197,32 +197,59 @@ Result<GrantSnapshot, AuthorizationError> AuthorizationService::change(
     return applied;
 }
 
+void AuthorizationService::saveRow(const ClientId& client, const SessionId& session, GrantRow row)
+{
+    if (session.isEmpty()) {
+        return;
+    }
+    _rows[client].insert(session, std::move(row));
+}
+
 std::optional<GrantRow> AuthorizationService::row(const ClientId& client,
                                                   const SessionId& session) const
 {
-    return _store.find(client, session);
+    const auto rows = _rows.constFind(client);
+    if (rows == _rows.cend()) {
+        return std::nullopt;
+    }
+    const auto found = rows->constFind(session);
+    if (found == rows->cend()) {
+        return std::nullopt;
+    }
+    return *found;
 }
 
 void AuthorizationService::removeSession(const SessionId& session)
 {
-    _store.removeSession(session);
+    for (auto rows = _rows.begin(); rows != _rows.end();) {
+        rows->remove(session);
+        if (rows->isEmpty()) {
+            rows = _rows.erase(rows);
+        } else {
+            ++rows;
+        }
+    }
 }
 
 bool AuthorizationService::initializeDefaults(const ClientId& client, const GrantFacts& facts)
 {
     if (!_ports.enabled || !_ports.enabled() || !_ports.knownClient || !_ports.knownClient(client)
         || facts.binding.session.isEmpty() || !readyForInput(facts)
-        || (_ports.credentialUpdatePending && _ports.credentialUpdatePending())) return false;
-    const auto previous = _store.find(client, facts.binding.session);
+        || (_ports.credentialUpdatePending && _ports.credentialUpdatePending())) {
+        return false;
+    }
+    const auto previous = row(client, facts.binding.session);
     // 同一连接的授权行包含人工撤销；刷新不能将其恢复成默认值。
-    if (previous && sameBinding(previous->binding, facts.binding)) return false;
+    if (previous && sameBinding(previous->binding, facts.binding)) {
+        return false;
+    }
     PermissionSelection selection;
     selection.read = true;
     selection.fileTransfer = true;
     selection.fullTerminalInput = true;
     selection.elevation = true;
     selection.clearTerminal = true;
-    _store.save(client, facts.binding.session,
+    saveRow(client, facts.binding.session,
         {facts.binding, selection, GrantRevision{previous ? previous->revision.value() + 1 : 1}});
     // 新连接仅改变自身的绑定/行修订；不能使其他会话的任务和等待失效。
     // 旧连接请求仍由绑定变化及会话级撤权回收，显式撤权/令牌重置仍推进全局版本。
@@ -231,26 +258,37 @@ bool AuthorizationService::initializeDefaults(const ClientId& client, const Gran
 
 void AuthorizationService::removeClient(const ClientId& client)
 {
-    _store.removeClient(client);
+    _rows.remove(client);
 }
 
-void AuthorizationService::clear() { _store.clear(); }
+void AuthorizationService::clear()
+{
+    _rows.clear();
+}
 
-std::size_t AuthorizationService::size() const { return _store.size(); }
+std::size_t AuthorizationService::size() const
+{
+    std::size_t count = 0;
+    for (const auto& rows : _rows) {
+        count += std::size_t(rows.size());
+    }
+    return count;
+}
 
 std::vector<std::pair<ClientId, SessionId>> AuthorizationService::revokeElevation(
     const QString& targetFingerprint)
 {
     std::vector<std::pair<ClientId, SessionId>> revoked;
-    for (const auto& entry : _store.entries()) {
-        const auto fingerprint = entry.row.binding.targetFingerprint.value_or(QString{});
-        if (fingerprint != targetFingerprint || !entry.row.selection.elevation)
-            continue;
-        auto row = entry.row;
-        row.selection.elevation = false;
-        row.revision = GrantRevision{row.revision.value() + 1};
-        _store.save(entry.client, entry.session, row);
-        revoked.emplace_back(entry.client, entry.session);
+    for (auto clients = _rows.begin(); clients != _rows.end(); ++clients) {
+        for (auto it = clients->begin(); it != clients->end(); ++it) {
+            const auto fingerprint = it->binding.targetFingerprint.value_or(QString{});
+            if (fingerprint != targetFingerprint || !it->selection.elevation) {
+                continue;
+            }
+            it->selection.elevation = false;
+            it->revision = GrantRevision{it->revision.value() + 1};
+            revoked.emplace_back(clients.key(), it.key());
+        }
     }
     return revoked;
 }
@@ -258,14 +296,15 @@ std::vector<std::pair<ClientId, SessionId>> AuthorizationService::revokeElevatio
 std::vector<std::pair<ClientId, SessionId>> AuthorizationService::revokeAllElevation()
 {
     std::vector<std::pair<ClientId, SessionId>> revoked;
-    for (const auto& entry : _store.entries()) {
-        if (!entry.row.selection.elevation)
-            continue;
-        auto row = entry.row;
-        row.selection.elevation = false;
-        row.revision = GrantRevision{row.revision.value() + 1};
-        _store.save(entry.client, entry.session, row);
-        revoked.emplace_back(entry.client, entry.session);
+    for (auto clients = _rows.begin(); clients != _rows.end(); ++clients) {
+        for (auto it = clients->begin(); it != clients->end(); ++it) {
+            if (!it->selection.elevation) {
+                continue;
+            }
+            it->selection.elevation = false;
+            it->revision = GrantRevision{it->revision.value() + 1};
+            revoked.emplace_back(clients.key(), it.key());
+        }
     }
     return revoked;
 }

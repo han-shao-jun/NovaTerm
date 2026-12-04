@@ -24,23 +24,11 @@ QByteArray inputIdentity(const InteractTerminalRequest& request)
 {
     QByteArray encoded;
     QDataStream stream(&encoded, QIODevice::WriteOnly);
-    stream << quint32(request.actions.size());
-    for (const auto& action : request.actions) {
-        stream << quint8(action.index());
-        std::visit([&](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, TextAction> || std::is_same_v<T, PasteAction>)
-                stream << value.text;
-            else if constexpr (std::is_same_v<T, CommandAction>)
-                stream << value.command;
-            else if constexpr (std::is_same_v<T, KeyAction>) {
-                stream << value.key << quint32(value.modifiers.size());
-                for (const auto modifier : value.modifiers) stream << quint8(modifier);
-            }
-        }, action);
-    }
+    appendTerminalActionsForHash(stream, request.actions);
     stream << request.replyToExecution.has_value();
-    if (request.replyToExecution) stream << request.replyToExecution->str();
+    if (request.replyToExecution) {
+        stream << request.replyToExecution->str();
+    }
     stream << request.requireVerifiedReady << request.requireRelaxedPermission;
     return QCryptographicHash::hash(encoded, QCryptographicHash::Sha256);
 }

@@ -8,7 +8,6 @@
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonArray>
-#include "ResourceComposition.h"
 #include "resources/HistoryCapabilities.h"
 #include <QPointer>
 #include <algorithm>
@@ -46,8 +45,20 @@ struct HistoryCapabilityAdapter::Impl {
     Impl(AccessStore& access, std::shared_ptr<Resources::ResourceSharingService> resources)
         : access(access), resources(std::move(resources)) { clock.start(); }
 };
-HistoryCapabilityAdapter::HistoryCapabilityAdapter(AccessStore& access, QString state, QObject* parent)
-    : HistoryCapabilityAdapter(access, makeResourceSharingService(access, state), parent) {}
+std::shared_ptr<Resources::ResourceSharingService> makeResourceSharingService(AccessStore& access)
+{
+    const QPointer<AccessStore> authority(&access);
+    auto identity = [authority](const QString& principal) -> quint64 {
+        if (authority && authority->enabled() && authority->accessId() == principal) {
+            return authority->identityVersion(principal);
+        }
+        return 0;
+    };
+    return std::make_shared<Resources::ResourceSharingService>(std::move(identity));
+}
+
+HistoryCapabilityAdapter::HistoryCapabilityAdapter(AccessStore& access, QString, QObject* parent)
+    : HistoryCapabilityAdapter(access, makeResourceSharingService(access), parent) {}
 HistoryCapabilityAdapter::HistoryCapabilityAdapter(AccessStore& access, std::shared_ptr<Resources::ResourceSharingService> resources, QObject* parent)
     : QObject(parent), _impl(std::make_unique<Impl>(access, std::move(resources))) {}
 HistoryCapabilityAdapter::~HistoryCapabilityAdapter() = default;

@@ -166,6 +166,11 @@ QJsonObject toolResult(const QJsonObject& payload)
             {"text", QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact))}}}}};
 }
 
+qsizetype encodedToolResultBytes(const QJsonObject& data)
+{
+    return QJsonDocument(toolResult(success(data))).toJson(QJsonDocument::Compact).size();
+}
+
 QJsonObject rpcResult(const QJsonValue& id, const QJsonObject& result)
 {
     return {{"jsonrpc", "2.0"}, {"id", id}, {"result", result}};

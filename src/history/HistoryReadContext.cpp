@@ -269,10 +269,14 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
 
     // Parser 使用预留槽，绝不等待 worker 或共享缓存额度。
     if (mode == HistoryReadMode::Parser) {
+        if (_state->parserSlotBusy.load(std::memory_order_acquire)) {
+            return PinnedHistoryChunk(HistoryReadStatus::Busy);
+        }
+        // 先完成控制块分配再置位槽标记，避免分配抛异常时槽位永久卡在 busy。
+        auto owner = std::make_shared<State::ParserDecodedBlock>();
         if (_state->parserSlotBusy.exchange(true, std::memory_order_acq_rel)) {
             return PinnedHistoryChunk(HistoryReadStatus::Busy);
         }
-        auto owner = std::make_shared<State::ParserDecodedBlock>();
         owner->state = _state;
         auto result = ScrollbackBlockCodec::decode(*block);
         if (!result) {

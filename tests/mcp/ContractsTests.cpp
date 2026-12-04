@@ -8,7 +8,6 @@
 #include "mcp/contracts/Identifiers.h"
 #include "mcp/contracts/TransferBinding.h"
 #include "mcp/protocol/ToolCodec.h"
-#include "mcp/protocol/ProtocolProjectionSizer.h"
 #include "mcp/McpProtocol.h"
 
 #include <QFile>
@@ -989,7 +988,7 @@ void ContractsTests::projectionSizerMatchesWireEncoding()
         {QStringLiteral("rows"), 24}};
     const auto expected = QJsonDocument(
         toolResult(success(payload))).toJson(QJsonDocument::Compact).size();
-    QCOMPARE(ProtocolProjectionSizer::encodedToolResultBytes(payload), expected);
+    QCOMPARE(encodedToolResultBytes(payload), expected);
     QVERIFY(expected > 4096);
 }
 

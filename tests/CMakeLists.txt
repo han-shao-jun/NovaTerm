@@ -182,6 +182,8 @@ add_subdirectory(resources)
         ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.h
         ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
         ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.h
         ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
         ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.h
         ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
@@ -366,6 +368,8 @@ add_subdirectory(resources)
         ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.h
         ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
         ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.h
         ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
         ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.h
         ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
@@ -634,6 +638,8 @@ add_subdirectory(resources)
             ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.h
             ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
             ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.h
+            ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+            ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.h
             ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
             ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.h
             ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp

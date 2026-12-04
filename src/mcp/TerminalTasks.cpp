@@ -17,23 +17,13 @@
 
 namespace NovaTerm::Mcp {
 namespace {
-QByteArray identity(const StartTerminalTaskRequest& request) {
+QByteArray identity(const StartTerminalTaskRequest& request)
+{
     QByteArray bytes;
     QDataStream stream(&bytes, QIODevice::WriteOnly);
     stream << request.session.str() << request.epoch.str() << request.inputToken
-        << qint64(request.timeout.count()) << request.requireRelaxedPermission << quint32(request.actions.size());
-    for (const auto& action : request.actions) {
-        stream << quint8(action.index());
-        std::visit([&stream](const auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, TextAction> || std::is_same_v<T, PasteAction>) stream << value.text;
-            else if constexpr (std::is_same_v<T, CommandAction>) stream << value.command;
-            else if constexpr (std::is_same_v<T, KeyAction>) {
-                stream << value.key << quint32(value.modifiers.size());
-                for (const auto modifier : value.modifiers) stream << quint8(modifier);
-            }
-        }, action);
-    }
+        << qint64(request.timeout.count()) << request.requireRelaxedPermission;
+    appendTerminalActionsForHash(stream, request.actions);
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
 }
 bool terminal(const QString& state) {

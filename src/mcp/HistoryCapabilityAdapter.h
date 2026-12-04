@@ -11,6 +11,10 @@ namespace NovaTerm::Recording { class HistoryService; }
 namespace NovaTerm::Capabilities { class CapabilityDispatcher; }
 namespace NovaTerm::Mcp {
 class AccessStore;
+
+/** @brief 组装应用级资源共享服务，绑定当前统一接入身份版本查询。 */
+std::shared_ptr<Resources::ResourceSharingService> makeResourceSharingService(AccessStore& access);
+
 // Integration boundary only: authenticated identity and JSON.
 // History owns read/search state; Evidence owns source-independent references.
 class HistoryCapabilityAdapter final : public QObject {

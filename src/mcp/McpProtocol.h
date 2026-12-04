@@ -45,6 +45,8 @@ inline constexpr const char* ProtocolVersion = "2025-11-25";
 [[nodiscard]] QJsonObject failure(const QString& code, const QString& message,
                                  bool retryable = false, int retryAfterMs = 0);
 [[nodiscard]] QJsonObject toolResult(const QJsonObject& payload);
+/** @brief 以 `data` 为成功载荷测量最终 tool result 的紧凑 JSON 字节数。 */
+[[nodiscard]] qsizetype encodedToolResultBytes(const QJsonObject& data);
 [[nodiscard]] QJsonObject rpcResult(const QJsonValue& id, const QJsonObject& result);
 [[nodiscard]] QJsonObject rpcError(const QJsonValue& id, int code, const QString& message);
 /** @brief 返回空对象表示有效 MCP 消息，否则返回待发送的 JSON-RPC 错误。 */
