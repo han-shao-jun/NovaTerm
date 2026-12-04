@@ -10,7 +10,6 @@
 #include "mcp/application/CapabilityResolver.h"
 #include "mcp/contracts/Permissions.h"
 
-#include <QSet>
 #include <QString>
 #include <QVector>
 
@@ -89,17 +88,15 @@ public:
     /** @brief 是否为可勾选的业务权限列。 */
     [[nodiscard]] static bool isPermissionColumn(int column);
 
-    /** @brief 用新快照替换整表；按 sessionId 保留展开状态。 */
-    void rebuild(QVector<SessionPermissionRow> rows, const QSet<QString>& expanded);
+    /** @brief 用新快照替换整表。 */
+    void rebuild(QVector<SessionPermissionRow> rows);
     [[nodiscard]] const QVector<SessionPermissionRow>& rows() const { return _rows; }
     [[nodiscard]] const SessionPermissionRow* find(const QString& sessionId) const;
     /** @brief 单项事务成功后同步新版本，避免下一次点击被判过期。 */
     bool replaceRow(const SessionPermissionRow& row);
-    [[nodiscard]] bool isExpanded(const QString& sessionId) const;
 
 private:
     QVector<SessionPermissionRow> _rows;
-    QSet<QString> _expanded;
 };
 
 } // namespace NovaTerm::Ui

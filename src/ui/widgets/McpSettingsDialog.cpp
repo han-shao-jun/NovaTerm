@@ -263,8 +263,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     });
     connect(takeOver, &QPushButton::clicked, this, [this] {
         if (!_service || !_sessions->currentItem()) return;
-        auto* item = _sessions->currentItem();
-        if (item->parent()) item = item->parent();
+        const auto* item = _sessions->currentItem();
         const auto entry = _service->directory().find(item->data(0, Qt::UserRole).toString());
         if (entry && entry->session)
             entry->session->terminalController()->release({}, QStringLiteral("preempted"));
@@ -280,7 +279,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         const int fileTransferColumn = Model::index(Model::Column::FileTransfer);
         const int terminalColumn = Model::index(Model::Column::TerminalInput);
         const int elevationColumn = Model::index(Model::Column::Elevation);
-        auto* root = item->parent() ? item->parent() : item;
+        auto* root = item;
         const auto id = root->data(0, Qt::UserRole).toString();
         const auto* row = _model->find(id);
         if (!row || row->client.str() != _service->access().accessId()
@@ -547,23 +546,12 @@ void McpSettingsDialog::refresh()
     _status->setText(statusText);
     const auto clientId = _service->access().accessId();
     _accessIdentity = _service->access().identityVersion(clientId);
-    // 本函数每次都重建整棵树，而根项默认折叠：先按会话 ID 记下当前展开的根项，
-    // 重建后原样恢复。否则勾选任意一条授权（itemChanged → changePermission → changed →
-    // 排队的 refresh）都会把用户刚展开的层级收起来，每次授权都要重新展开。
     QString currentSession;
     if (const auto* current = _sessions->currentItem())
-        currentSession = (current->parent() ? current->parent() : current)
-            ->data(0, Qt::UserRole).toString();
+        currentSession = current->data(0, Qt::UserRole).toString();
     const int scrollPosition = _sessions->verticalScrollBar()->value();
-    QSet<QString> expandedSessions;
-    for (int i = 0; i < _sessions->topLevelItemCount(); ++i) {
-        const auto* root = _sessions->topLevelItem(i);
-        const auto id = root->data(0, Qt::UserRole).toString();
-        if (root->isExpanded() && !id.isEmpty())
-            expandedSessions.insert(id);
-    }
     _sessions->clear();
-    _model->rebuild(_controller->rows(clientId), expandedSessions);
+    _model->rebuild(_controller->rows(clientId));
     using Model = NovaTerm::Ui::SessionPermissionModel;
     const int readColumn = Model::index(Model::Column::ReadOutput);
     const int fileTransferColumn = Model::index(Model::Column::FileTransfer);
@@ -577,8 +565,6 @@ void McpSettingsDialog::refresh()
         auto* item = new QTreeWidgetItem(_sessions, {row.title, row.state, {}, {}, {}, {}});
         item->setData(0, Qt::UserRole, row.key.sessionId);
         item->setToolTip(0, row.title + '\n' + row.key.sessionId);
-        if (_model->isExpanded(row.key.sessionId))
-            item->setExpanded(true);
         item->setCheckState(readColumn,
             row.selection.read ? Qt::Checked : Qt::Unchecked);
         item->setData(readColumn, Qt::UserRole, true);

@@ -23,10 +23,8 @@ bool SessionPermissionModel::isPermissionColumn(int column)
     return permissionForColumn(column).has_value();
 }
 
-void SessionPermissionModel::rebuild(QVector<SessionPermissionRow> rows,
-                                     const QSet<QString>& expanded)
+void SessionPermissionModel::rebuild(QVector<SessionPermissionRow> rows)
 {
-    _expanded = expanded;
     _rows = std::move(rows);
 }
 
@@ -47,11 +45,6 @@ bool SessionPermissionModel::replaceRow(const SessionPermissionRow& row)
         return true;
     }
     return false;
-}
-
-bool SessionPermissionModel::isExpanded(const QString& sessionId) const
-{
-    return _expanded.contains(sessionId);
 }
 
 } // namespace NovaTerm::Ui
