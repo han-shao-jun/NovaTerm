@@ -1442,7 +1442,8 @@ NovaTerm 的核心思想：
   identity 由 Core 同一次 Cell 遍历产出，Renderer 不再自行扫描 Cell 计算块
   哈希（`RowBlockDamageTracker` 只消费快照值）。
 - **UI 侧不再有常驻轮询定时器**：dock 分隔条高亮由应用级事件过滤器驱动，
-  空闲窗口零定时器唤醒；需要"持续跟踪"的拖动场景用单次定时器续订。
+  `HistoryService` 完成投递改为队列事件合并唤醒，空闲窗口零定时器唤醒；
+  需要"持续跟踪"的拖动场景用单次定时器续订。
 
 实现细节、逐项证据与未达标项见 `AGENTS.md` 的「P0/P1 性能优化实施记录」。
 
@@ -1461,7 +1462,7 @@ Parser 单写活动块和 live 索引；封存块不可变。worker 不接触 QO
 唤醒链，不轮询。clear/策略变更失效旧任务，close 线性撤销 wake；应用退出先销毁
 Core，再 stop/join 共享 worker，只收束当前普通块，不排空历史。
 
-读取返回 `PinnedHistoryLine`，cache 淘汰只解除 cache 引用。活动行复制并申请同一
+读取返回 `PinnedHistoryLine`（顺序/块读取返回 `PinnedHistoryChunk`），cache 淘汰只解除 cache 引用。活动行复制并申请同一
 共享额度；首尾 ID、contains、rowForLineId 和 tail 定位只读索引。
 Search/Reflow 用顺序 cursor，读最近一个块，不污染共享 LRU；GUI 冷视口只查缓存，
 未命中返回 Pending/Busy/Error，保留上一份画面，完成后唤醒重绘。复制在后台消费

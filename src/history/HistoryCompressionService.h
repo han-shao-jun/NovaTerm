@@ -3,6 +3,8 @@
  */
 #pragma once
 #include "HistoryReadContext.h"
+#include <atomic>
+#include <deque>
 #include <functional>
 namespace NovaTerm {
 struct HistoryCompressionPolicy {
@@ -57,8 +59,11 @@ public:
     [[nodiscard]] std::shared_ptr<HistoryReadContext> reader() const;
     [[nodiscard]] u64 epoch() const;
 private:
-    struct State;
-    std::shared_ptr<State> _state;
+    std::shared_ptr<HistoryReadContext> _reader;
+    std::atomic<u64> _epoch{1};
+    bool _active{true};
+    std::size_t _outstanding{0};
+    std::deque<HistoryCompletion> _results;
     friend class HistoryCompressionService;
 };
 } // namespace NovaTerm

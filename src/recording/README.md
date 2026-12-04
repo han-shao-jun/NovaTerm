@@ -1,6 +1,6 @@
 # 持久接收流录制
 
-构建目标 `novaterm_history_recording`，负责 HistoryRecorder、块文件存储、SQLite 索引、保留/配额及异步 HistoryService。依赖 Qt Core、私有 Qt Sql、OpenSSL Crypto 和线程库，不依赖 MCP 或 LZ4 Scrollback。
+构建目标 `novaterm_history_recording`，负责 HistoryRecorder、块文件存储、SQLite 索引、保留/配额及异步 HistoryService（后台线程与 GUI 线程之间采用合并的事件驱动队列唤醒，不常驻定时轮询）。依赖 Qt Core、私有 Qt Sql、OpenSSL Crypto 和线程库，不依赖 MCP 或 LZ4 Scrollback。
 
 Windows 静态 OpenSSL Crypto 的证书和网络依赖由录制库向链接使用者传递（crypt32、ws2_32），避免录制测试及其他使用者出现未解析符号。
 
