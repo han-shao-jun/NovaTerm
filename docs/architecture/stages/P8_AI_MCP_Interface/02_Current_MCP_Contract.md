@@ -56,6 +56,10 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - 每个新就绪连接默认授予读取、文件传输、完整输入、托管提权和清空五项权限。同一绑定内手动撤权不会被状态刷新恢复，重连建立新绑定后重新应用默认选择；旧窗口仍按身份、连接代际和行版本拒绝。文件传输是独立执行类权限：不要求读取或完整输入，可只授权传输而不共享终端内容；读取撤销不级联撤销传输，传输撤销立即拒绝新请求并停止活动传输。
 - 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
 - `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 接受单个新 `command` 动作，或一个非空 `text` 后紧跟一个 `line_ending`。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
+- 宽松准入下两种形式的服务端校验不同，此为有意设计，使串口等没有提示符匹配的会话也能使用宽松权限：
+  - `command` 仍要求提示符就绪（`canSubmitCommand=true`），否则返回 `CONTEXT_NOT_READY`。
+  - `text`+`line_ending` 不校验提示符就绪；仅当 Shell 集成已检测到有命令在运行时以 `COMMAND_CONTEXT_CHANGED` 拒绝。串口和未集成的 Shell 无法检测运行中的命令，“新命令”只能由调用方先观察终端确认；若终端停在 `[y/N]`、`rm -i` 或密码等交互提示，这行文本会直接送入该程序。
+  - Codex hook 的 `--allow-all-commands` 按动作结构批准任意可打印的单行，包括破坏性命令。启用该选项即表示用户放弃该类调用的逐条审批；“破坏性操作沿用客户端审批”只在省略该选项、使用默认精确匹配列表时成立。
 - 托管提权的默认勾选只代表授权，可信目标、认证适配器及实际就绪检查保持。当前适配器不可用，不能因默认授权而读取或发送密码。
 - 目录/UART目标预授权及独立文件授权窗口已移除，改为会话级“允许文件传输”单项授权。上传下载直接指定路径，首次上传通过工具响应要求Agent询问用户一次，再携带一次性凭据确认；同路径/目标/覆盖组合持久记忆。已有录制在MCP启用后即可读取，无逐条范围授权；录制仍手动启动。
 
@@ -491,14 +495,16 @@ ToolCodec及HTTP/wire测试，不从历史错误码推断当前存在对应工�
 
 | 范围 | 当前数值/含义 |
 | --- | --- |
-| 接入/调度 | MaxClients4，每peer活动8/排队10，MaxWireCalls18，HTTP socket 全局上限19 |
+| 接入/调度 | MaxClients4，每peer活动8/排队10，MaxWireCalls18，HTTP socket 全局上限19（`MaxHttpSockets`=MaxWireCalls+1） |
 | 观察 | 合并250ms，waiters全局32，控制会话32，最长wait30000ms |
 | capture | 连接4、客户端4/客户端scope全局32、TTL60000ms |
 | full/compact | full默认65536字节/256行、硬限262144/1024；compact4096/24、最终8192字节 |
 | 输入 | 1～64动作，总文本16384字节、编码65536；控制闲置续期60000ms |
 | 终端任务记录 | 每客户端32/总128，结果保留600000ms；任务输出引用终端日志 |
 | wire | 响应帧2MiB、待写队列4MiB；请求12MiB+256KiB信封；交付余量5000ms，与业务期限同由`ToolDeadline.h`推导 |
-| HTTP | Header16KiB、socket buffer16KiB、socket16、request32；单输出4MiB、全局8MiB；输入4×(请求上限+16KiB)+128KiB |
+| HTTP | Header16KiB、socket buffer16KiB、socket 数见接入/调度行、request32；单输出4MiB、全局8MiB；输入4×(请求上限+16KiB)+128KiB |
+
+HTTP/1.1 下每个在途 SSE 响应占一条 socket，socket 上限按全局计数、不按客户端分摊。单个客户端用满 18 个在途调用（含 `waitFor`/`waitMs`、`novaterm_wait_text` 等长轮询）时只剩一条 socket，其他客户端的新连接会在接入时被直接断开。这是有意取舍：优先保证单个 Agent 的并行吞吐，多客户端公平性不作保证。
 
 请求预算不放宽响应；文本上限不是整个进程内存上限，必须另计JSON/DTO/队列/worker/临时编码。
 所有到期使用单调时钟；关闭停止接纳→取消未提交→有界收口→释放已证实可释放资源，不能在GUI无界waitForDone。

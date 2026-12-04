@@ -81,6 +81,7 @@ Windows 示例：将脚本复制到 `C:\Users\your-user\AppData\Local\NovaTerm\c
 示例使用名为 `novaterm` 的 MCP 服务。
 要让所有开启宽松权限的会话免去普通命令的逐条审批，在 hook 的 `command` 字符串末尾加上
 `--allow-all-commands`。这个选项按动作结构批准可打印的单行输入，脚本无法判断该行的实际效果。
+破坏性命令也会被批准；`text` 加 `line_ending` 形式不校验提示符就绪，终端停在 `[y/N]` 或密码提示时，这行文本会直接送入该程序。
 省略此选项时，默认精确匹配 `pwd`、`ls`、`whoami`、`id`、`hostname`、`uname`、`uname -a`
 和 `uptime`，可用 `--allow-command '完整命令'` 追加命令。
 将以下设置合并到 Codex 的 `config.toml`，让这两个工具的调用进入审批流程。
