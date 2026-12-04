@@ -56,7 +56,7 @@ QJsonArray HistoryToolCodec::catalog() {
                 {"inputSchema", QJsonObject{{"type", "object"}, {"properties", properties}, {"required", required}, {"additionalProperties", false}}},
                 {"outputSchema", outputSchema}, {"annotations", QJsonObject{{"readOnlyHint", true}, {"destructiveHint", false}, {"idempotentHint", true}, {"openWorldHint", false}}}});
         };
-        add("novaterm_list_captures", "Find saved recordings, including offline ones, for read_history or search_history. Does not start recording; use list_sessions for live terminals.",
+        add("novaterm_list_captures", "List saved recordings, including offline ones, and their captureIds for read_history or search_history. Does not start recording; use list_sessions for live terminals.",
             {{"limit", number(200, 50)}, {"cursor", text(1024)}}, {});
         add("novaterm_read_history", "Read original recording bytes as base64 using a captureId from list_captures. Page with cursor=nextCursor and preserve gap metadata; use read_context for the live screen.",
             {{"captureId", text(36, true)}, {"cursor", text(1024)}, {"maxBytes", number(65536, 65536)}}, {"captureId"});

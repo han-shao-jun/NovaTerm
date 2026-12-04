@@ -66,14 +66,14 @@ def run_case(fixture_exe, environment, directory_root, name, pending=False, cras
             if post(settings, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, session)[0] != 202:
                 raise RuntimeError('HTTP initialized notification failed')
             _, _, response = post(settings, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
-                'params': {'name': 'novaterm_list_sessions', 'arguments': {'1_操作': '查看已连接终端', '2_目标': 'NovaTerm', '3_内容': '生命周期测试'}}}, session)
+                'params': {'name': 'novaterm_list_sessions', 'arguments': {'1_action': '查看已连接终端', '2_target': 'NovaTerm', '3_content': '生命周期测试'}}}, session)
             sessions = response['result']['structuredContent']['data']['sessions']
             if pending:
                 identity = {key: sessions[0][key] for key in ('sessionId', 'epoch')}
                 arguments = {**identity, 'texts': ['NEVER_EXPECTED_SHUTDOWN_MARKER'],
                     'match': 'any', 'source': 'screen', 'waitMs': 30000,
-                    '1_操作': '等待终端输出', '2_目标': sessions[0]['targetLabel'],
-                    '3_内容': '等待测试标记并验证应用关闭时的请求清理'}
+                    '1_action': '等待终端输出', '2_target': sessions[0]['targetLabel'],
+                    '3_content': '等待测试标记并验证应用关闭时的请求清理'}
                 exchange = post(settings, {'jsonrpc': '2.0', 'id': 4, 'method': 'tools/call',
                     'params': {'name': 'novaterm_wait_text', 'arguments': arguments}}, session, read=False)
                 # 当前等待请求保持未完成；客户端保持 HTTP 连接并不读取 SSE。

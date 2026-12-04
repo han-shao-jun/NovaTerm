@@ -335,20 +335,16 @@ const QJsonArray& ToolCodec::catalog()
             {"outputSchema", outputSchema}, {"annotations", QJsonObject{{"readOnlyHint", !executes},
             {"destructiveHint", destructive}, {"idempotentHint", !executes}, {"openWorldHint", executes}}}});
     };
-    add("session.list", "List readable terminal tabs with connection status, sessionId, epoch and targetLabel. Disconnected tabs only support read_context with source=log. List again after reconnect.",
+    add("session.list", "Call first. Returns each tab's sessionId, epoch, targetLabel and connection status; every other terminal tool needs these exact values, never invented or reused from another tab. Disconnected tabs only support read_context with source=log. List again after reconnect or STALE_SESSION_EPOCH.",
         schema({{"limit", integerSchema(1, 200, 50)}, {"cursor", stringSchema()}}, {}));
-    add("terminal.context.read", "Inspect the screen before input. Retained disconnected tabs support only source=log. For source=log, choose exactly one of start (tail/oldest) or sinceToken. Omit viewport, expansion and wait options for log reads.", schema(read, requiredIdentity));
-    add("terminal.context.search", "Find literal text within a read_context captureId. Use wait_text for future output or search_history for saved recordings.",
+    add("terminal.context.read", "Read the screen (default) or scrollback log of a listed session. Call before any input and again after input instead of assuming the result. Disconnected tabs support only source=log. For source=log pass exactly one of start (tail/oldest) or sinceToken, and omit includeViewport, expandToken, waitFor and waitMs.", schema(read, requiredIdentity));
+    add("terminal.context.search", "Search literal text inside a captureId returned by read_context; it does not read new output. Use wait_text for future output and search_history for saved recordings.",
         schema(search, {"sessionId", "epoch", "captureId", "query"}));
-    add("terminal.interact", "Send input to an observed terminal. Follow the actions examples for an idle shell. Use start_task for long-running work.",
+    add("terminal.interact", "Send keys or text to a session you just observed with read_context. For a shell command, the prompt must be idle; use a command action only when canSubmitCommand=true, otherwise text followed by line_ending. Use a new operationId per new input. For commands that run longer than a few seconds use start_task. Then read_context or wait_text to see the result; submission is not success.",
         schema(interaction, {"sessionId", "epoch", "operationId", "actions"}), true, true);
-    auto elevationInput = schema(elevation, {"sessionId", "epoch", "operationId", "method", "mode"});
-    elevationInput.insert("oneOf", QJsonArray{
-        QJsonObject{{"properties", QJsonObject{{"mode", QJsonObject{{"const", "command"}}}}},
-            {"required", QJsonArray{"command"}}},
-        QJsonObject{{"properties", QJsonObject{{"mode", QJsonObject{{"const", "shell"}}}}},
-            {"not", QJsonObject{{"required", QJsonArray{"command"}}}}}});
-    add("terminal.elevation.request", "Request managed sudo/su only when elevationAvailable=true; never supply passwords. Currently unavailable because no trusted authentication adapter is installed.",
+    // 顶层 oneOf/allOf/anyOf 会被 Anthropic API 拒绝；mode 与 command 的组合约束由 validate() 执行。
+    const auto elevationInput = schema(elevation, {"sessionId", "epoch", "operationId", "method", "mode"});
+    add("terminal.elevation.request", "Request managed sudo/su only when elevationAvailable=true; never supply passwords. mode=command requires a single-line command; mode=shell must omit command. Currently unavailable because no trusted authentication adapter is installed.",
         elevationInput, true, true);
     for (const auto& tool : HistoryToolCodec::catalog()) result.append(tool);
     const auto clearInput = schema({{"sessionId", stringSchema(36)}, {"epoch", stringSchema(64)},
@@ -361,7 +357,7 @@ const QJsonArray& ToolCodec::catalog()
         {"status", enumeration({"applied"})}, {"cacheGeneration", decimal}, {"baseline", log}}));
     clearOutput.insert("properties", clearProperties);
     result.append(QJsonObject{{"name", "novaterm_clear_terminal"},
-        {"description", "Clear local scrollback or screen plus scrollback, without stopping programs or deleting recordings. First read source=log for clearToken and cacheGeneration (pass as expectedGeneration)."},
+        {"description", "Clear NovaTerm's local scrollback, or screen plus scrollback, only when the user asked for it. Does not stop programs or delete recordings. First read_context with source=log and pass its clearToken and cacheGeneration (as expectedGeneration)."},
         {"inputSchema", clearInput},
         {"outputSchema", clearOutput},
         {"annotations", QJsonObject{{"readOnlyHint", false}, {"destructiveHint", true}, {"idempotentHint", true}, {"openWorldHint", false}}}});
@@ -432,7 +428,7 @@ const QJsonArray& ToolCodec::catalog()
     startTask.insert("actions", taskActions);
     startTask.insert("relaxedAdmission", interaction.value("relaxedAdmission"));
     startTask.insert("timeoutMs", integerSchema(1, 3600000, 600000));
-    workflow("novaterm_start_task", "Start long-running input once in the selected terminal, then use query_task with the returned taskId or the original operationId.",
+    workflow("novaterm_start_task", "Start a long-running command once in an observed idle session, then poll query_task with the returned taskId. Do not call again for the same work while its status is unknown; query instead. Release actions are not allowed.",
         schema(startTask, {"sessionId", "epoch", "operationId", "actions"}), true, taskData);
     auto queryTask = identity;
     queryTask.insert("taskId", QJsonObject{{"type", "string"}, {"minLength", 1}, {"maxLength", 64}});
@@ -440,15 +436,13 @@ const QJsonArray& ToolCodec::catalog()
     startOperationId.insert("description", "Reuse the original start_task operationId to look up a task when taskId is unavailable. Supply exactly one of operationId or taskId.");
     queryTask.insert("operationId", startOperationId);
     queryTask.insert("sinceToken", stringSchema(1024));
-    auto queryInput = schema(queryTask, requiredIdentity);
-    queryInput.insert("oneOf", QJsonArray{QJsonObject{{"required", QJsonArray{"taskId"}},
-        {"not", QJsonObject{{"required", QJsonArray{"operationId"}}}}},
-        QJsonObject{{"required", QJsonArray{"operationId"}}, {"not", QJsonObject{{"required", QJsonArray{"taskId"}}}}}});
-    workflow("novaterm_query_task", "Check task progress and output using taskId or the original start operationId, never both. Continue output with sinceToken; unknown status does not justify rerunning.", queryInput, false, taskData);
+    // taskId 与 operationId 二选一由 validate() 执行，不用顶层 oneOf（Anthropic API 不接受）。
+    const auto queryInput = schema(queryTask, requiredIdentity);
+    workflow("novaterm_query_task", "Read status and output of a task started by start_task in this conversation. Pass exactly one of taskId (preferred) or the original start operationId; never guess either. Continue output with sinceToken. completed with exitCode is the result; unknown status does not justify rerunning.", queryInput, false, taskData);
     auto stopTask = identity;
     stopTask.insert("taskId", queryTask.value("taskId"));
     stopTask.insert("operationId", interaction.value("operationId"));
-    workflow("novaterm_stop_task", "Request Ctrl+C for a task that still owns terminal input, then query_task to check termination. Uses a separate stop operationId; stop_requested is not confirmed termination.",
+    workflow("novaterm_stop_task", "Send Ctrl+C to a task started by start_task that still owns terminal input, using a new stop operationId. Then query_task; stop_requested is not confirmed termination. Do not use after a human has taken over the terminal.",
         schema(stopTask, {"sessionId", "epoch", "taskId", "operationId"}), true, taskData);
     const QJsonObject transferUuid{{"type", "string"}, {"format", "uuid"}, {"minLength", 36}, {"maxLength", 36}};
     const QJsonObject transferPath{{"type", "string"}, {"minLength", 1}, {"maxLength", 1024}};
@@ -482,16 +476,16 @@ const QJsonArray& ToolCodec::catalog()
     auto uploadProperties = uploadInput.value("properties").toObject();
     uploadProperties.insert("confirmationToken", stringSchema(64)); uploadProperties.insert("confirmed", boolean);
     uploadInput.insert("properties", uploadProperties);
-    workflow("novaterm_upload_file", "Upload a local file to SSH using absolute paths; localPath is on the NovaTerm host. Handle confirmation_required once as instructed, never auto-confirm, then query_transfer; overwrite defaults to false.",
+    workflow("novaterm_upload_file", "Upload a file from the NovaTerm host to a connected SSH session (not serial). Both paths are absolute and include the filename. On confirmation_required, show the details to the user and repeat the call with confirmationToken only after they accept; never auto-confirm. Then query_transfer with the transferId. overwrite defaults to false.",
         uploadInput, true, withConfirmation(transferData));
     auto sharedTransferData = transferData;
     auto sharedProperties = sharedTransferData.value("properties").toObject();
     sharedProperties.insert("state", enumeration({"accepted", "connecting", "uploading", "downloading", "cancel_requested", "completed", "cancelled", "failed", "unknown"}));
     sharedTransferData.insert("properties", sharedProperties);
     const auto transferInput = schema({{"transferId", transferUuid}}, {"transferId"});
-    workflow("novaterm_query_transfer", "Check an SSH upload/download by transferId. Inspect publication and cleanup facts; unknown publication does not justify a new transfer.",
+    workflow("novaterm_query_transfer", "Check an SSH upload/download using the transferId it returned. Inspect publication and cleanup facts; unknown publication does not justify a new transfer. Use query_serial_transfer for UART.",
         transferInput, false, sharedTransferData);
-    workflow("novaterm_cancel_transfer", "Cancel an SSH upload/download by transferId, then query_transfer until terminal. Cancellation does not undo an already published file.",
+    workflow("novaterm_cancel_transfer", "Cancel an SSH upload/download by its transferId, then query_transfer until terminal. Cancellation does not undo an already published file.",
         transferInput, true, sharedTransferData);
     auto serialRemoteName = stringSchema(255);
     serialRemoteName.insert("minLength", 1);
@@ -509,13 +503,13 @@ const QJsonArray& ToolCodec::catalog()
         {"remotePublication", QJsonObject{{"const", "unknown"}}}, {"contentVerified", QJsonObject{{"const", false}}},
         {"timeoutMs", QJsonObject{{"type", QJsonArray{"integer", "null"}}, {"minimum", 0}, {"maximum", 3600000}}},
         {"errorCode", nullableText}});
-    workflow("novaterm_upload_serial_file", "Send a local file over UART using ZMODEM; prepare the receiver separately, never auto-start rz. Handle confirmation_required once as instructed, never auto-confirm, then query_serial_transfer; destination and overwrite are receiver-controlled.",
+    workflow("novaterm_upload_serial_file", "Send a local file to a serial (UART) session using ZMODEM; not for SSH. The user prepares the receiver; never auto-start rz. On confirmation_required, show the details and repeat with confirmationToken only after the user accepts; never auto-confirm. Then query_serial_transfer. Destination and overwrite are receiver-controlled.",
         serialUploadInput, true, withConfirmation(serialData));
-    workflow("novaterm_query_serial_transfer", "Check UART transfer progress by transferId. protocolCompleted and fileConfirmed are separate facts; skipped is not delivery, and remote publication remains unknown.",
+    workflow("novaterm_query_serial_transfer", "Check a UART transfer using the transferId upload_serial_file returned. protocolCompleted and fileConfirmed are separate facts; skipped is not delivery, and remote publication remains unknown.",
         transferInput, false, serialData);
     workflow("novaterm_cancel_serial_transfer", "Cancel the original UART transfer by transferId, then query_serial_transfer until terminal. Cancellation cannot delete or roll back the receiver's file.",
         transferInput, true, serialData);
-    workflow("novaterm_download_file", "Download an SSH file to an absolute localPath on the NovaTerm host, then query_transfer. Existing local files require explicit overwrite=true; publication describes the local destination.",
+    workflow("novaterm_download_file", "Download a file from a connected SSH session (not serial) to an absolute localPath on the NovaTerm host, then query_transfer. Existing local files require explicit overwrite=true; publication describes the local destination.",
         fileTransferInput, true, sharedTransferData);
     for (qsizetype i = 0; i < result.size(); ++i)
         result[i] = Presentation::decorate(result[i].toObject());

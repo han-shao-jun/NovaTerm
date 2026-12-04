@@ -127,14 +127,15 @@ NovaTerm 收到请求后先记录内部控制凭据，保留到实际提交前�
 当前 20 个工具的每次调用必须提供三项单行显示信息，按以下名称和顺序填写：
 
 ```text
-1_操作: 操作目标终端
-2_目标: ssh · <实际IP>
-3_内容: 安装软件：apk add nikki luci-app-nikki …
+1_action: 操作目标终端
+2_target: ssh · <实际IP>
+3_content: 安装软件：apk add nikki luci-app-nikki …
 ```
 
 数字前缀保证 Codex CLI 0.166.0 按参数名排序时，这三项排在 actions、epoch、inputToken 等技术参数之前。
-`1_操作` 必须使用对应工具 schema 的固定 const 名称，不能把上传、清空等操作伪装成读取。
-`2_目标` 使用实际会话 `targetLabel`（SSH具体IP或串口号），`3_内容`优先显示实际命令、文件名及方向、
+参数名为 ASCII，Claude Code 等按 Anthropic API 校验属性名的客户端同样可加载；旧中文参数名已停用，升级后须重新连接以刷新工具目录。
+`1_action` 必须使用对应工具 schema 的固定 const 名称，不能把上传、清空等操作伪装成读取。
+`2_target` 使用实际会话 `targetLabel`（SSH具体IP或串口号），`3_content`优先显示实际命令、文件名及方向、
 搜索词或读取范围；每项最多60个Unicode码点，建议54字以内。禁止空白行、控制/格式字符和不完整代理对。
 长命令仅预览保留开头并标注省略，长路径保留开头和末尾文件名；执行参数保持完整。
 
@@ -241,9 +242,9 @@ http_headers = { Authorization = "Bearer <从 NovaTerm 导出的接入令牌>" }
 
 ```json
 {
-  "1_操作": "读取目标终端",
-  "2_目标": "<targetLabel>",
-  "3_内容": "读取历史日志",
+  "1_action": "读取目标终端",
+  "2_target": "<targetLabel>",
+  "3_content": "读取历史日志",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "source": "log",
@@ -255,9 +256,9 @@ http_headers = { Authorization = "Bearer <从 NovaTerm 导出的接入令牌>" }
 
 ```json
 {
-  "1_操作": "读取目标终端",
-  "2_目标": "<targetLabel>",
-  "3_内容": "读取历史日志",
+  "1_action": "读取目标终端",
+  "2_target": "<targetLabel>",
+  "3_content": "读取历史日志",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "source": "log",
@@ -294,9 +295,9 @@ status=gap 表示旧位置被淘汰；status=invalidated 表示本机 clear 或 
 
 ```json
 {
-  "1_操作": "等待终端输出",
-  "2_目标": "<targetLabel>",
-  "3_内容": "等待TEST_PASS或TEST_FAIL",
+  "1_action": "等待终端输出",
+  "2_target": "<targetLabel>",
+  "3_content": "等待TEST_PASS或TEST_FAIL",
   "sessionId": "<id>",
   "epoch": "<epoch>",
   "source": "log",
@@ -320,9 +321,9 @@ status=gap 表示旧位置被淘汰；status=invalidated 表示本机 clear 或 
 
 ```json
 {
-  "1_操作": "启动终端任务",
-  "2_目标": "<targetLabel>",
-  "3_内容": "运行 make test",
+  "1_action": "启动终端任务",
+  "2_target": "<targetLabel>",
+  "3_content": "运行 make test",
   "sessionId": "<id>",
   "epoch": "<epoch>",
   "operationId": "<new UUID>",
@@ -360,9 +361,9 @@ status=gap 表示旧位置被淘汰；status=invalidated 表示本机 clear 或 
 
 ```json
 {
-  "1_操作": "上传文件到终端",
-  "2_目标": "<targetLabel>",
-  "3_内容": "上传文件（不覆盖）；来源→目标见完整路径",
+  "1_action": "上传文件到终端",
+  "2_target": "<targetLabel>",
+  "3_content": "上传文件（不覆盖）；来源→目标见完整路径",
   "sessionId": "<id>",
   "epoch": "<epoch>",
   "localPath": "D:/build/firmware.bin",
@@ -427,9 +428,9 @@ true明确授权可信目录中的目标路径替换，不是按文件身份执�
 
 ```json
 {
-  "1_操作": "串口发送文件",
-  "2_目标": "<targetLabel>",
-  "3_内容": "串口发送文件；覆盖由接收端决定",
+  "1_action": "串口发送文件",
+  "2_target": "<targetLabel>",
+  "3_content": "串口发送文件；覆盖由接收端决定",
   "sessionId": "<serial id>",
   "epoch": "<epoch>",
   "localPath": "D:/build/firmware.bin",
@@ -445,9 +446,9 @@ true明确授权可信目录中的目标路径替换，不是按文件身份执�
 
 ```json
 {
-  "1_操作": "清空终端内容",
-  "2_目标": "<targetLabel>",
-  "3_内容": "清空本地历史滚动区",
+  "1_action": "清空终端内容",
+  "2_target": "<targetLabel>",
+  "3_content": "清空本地历史滚动区",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "operationId": "<new UUID>",
@@ -468,9 +469,9 @@ scope=all 同时清屏与历史；scrollback 仅清历史。成功表示 Parser 
 
 ```json
 {
-  "1_操作": "读取目标终端",
-  "2_目标": "<targetLabel>",
-  "3_内容": "读取当前屏幕和最近输出",
+  "1_action": "读取目标终端",
+  "2_target": "<targetLabel>",
+  "3_content": "读取当前屏幕和最近输出",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "responseMode": "compact"
@@ -481,9 +482,9 @@ scope=all 同时清屏与历史；scrollback 仅清历史。成功表示 Parser 
 
 ```json
 {
-  "1_操作": "操作目标终端",
-  "2_目标": "<targetLabel>",
-  "3_内容": "运行 pwd",
+  "1_action": "操作目标终端",
+  "2_target": "<targetLabel>",
+  "3_content": "运行 pwd",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "operationId": "<new UUID>",
@@ -661,7 +662,7 @@ NovaTerm会通过MCP instructions和工具参数说明提供规则。下面的�
 ```text
 通过NovaTerm MCP操作用户明确指定的已连接终端：
 1. 先list_sessions，再read_context；核对目标、sessionId、epoch、权限、提示符及是否已有命令。不要默认选择当前标签页或猜测IP、串口号。
-2. 每次调用填写1_操作、2_目标、3_内容。操作名严格复制工具schema的const；目标用实际targetLabel；内容用简短中文说明真实命令、文件名/方向或读取范围。长内容仅缩短预览，执行参数保持完整。
+2. 每次调用填写1_action、2_target、3_content。操作名严格复制工具schema的const；目标用实际targetLabel；内容用简短中文说明真实命令、文件名/方向或读取范围。长内容仅缩短预览，执行参数保持完整。
 3. 新终端交互/任务启动默认省略inputToken。需要严格绑定旧观察时才显式提供有效令牌；不要把失效令牌请求暗中降级成直接调用。
 4. command动作仅用于工具确认可提交命令的环境。UART无可信提示符集成时，在已观察到空闲提示符后使用text加单个line_ending；不向运行中的未知程序盲目输入。
 5. 长任务只start_task一次，保存operationId和taskId，再用query_task查询。查询停止、RPC超时或串口静默都不表示远端结束。

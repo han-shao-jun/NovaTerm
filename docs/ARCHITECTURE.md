@@ -1,6 +1,6 @@
 # NovaTerm 统一架构设计
 
-2026-11-04 MCP工作区更新（0.2.132收口）：终端交互、任务启动及提权请求默认省略inputToken。Service在客户端审批后的请求到达点捕获内部保护凭据，原样传到最终准入，业务判重先于旧序号校验；任务身份仍取原请求。公共入口按值保存请求/上下文/凭据，防止同步释放回调使调用方参数失效。新路径不绑定审批前观察，显式旧令牌仍严格校验。全20工具要求1_操作/2_目标/3_内容，固定操作名由schema核验，目标/内容仍是调用方摘要，不进入业务DTO/授权/判重。见[直接准入记录](architecture/stages/P8_AI_MCP_Interface/records/Direct_Input_Admission_2026-11-04.md)与[中文提示记录](architecture/stages/P8_AI_MCP_Interface/records/Required_Approval_Presentation_2026-11-04.md)。
+2026-11-04 MCP工作区更新（0.2.132收口）：终端交互、任务启动及提权请求默认省略inputToken。Service在客户端审批后的请求到达点捕获内部保护凭据，原样传到最终准入，业务判重先于旧序号校验；任务身份仍取原请求。公共入口按值保存请求/上下文/凭据，防止同步释放回调使调用方参数失效。新路径不绑定审批前观察，显式旧令牌仍严格校验。全20工具要求1_action/2_target/3_content，固定操作名由schema核验，目标/内容仍是调用方摘要，不进入业务DTO/授权/判重。见[直接准入记录](architecture/stages/P8_AI_MCP_Interface/records/Direct_Input_Admission_2026-11-04.md)与[中文提示记录](architecture/stages/P8_AI_MCP_Interface/records/Required_Approval_Presentation_2026-11-04.md)。
 
 
 2026-10-30 工作区精简：当前20工具，目录/串口目标预授权与独立文件授权窗口退役；文件直接指定路径，上传首次由工具返回确认要求，外部Agent向用户询问一次并自动携确认凭据续调，本机按源路径/目标/覆盖意图记忆。历史统一接入后可直接读搜，无逐条授权。仍复用原Session文件owner和固定句柄I/O；旧连接/身份与幂等/取消事实保持。下文旧文件授权描述属历史设计，以[现行契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md)为准。

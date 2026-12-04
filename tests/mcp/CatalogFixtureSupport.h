@@ -86,8 +86,13 @@ inline QJsonValue withDirectInputContract(const QJsonValue& value)
     if (!value.isObject()) return value;
     auto tool = value.toObject();
     const auto name = tool.value("name").toString();
-    if (!QStringList{"novaterm_interact_terminal", "novaterm_start_task", "novaterm_request_elevation"}.contains(name)) return tool;
     auto input = tool.value("inputSchema").toObject();
+    // 顶层 oneOf 已移除（Anthropic API 拒绝）；二选一约束改由 ToolCodec::validate 执行。
+    if (name == "novaterm_query_task" || name == "novaterm_request_elevation") {
+        input.remove("oneOf");
+        tool.insert("inputSchema", input);
+    }
+    if (!QStringList{"novaterm_interact_terminal", "novaterm_start_task", "novaterm_request_elevation"}.contains(name)) return tool;
     QJsonArray required;
     for (const auto& field : input.value("required").toArray()) if (field != "inputToken") required.append(field);
     input.insert("required", required);
@@ -121,10 +126,10 @@ inline QJsonObject toolByName(const QString& name)
             annotations.remove("title"); tool.insert("annotations", annotations);
             auto input = tool.value("inputSchema").toObject();
             auto properties = input.value("properties").toObject();
-            for (const auto* field : {"1_操作", "2_目标", "3_内容"}) properties.remove(field);
+            for (const auto* field : {"1_action", "2_target", "3_content"}) properties.remove(field);
             QJsonArray required;
             for (const auto& field : input.value("required").toArray())
-                if (field != "1_操作" && field != "2_目标" && field != "3_内容") required.append(field);
+                if (field != "1_action" && field != "2_target" && field != "3_content") required.append(field);
             input.insert("required", required);
             input.insert("properties", properties); tool.insert("inputSchema", input);
             return tool;

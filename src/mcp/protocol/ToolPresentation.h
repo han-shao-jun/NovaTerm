@@ -2,11 +2,14 @@
  * Required approval presentation, never execution or authorization data.
  * Codex 0.166 sorts argument names and displays three values, each truncated to
  * 60 graphemes. Numeric prefixes keep the three readable fields before business parameters.
+ * 参数名必须是 ASCII：Anthropic API 要求属性名匹配 ^[a-zA-Z0-9_.-]{1,64}$，
+ * 中文名会让 Claude 客户端整组丢弃工具。中文只出现在值和 title 中。
  */
 #pragma once
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
+#include <algorithm>
 #include <array>
 
 namespace NovaTerm::Mcp::Presentation {
@@ -39,16 +42,21 @@ inline constexpr std::array Definitions{
     Definition{"novaterm_cancel_serial_transfer", "取消串口文件传输", "请求取消串口发送：<known filename or transferId>", "Show known filename and serial target; cancellation does not guarantee remote file removal."},
 };
 
+inline constexpr const char* ActionField = "1_action";
+inline constexpr const char* TargetField = "2_target";
+inline constexpr const char* ContentField = "3_content";
+inline constexpr std::array<const char*, 3> Fields{{ActionField, TargetField, ContentField}};
+
 inline bool isField(const QString& field)
 {
-    return field == "1_操作" || field == "2_目标" || field == "3_内容";
+    return std::any_of(Fields.begin(), Fields.end(), [&](const char* name) { return field == QLatin1String(name); });
 }
 inline QString missingFieldsMessage(const QJsonObject& arguments)
 {
-    for (const auto* field : {"1_操作", "2_目标", "3_内容"}) {
-        const auto name = QString::fromUtf8(field);
+    for (const auto* field : Fields) {
+        const auto name = QString::fromLatin1(field);
         if (!arguments.contains(name))
-            return QStringLiteral("缺少确认信息“%1”。请重新连接 NovaTerm MCP 以刷新工具定义，并填写 1_操作、2_目标、3_内容。本次未执行任何操作。").arg(name);
+            return QStringLiteral("缺少确认信息“%1”。请重新连接 NovaTerm MCP 以刷新工具定义，并填写 1_action、2_target、3_content。本次未执行任何操作。").arg(name);
     }
     return {};
 }
@@ -91,11 +99,11 @@ inline QJsonObject decorate(QJsonObject tool)
         };
         auto action = field("Copy the fixed operation name exactly.");
         action.insert("const", title);
-        properties.insert("1_操作", action);
-        properties.insert("3_内容", field(QString::fromUtf8(definition.action) + "; " + QString::fromUtf8(definition.detail)));
-        properties.insert("2_目标", field("Copy targetLabel from list_sessions for the selected session: SSH must say ssh · concrete IP, serial must say the actual port (e.g. /dev/ttyUSB0 or COM3). Do not use displayName, nicknames or device-role names. If IP is unavailable, explicitly say so; never turn a hostname into an invented IP. For recordings use known capture name/ID. For task/transfer queries use previously observed context or the exact ID. Never guess or include tokens/passwords. For list tools say NovaTerm connected terminals/existing recordings."));
+        properties.insert(ActionField, action);
+        properties.insert(ContentField, field(QString::fromUtf8(definition.action) + "; " + QString::fromUtf8(definition.detail)));
+        properties.insert(TargetField, field("Copy targetLabel from list_sessions for the selected session: SSH must say ssh · concrete IP, serial must say the actual port (e.g. /dev/ttyUSB0 or COM3). Do not use displayName, nicknames or device-role names. If IP is unavailable, explicitly say so; never turn a hostname into an invented IP. For recordings use known capture name/ID. For task/transfer queries use previously observed context or the exact ID. Never guess or include tokens/passwords. For list tools say NovaTerm connected terminals/existing recordings."));
         auto required = input.value("required").toArray();
-        for (const auto* fieldName : {"1_操作", "2_目标", "3_内容"})
+        for (const auto* fieldName : Fields)
             if (!required.contains(fieldName)) required.append(fieldName);
         input.insert("required", required);
         input.insert("properties", properties);

@@ -45,9 +45,9 @@ def check_terminal_input_examples(input_schemas: dict) -> None:
         schema = input_schemas[name]
         validator = Draft202012Validator(schema)
         base = {
-            "1_操作": schema["properties"]["1_操作"]["const"],
-            "2_目标": "测试终端",
-            "3_内容": "验证动作参数",
+            "1_action": schema["properties"]["1_action"]["const"],
+            "2_target": "测试终端",
+            "3_content": "验证动作参数",
             "sessionId": str(uuid.uuid4()),
             "epoch": "fixture",
             "operationId": str(uuid.uuid4()),
@@ -73,17 +73,17 @@ async def check(config: dict) -> None:
             for tool in catalog.tools:
                 Draft202012Validator.check_schema(tool.inputSchema)
                 Draft202012Validator.check_schema(tool.outputSchema)
-                fields = ["1_操作", "2_目标", "3_内容"]
+                fields = ["1_action", "2_target", "3_content"]
                 assert set(fields) <= set(tool.inputSchema["required"])
                 assert sorted(tool.inputSchema["properties"])[:3] == fields
-                assert tool.inputSchema["properties"]["1_操作"]["const"] == tool.title
+                assert tool.inputSchema["properties"]["1_action"]["const"] == tool.title
             check_terminal_input_examples({tool.name: tool.inputSchema for tool in catalog.tools})
             missing_display = await session.call_tool("novaterm_list_sessions", {})
             assert missing_display.structuredContent["error"]["code"] == "INVALID_ARGUMENT"
 
 
             async def call(name: str, args: dict) -> dict:
-                args = {"1_操作": presentation_titles[name], "2_目标": "测试终端", "3_内容": "互操作测试", **args}
+                args = {"1_action": presentation_titles[name], "2_target": "测试终端", "3_content": "互操作测试", **args}
                 result = await session.call_tool(name, args)
                 payload = result.structuredContent
                 Draft202012Validator(schemas[name]).validate(payload)
@@ -119,8 +119,8 @@ async def check(config: dict) -> None:
                 async with ClientSession(other_read, other_write) as other:
                     await other.initialize()
                     independent = await other.call_tool("novaterm_read_context", {
-                        "1_操作": presentation_titles["novaterm_read_context"],
-                        "2_目标": "测试终端", "3_内容": "独立客户端读取", **identity})
+                        "1_action": presentation_titles["novaterm_read_context"],
+                        "2_target": "测试终端", "3_content": "独立客户端读取", **identity})
                     assert independent.structuredContent["data"]["recentOutput"] == snapshot["recentOutput"]
             for retired in RETIRED_TOOLS:
                 try:
@@ -231,8 +231,8 @@ async def check_modern(settings: dict) -> None:
         nonlocal request_id
         request_id += 1
         if method == "tools/call" and params.get("name") in presentation_titles:
-            params = {**params, "arguments": {"1_操作": presentation_titles[params["name"]],
-                "2_目标": "测试终端", "3_内容": "互操作测试", **params.get("arguments", {})}}
+            params = {**params, "arguments": {"1_action": presentation_titles[params["name"]],
+                "2_target": "测试终端", "3_content": "互操作测试", **params.get("arguments", {})}}
         request = {"jsonrpc": "2.0", "id": request_id,
                    "method": method, "params": params}
         headers = {**settings["headers"], "Accept": "application/json, text/event-stream",

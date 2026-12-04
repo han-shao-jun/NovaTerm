@@ -522,9 +522,10 @@ HTTP input公式对应当前实现49.1875MiB，不将原档案旧IPC握手/执�
 
 ### 必填审批显示字段（2026-11-04）
 
-全部20工具输入统一要求 `1_操作`、`2_目标`、`3_内容`；本文其他参数表列业务字段，调用时仍须提供这三项。
-每项是非空单行字符串、最多60 Unicode码点；拒绝控制/格式字符及不完整代理对。`1_操作`另有const约束，等于工具title。
-数字前缀保证当前Codex按参数名排序的前三项是操作、目标和内容。旧可选 `_action/_detail/_target` 不再接受。
+全部20工具输入统一要求 `1_action`、`2_target`、`3_content`；本文其他参数表列业务字段，调用时仍须提供这三项。
+每项是非空单行字符串、最多60 Unicode码点；拒绝控制/格式字符及不完整代理对。`1_action`另有const约束，等于工具title。
+数字前缀保证当前Codex按参数名排序的前三项是操作、目标和内容。参数名必须是ASCII：Anthropic API要求属性名匹配 `^[a-zA-Z0-9_.-]{1,64}$`，旧中文名 `1_操作/2_目标/3_内容` 会让Claude客户端丢弃工具，已改名且不再接受；中文只出现在值与title中。旧可选 `_action/_detail/_target` 不再接受。
+全部inputSchema顶层不使用oneOf/anyOf/allOf/not（Anthropic API拒绝）；query_task的taskId/operationId二选一、request_elevation的mode/command组合由服务端validate执行。
 缺项在业务准入之前拒绝，并提示重新加载工具目录；旧客户端首次原始参数审批仍由Codex掌控，不能由服务端阻止。
 目标/内容仍属调用方摘要，不是已验证的授权声明，不进入执行DTO或幂等指纹。session列表保留targetLabel供填写实际IP/串口号。
 详见[MCP使用说明](../../../MCP_Usage.md#codex-工具确认提示必填中文字段)及[工程记录](records/Required_Approval_Presentation_2026-11-04.md)。

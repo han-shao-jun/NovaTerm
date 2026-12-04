@@ -104,7 +104,7 @@ private slots:
             {"actions", QJsonArray{QJsonObject{{"type", "text"}, {"text", "echo unchanged"}}}}};
         const auto complete = withToolPresentation("novaterm_interact_terminal", business);
         int id = 100;
-        for (const auto* field : {"1_操作", "2_目标", "3_内容"}) {
+        for (const auto* field : {"1_action", "2_target", "3_content"}) {
             auto args = complete; args.remove(field);
             QJsonObject params{{"name", "novaterm_interact_terminal"}, {"arguments", args}};
             if (modern) params.insert("_meta", QJsonObject{{"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
@@ -140,7 +140,7 @@ private slots:
         QSignalSpy backend(&wire, &WireSession::backendEvent), packets(&wire, &WireSession::packet);
         const QString session = "11111111-1111-4111-8111-111111111111";
         QJsonObject args{{"sessionId", session}, {"epoch", "original-epoch"},
-            {"1_操作", "读取目标终端"}, {"3_内容", "当前屏幕和最近输出"}, {"2_目标", "ssh · 192.168.1.200"}};
+            {"1_action", "读取目标终端"}, {"3_content", "当前屏幕和最近输出"}, {"2_target", "ssh · 192.168.1.200"}};
         QJsonObject params{{"name", "novaterm_read_context"}, {"arguments", args}};
         if (modern) params.insert("_meta", QJsonObject{{"io.modelcontextprotocol/protocolVersion", "2026-07-28"},
             {"io.modelcontextprotocol/clientCapabilities", QJsonObject{}}});
@@ -154,7 +154,7 @@ private slots:
         wire.receiveBackend({{"op", "result"}, {"id", call->id}, {"payload", success({})}});
         QCOMPARE(packets.size(), 1);
         QVERIFY(!wire.hasPendingCalls());
-        args.insert("2_目标", QString("bad\ntarget")); params.insert("arguments", args);
+        args.insert("2_target", QString("bad\ntarget")); params.insert("arguments", args);
         wire.receiveMessage(presentedRpc({{"jsonrpc", "2.0"}, {"id", 3}, {"method", "tools/call"}, {"params", params}}), "invalid");
         QCOMPARE(backend.size(), 1);
         QCOMPARE(packets.size(), 2);
