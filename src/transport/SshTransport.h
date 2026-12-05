@@ -269,6 +269,7 @@ private:
         return {int(packed >> 16), int(packed & 0xFFFFu)};
     }
 
+    class WorkerLoop;
     void deliverInbound(quint64 generation);
     static void workerMain(std::shared_ptr<WorkerState> state, quint64 generation);
     void disconnectInternal(int waitMs);
