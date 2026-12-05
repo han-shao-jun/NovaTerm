@@ -7,7 +7,6 @@
  * 刷新动作提示 —— 与子面板/页面一致，不依赖顶层窗口的 LanguageChange 事件。
  */
 #include "MainWindow.h"
-#include "mcp/FileResourceAdapter.h"
 #include <utility>
 #include "ElaCheckBox.h"
 #include "ElaDialog.h"
@@ -144,7 +143,8 @@ private:
             fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
             return;
         }
-        const auto current = _owner->fileResources().liveBinding(_expected.session.str());
+        const auto current = NovaTerm::Mcp::FileTransfers::liveBinding(
+            _owner->directory(), _expected.session.str());
         if (!current || !NovaTerm::Mcp::sameTransferBinding(*current, _expected)) {
             fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
             return;
@@ -1315,7 +1315,7 @@ void MainWindow::initWindow()
             auto* ssh = qobject_cast<SshTransport*>(session.transport());
             const auto id = session.id().toString(QUuid::WithoutBraces);
             const auto entry = owner->directory().find(id);
-            const auto binding = owner->fileResources().liveBinding(id);
+            const auto binding = NovaTerm::Mcp::FileTransfers::liveBinding(owner->directory(), id);
             if (!ssh || !entry || !binding || entry->transport != ssh) {
                 return false;
             }

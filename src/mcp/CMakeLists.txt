@@ -70,9 +70,7 @@ target_link_libraries(novaterm_session_automation PUBLIC
 qt_add_library(novaterm_mcp_runtime STATIC
     UploadConfirmations.cpp UploadConfirmations.h
     SerialFileTransfers.cpp SerialFileTransfers.h
-    SerialFileTargetAdapter.cpp SerialFileTargetAdapter.h
     FileTransfers.cpp FileTransfers.h
-    FileResourceAdapter.cpp FileResourceAdapter.h
     TerminalTextWait.cpp TerminalTextWait.h tasks/TextWaitMatcher.h
     TerminalTasks.cpp TerminalTasks.h
     TerminalClearAdapter.cpp TerminalClearAdapter.h

@@ -2,8 +2,6 @@
  *  @brief 有界 MCP 请求处理；所有 Session 访问均位于 GUI 线程。
  */
 #include "McpService.h"
-#include "FileResourceAdapter.h"
-#include "SerialFileTargetAdapter.h"
 #include "SerialFileTransfers.h"
 #include "FileTransfers.h"
 #include "UploadConfirmations.h"
@@ -169,10 +167,8 @@ public:
         clears = std::make_unique<TerminalClearAdapter>(access, sessions, instance, logCursorKey, owner);
         textWaits = std::make_unique<TerminalTextWait>(access, sessions, observation, instance, logCursorKey, owner);
         terminalTasks = std::make_unique<TerminalTasks>(access, sessions, *terminal, instance, logCursorKey, owner);
-        fileResources = std::make_unique<FileResourceAdapter>(sessions, owner);
-        serialFileTargets = std::make_unique<SerialFileTargetAdapter>(sessions, owner);
-        fileTransfers = std::make_unique<FileTransfers>(access, sessions, *fileResources, instance, owner);
-        serialFileTransfers = std::make_unique<SerialFileTransfers>(access, sessions, *serialFileTargets, instance, owner);
+        fileTransfers = std::make_unique<FileTransfers>(access, sessions, instance, owner);
+        serialFileTransfers = std::make_unique<SerialFileTransfers>(access, sessions, instance, owner);
         uploadConfirmations = std::make_unique<UploadConfirmations>(stateDirectory);
         listenPort = port;
         {
@@ -559,13 +555,13 @@ public:
         intent.protocol = serial ? "zmodem" : "sftp"; intent.overwrite = overwrite;
         SessionBinding binding;
         if (serial) {
-            const auto live = serialFileTargets->liveBinding(reference.session.str());
+            const auto live = SerialFileTransfers::liveBinding(sessions, reference.session.str());
             if (!live || live->connection.epoch != reference.epoch) return std::nullopt;
             binding = live->connection;
             intent.binding = live->configDigest + '/' + QString::number(live->ioGeneration);
             intent.targetKey = "serial/" + live->configDigest;
         } else {
-            const auto live = fileResources->liveBinding(reference.session.str());
+            const auto live = FileTransfers::liveBinding(sessions, reference.session.str());
             if (!live || live->epoch != reference.epoch) return std::nullopt;
             binding = *live;
         }
@@ -863,8 +859,6 @@ public:
     QString status{"Disabled"};
     AccessStore access;
     SessionDirectory sessions;
-    std::unique_ptr<FileResourceAdapter> fileResources;
-    std::unique_ptr<SerialFileTargetAdapter> serialFileTargets;
     std::unique_ptr<FileTransfers> fileTransfers;
     std::unique_ptr<SerialFileTransfers> serialFileTransfers;
     std::unique_ptr<UploadConfirmations> uploadConfirmations;
@@ -920,8 +914,6 @@ Service::Service(QString stateDir, QString runtimeDir, std::unique_ptr<Credentia
 Service::~Service() { stop(); }
 AccessStore& Service::access() { return _impl->access; }
 SessionDirectory& Service::directory() { return _impl->sessions; }
-FileResourceAdapter& Service::fileResources() { return *_impl->fileResources; }
-SerialFileTargetAdapter& Service::serialFileTargets() { return *_impl->serialFileTargets; }
 void Service::setFileUploadStarter(FileTransfers::Start start) { _impl->fileTransfers->setStarter(std::move(start)); }
 bool Service::clearUploadMemory() { return _impl->uploadConfirmations->clear(); }
 HistoryCapabilityAdapter& Service::history() { return _impl->history; }

@@ -1,5 +1,6 @@
 #pragma once
-#include "FileResourceAdapter.h"
+#include "McpAccess.h"
+#include "contracts/TransferBinding.h"
 #include "contracts/FileTransferRequest.h"
 #include "contracts/FileTransferPaths.h"
 #include "session/SftpFileUpload.h"
@@ -19,9 +20,12 @@ public:
     };
     using Start = std::function<bool(TerminalSession&, const SftpFileUploadRequest&, Delivery)>;
     using Now = std::function<qint64()>;
-    FileTransfers(AccessStore&, SessionDirectory&, FileResourceAdapter&, QString instance,
+    FileTransfers(AccessStore&, SessionDirectory&, QString instance,
         QObject* parent = nullptr, Start = {}, Now = {});
     ~FileTransfers() override;
+    /** @brief 解析当前已连接 SSH 会话的传输绑定（不新建连接）。 */
+    [[nodiscard]] static std::optional<SessionBinding> liveBinding(
+        SessionDirectory& sessions, const QString& sessionId);
     FileTransfers(const FileTransfers&) = delete;
     FileTransfers& operator=(const FileTransfers&) = delete;
     Result<QJsonObject> call(const QString& client, quint64 identity, const QString& connection,
@@ -44,7 +48,6 @@ private:
     qint64 now() const;
     AccessStore& _access;
     SessionDirectory& _sessions;
-    FileResourceAdapter& _resources;
     QString _instance;
     Start _start;
     QMap<QString, std::shared_ptr<Record>> _records;

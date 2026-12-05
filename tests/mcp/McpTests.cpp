@@ -2,8 +2,7 @@
  *  @brief MCP 协议、授权、跨客户端摘要及受限命令的离线端到端检查。
  */
 #include "mcp/McpService.h"
-#include "mcp/FileResourceAdapter.h"
-#include "mcp/SerialFileTargetAdapter.h"
+#include "mcp/SerialFileTransfers.h"
 #include "transport/SerialTransport.h"
 #include <QComboBox>
 #include <QLineEdit>
@@ -1974,19 +1973,18 @@ void McpTests::serialFileTargetsRejectChangedConnection()
 {
     QFETCH(int, change);
     Fixture f; QVERIFY(f.enableWithoutSessionPermissions()); f.makeSerial();
-    auto& adapter = f.service.serialFileTargets();
     const auto id = f.session.id().toString(QUuid::WithoutBraces);
-    const auto original = adapter.liveBinding(id); QVERIFY(original);
+    const auto original = SerialFileTransfers::liveBinding(f.service.directory(), id); QVERIFY(original);
     if (change == 0) SerialTransportIoTestAccess::connected(*f.serial);
     if (change == 1) SerialTransportIoTestAccess::changeConfig(*f.serial);
     if (change == 2) SerialTransportIoTestAccess::closePending(*f.serial);
     if (change == 3) SerialTransportIoTestAccess::ioClosed(*f.serial);
     if (change == 4) f.makeSerial();
     if (change == 5) { f.service.directory().remove(&f.session); f.service.directory().add(&f.session); }
-    const auto current = adapter.liveBinding(id);
+    const auto current = SerialFileTransfers::liveBinding(f.service.directory(), id);
     QVERIFY(!current || !sameTransferBinding(*original, *current));
     SerialTransportIoTestAccess::sevenDataBits(*f.serial);
-    QVERIFY(!adapter.liveBinding(id));
+    QVERIFY(!SerialFileTransfers::liveBinding(f.service.directory(), id));
 }
 void McpTests::httpFileOverwriteRequiresExplicitIntent_data()
 {

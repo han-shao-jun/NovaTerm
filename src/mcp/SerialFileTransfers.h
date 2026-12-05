@@ -1,5 +1,6 @@
 #pragma once
-#include "SerialFileTargetAdapter.h"
+#include "McpAccess.h"
+#include "contracts/TransferBinding.h"
 #include "contracts/FileTransferRequest.h"
 #include "contracts/FileTransferPaths.h"
 #include "session/transfer/SerialFileTransferController.h"
@@ -14,9 +15,12 @@ class SerialFileTransfers final : public QObject {
 public:
     using ControllerResolver = std::function<SerialFileTransferController*(TerminalSession&)>;
     using Now = std::function<qint64()>;
-    SerialFileTransfers(AccessStore&, SessionDirectory&, SerialFileTargetAdapter&,
+    SerialFileTransfers(AccessStore&, SessionDirectory&,
         QString instance, QObject* parent = nullptr, ControllerResolver = {}, Now = {});
     ~SerialFileTransfers() override;
+    /** @brief 解析当前已打开串口会话的传输绑定（不主动打开串口）。 */
+    [[nodiscard]] static std::optional<SerialFileBinding> liveBinding(
+        SessionDirectory& sessions, const QString& sessionId);
     SerialFileTransfers(const SerialFileTransfers&) = delete;
     SerialFileTransfers& operator=(const SerialFileTransfers&) = delete;
     Result<QJsonObject> call(const QString& client, quint64 identity, const QString& connection,
@@ -43,7 +47,6 @@ private:
     qint64 now() const;
     AccessStore& _access;
     SessionDirectory& _sessions;
-    SerialFileTargetAdapter& _targets;
     QString _instance;
     ControllerResolver _resolve;
     Now _now;
