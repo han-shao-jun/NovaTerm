@@ -1,12 +1,12 @@
 #include "TerminalInteraction.h"
 #include "CapabilityAdmission.h"
-#include "capabilities/terminal/InputCapabilities.h"
-#include "capabilities/terminal/ObservationCapabilities.h"
+#include "capabilities/terminal/LegacyTerminalMapping.h"
 #include "McpAccess.h"
 #include "McpProtocol.h"
 #include "CapabilityAdapter.h"
 #include "ObservationService.h"
 #include "mcp/contracts/Budget.h"
+#include "mcp/contracts/TerminalInputValidation.h"
 #include "mcp/application/ObservationState.h"
 #include "protocol/ToolCodec.h"
 #include "session/SessionTerminalController.h"
@@ -28,7 +28,7 @@ bool commandAction(const ToolRequest& request)
 {
     if (const auto* value = std::get_if<InteractTerminalRequest>(&request))
         return !value->actions.empty()
-            && std::holds_alternative<CommandAction>(value->actions.front());
+            && value->actions.front().kind == TerminalAction::Kind::Command;
     return false;
 }
 
@@ -67,19 +67,30 @@ std::optional<int> maxLinesOf(const ToolRequest& request)
 }
 }
 
-class TerminalInteraction::Impl final : public Capabilities::Terminal::TerminalInputPort {
+class TerminalInteraction::Impl final {
 public:
     using Pending = ObservationWait;
+    struct ActiveWait {
+        Capabilities::InvocationLease lease;
+        std::function<void(Capabilities::Result<ObservationCompletion>)> done;
+    };
+
     Impl(TerminalInteraction* owner, AccessStore* store, SessionDirectory* directory,
          ObservationService* observationService, Capabilities::CapabilityDispatcher& dispatcher, Clock stateClock)
         : q(owner), access(store), sessions(directory), observation(observationService),
-          key(randomBytes()), state(stateClock ? std::move(stateClock) : Clock{[this] { return clock.elapsed(); }}), dispatcher(dispatcher), observationPorts(dispatcher, state) {
+          key(randomBytes()), state(stateClock ? std::move(stateClock) : Clock{[this] { return clock.elapsed(); }}), dispatcher(dispatcher) {
         clock.start(); poll.setInterval(250);
         wake.setSingleShot(true);
         QObject::connect(&wake, &QTimer::timeout, q, [this] { flush(); });
         QObject::connect(&poll, &QTimer::timeout, q, [this] { flush(); });
         QObject::connect(sessions, &SessionDirectory::invalidated, q,
             [this](const QString& id) { revoke({}, id); });
+    }
+    ~Impl() {
+        closed = true;
+        auto owned = std::move(activeWaits);
+        for (const auto& item : owned)
+            state.cancel(RequestId{item.first});
     }
     TerminalInteraction* q;
     AccessStore* access;
@@ -89,7 +100,8 @@ public:
     QElapsedTimer clock;
     ObservationState state;
     Capabilities::CapabilityDispatcher& dispatcher;
-    Capabilities::Terminal::ObservationCapabilities observationPorts;
+    std::map<QString, ActiveWait> activeWaits;
+    bool closed{false};
     QTimer poll;
     QTimer wake;
     QSet<TerminalSession*> watched;
@@ -244,19 +256,19 @@ public:
         if (entry->epoch != reference->epoch.str()) { done(failure("STALE_SESSION_EPOCH", "Refresh the session identity.")); return; }
         // Bind a direct request only after receipt, preserving the same receipt
         // guard across server queueing and final admission. Never refresh a supplied token.
-        std::visit([&](auto& value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, InteractTerminalRequest> || std::is_same_v<T, RequestElevationRequest>) {
-                if (value.inputToken.isEmpty())
-                    value.inputToken = receiptInputToken.isEmpty()
-                        ? signToken(inputState(client, *entry), key) : receiptInputToken;
+        const auto fillInputToken = [&](QString& inputToken) {
+            if (inputToken.isEmpty()) {
+                inputToken = receiptInputToken.isEmpty()
+                    ? signToken(inputState(client, *entry), key)
+                    : receiptInputToken;
             }
-        }, typed);
+        };
+        if (auto* interact = std::get_if<InteractTerminalRequest>(&typed))
+            fillInputToken(interact->inputToken);
+        else if (auto* elevation = std::get_if<RequestElevationRequest>(&typed))
+            fillInputToken(elevation->inputToken);
         watch(entry->session);
         auto* ctrl = entry->session->terminalController();
-        if (const auto* searchRequest = std::get_if<SearchContextRequest>(&typed)) {
-            search(client, *entry, *searchRequest, std::move(done), context); return;
-        }
         const auto* readRequest = std::get_if<ReadContextRequest>(&typed);
         if (readRequest && readRequest->expandToken) {
             expand(client, *entry, *readRequest, std::move(done)); return;
@@ -274,12 +286,11 @@ public:
                 entry->session->core()->cacheGeneration());
             if (const auto* error = errorIfAny(restored)) { done(ToolCodec::encodeFailure(*error)); return; }
         } else if (!readRequest) {
-            const auto encoded = std::visit([](const auto& value) -> QString {
-                using T = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<T, InteractTerminalRequest> || std::is_same_v<T, RequestElevationRequest>)
-                    return value.inputToken;
-                else return {};
-            }, typed);
+            QString encoded;
+            if (const auto* interact = std::get_if<InteractTerminalRequest>(&typed))
+                encoded = interact->inputToken;
+            else if (const auto* elevation = std::get_if<RequestElevationRequest>(&typed))
+                encoded = elevation->inputToken;
             if (inputClaims(encoded).cacheGeneration != entry->session->core()->cacheGeneration()) {
                 done(ToolCodec::encodeFailure(Error{ErrorCode::ControlInvalid})); return;
             }
@@ -309,77 +320,281 @@ public:
                     job.immediate = ObservationWake::StateChanged;
                 }
             }
-        } else {
-            const auto facts = controlFacts(client, *entry, true);
-            if (facts.unavailable) { done(ToolCodec::encodeFailure(Error{*facts.unavailable})); return; }
-            const Capabilities::Terminal::InputCapabilities ports{dispatcher, state, *this,
-                [owner = QPointer<TerminalInteraction>(q)] { return !owner.isNull(); }};
-            auto inputContext = context;
-            inputContext.operation = Capabilities::OperationId{context.operation.value() + "/input"};
-            if (const auto* elevation = std::get_if<RequestElevationRequest>(&typed)) {
-                QJsonObject response;
-                ports.elevation.invoke({*elevation, inputClaims(elevation->inputToken)}, inputContext,
-                    [&response](auto value) {
-                        if (const auto* result = std::get_if<Result<std::monostate>>(&value)) {
-                            if (const auto* error = errorIfAny(*result)) response = ToolCodec::encodeFailure(*error);
-                        } else response = ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(value)));
-                    });
-                done(std::move(response)); return;
-            }
-            const auto& input = std::get<InteractTerminalRequest>(typed);
-            Result<InputAdmission> prepared{Error{ErrorCode::SessionNotAvailable}};
-            const QPointer<TerminalInteraction> inputOwner(q);
-            ports.input.invoke({input, inputClaims(input.inputToken), replayPolicy == InputReplayPolicy::Allow,
-                std::move(submitted)}, inputContext, [&prepared](auto value) {
-                if (const auto* result = std::get_if<Result<InputAdmission>>(&value)) prepared = *result;
-                else prepared = capabilityError(std::get<Capabilities::Rejection>(value));
-            });
-            if (!inputOwner) return;
-            if (const auto* error = errorIfAny(prepared)) { done(ToolCodec::encodeFailure(*error)); return; }
-            if (std::get<InputAdmission>(prepared) == InputAdmission::Replay) job.immediate = ObservationWake::StateChanged;
-            else { job.event = ctrl->revision(); job.control = ctrl->controlGeneration(); }
-
         }
-        auto waitContext = context;
-        waitContext.operation = Capabilities::OperationId{context.operation.value() + "/observe"};
-        auto& port = readRequest ? observationPorts.read : observationPorts.input;
-        const QPointer<TerminalInteraction> guard(q);
-        const auto initialScreen = job.initial && snapshot->state.historyIncomplete() ? snapshot : nullptr;
-        port.invoke(job, waitContext, [this, guard, initialScreen, done = std::move(done)](auto result) {
-            if (!guard) return;
-            const auto* completed = std::get_if<ObservationCompletion>(&result);
-            if (!completed) { done(ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(result)))); return; }
-            if (completed->error) { done(ToolCodec::encodeFailure(*completed->error)); return; }
-            const auto current = sessions->find(completed->wait.session.session.str());
-            if (!current || !current->session || current->epoch != completed->wait.session.epoch.str()
-                || !access->canRead(completed->wait.client.str(), *current)
-                || access->version(completed->wait.client.str()) != completed->wait.grant.value()) {
-                done(failure("SESSION_NOT_AVAILABLE", "The observation connection changed."));
+        if (const auto* elevation = std::get_if<RequestElevationRequest>(&typed)) {
+            const QPointer<TerminalInteraction> guard(q);
+            const auto facts = controlFacts(client, *entry, true);
+            if (facts.unavailable) {
+                done(ToolCodec::encodeFailure(Error{*facts.unavailable}));
                 return;
             }
-            const auto base = initialScreen ? initialScreen
-                : baseSnapshot(*current, includeViewportOf(completed->wait.typed).value_or(true));
-            if (!base) done(failure("BUSY", SnapshotNotReadyMessage, true, 50));
-            else done(project(completed->wait, *current, *base, wakeName(completed->wake)));
-        });
+            auto callContext = context;
+            callContext.operation = Capabilities::OperationId{context.operation.value() + "/terminal"};
+            auto admitted = dispatcher.admit(
+                Capabilities::CapabilityId{QStringLiteral("terminal.elevation.request")}, callContext);
+            if (!guard || closed)
+                return;
+            if (const auto* rejection = std::get_if<Capabilities::Rejection>(&admitted)) {
+                done(ToolCodec::encodeFailure(capabilityError(*rejection)));
+                return;
+            }
+            auto lease = std::move(std::get<Capabilities::InvocationLease>(admitted));
+            const SessionReference ref{elevation->session, elevation->epoch};
+            if (!matchesSession(lease, ref)) {
+                done(ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
+                return;
+            }
+            const ClientId principal{lease.context().principal.value()};
+            Error elevationError{ErrorCode::ElevationAdapterUnavailable,
+                QStringLiteral("No trusted authentication adapter is installed for this connection.")};
+            const auto currentFacts = fetchFacts(principal, ref);
+            if (!canElevate(principal, ref)) {
+                elevationError = Error{ErrorCode::ElevationPermissionRequired,
+                    QStringLiteral("Managed elevation is not authorized.")};
+            } else if (const auto invalid = state.validateInput(
+                           inputClaims(elevation->inputToken), principal, currentFacts)) {
+                elevationError = *invalid;
+            }
+            if (const auto reason = lease.complete()) {
+                done(ToolCodec::encodeFailure(capabilityError(*reason)));
+                return;
+            }
+            done(ToolCodec::encodeFailure(elevationError));
+            return;
+        }
+
+        const QPointer<TerminalInteraction> guard(q);
+        auto callContext = context;
+        callContext.operation = Capabilities::OperationId{context.operation.value() + "/terminal"};
+        const auto capabilityId = readRequest
+            ? Capabilities::CapabilityId{QStringLiteral("terminal.context.read")}
+            : Capabilities::CapabilityId{QStringLiteral("terminal.interact")};
+        auto admitted = dispatcher.admit(capabilityId, callContext);
+        if (!guard || closed)
+            return;
+        if (const auto* rejection = std::get_if<Capabilities::Rejection>(&admitted)) {
+            done(ToolCodec::encodeFailure(capabilityError(*rejection)));
+            return;
+        }
+        auto lease = std::move(std::get<Capabilities::InvocationLease>(admitted));
+        if (!matchesSession(lease, job.session)
+            || terminalCapability(job.typed) != lease.capability()) {
+            done(ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
+            return;
+        }
+
+        if (!readRequest) {
+            const auto facts = controlFacts(client, *entry, true);
+            if (facts.unavailable) {
+                done(ToolCodec::encodeFailure(Error{*facts.unavailable}));
+                return;
+            }
+            const auto& input = std::get<InteractTerminalRequest>(typed);
+            const auto prepared = executeInput(
+                lease, input, inputClaims(input.inputToken),
+                replayPolicy == InputReplayPolicy::Allow, std::move(submitted));
+            if (!guard)
+                return;
+            if (const auto* error = errorIfAny(prepared)) {
+                done(ToolCodec::encodeFailure(*error));
+                return;
+            }
+            if (std::get<InputAdmission>(prepared) == InputAdmission::Replay) {
+                job.immediate = ObservationWake::StateChanged;
+            } else {
+                job.event = ctrl->revision();
+                job.control = ctrl->controlGeneration();
+            }
+        }
+
+        const auto initialScreen = job.initial && snapshot->state.historyIncomplete() ? snapshot : nullptr;
+        beginWait(job, std::move(lease),
+            [this, guard, initialScreen, done = std::move(done)](Capabilities::Result<ObservationCompletion> result) {
+                if (!guard) return;
+                const auto* completed = std::get_if<ObservationCompletion>(&result);
+                if (!completed) {
+                    done(ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(result))));
+                    return;
+                }
+                if (completed->error) {
+                    done(ToolCodec::encodeFailure(*completed->error));
+                    return;
+                }
+                const auto current = sessions->find(completed->wait.session.session.str());
+                if (!current || !current->session || current->epoch != completed->wait.session.epoch.str()
+                    || !access->canRead(completed->wait.client.str(), *current)
+                    || access->version(completed->wait.client.str()) != completed->wait.grant.value()) {
+                    done(failure("SESSION_NOT_AVAILABLE", "The observation connection changed."));
+                    return;
+                }
+                const auto base = initialScreen ? initialScreen
+                    : baseSnapshot(*current, includeViewportOf(completed->wait.typed).value_or(true));
+                if (!base) done(failure("BUSY", SnapshotNotReadyMessage, true, 50));
+                else done(project(completed->wait, *current, *base, wakeName(completed->wake)));
+            });
         if (!guard) return;
         ctrl->touch(client);
         updatePolling(); scheduleFlush();
     }
 
-    TerminalControlFacts facts(const ClientId& client, const SessionReference& reference) override {
+    static bool matchesSession(const Capabilities::InvocationLease& lease,
+                               const SessionReference& reference)
+    {
+        const auto* binding = std::get_if<Capabilities::SessionBinding>(&lease.context().resource);
+        return binding && binding->session.value() == reference.session.str()
+            && binding->epoch.value() == reference.epoch.str();
+    }
+
+    Result<InputAdmission> executeInput(const Capabilities::InvocationLease& lease,
+                                        const InteractTerminalRequest& request,
+                                        const InputClaims& claims,
+                                        bool allowReplay,
+                                        Submitted submitted)
+    {
+        const QPointer<TerminalInteraction> guard(q);
+        const SessionReference reference{request.session, request.epoch};
+        if (!matchesSession(lease, reference))
+            return capabilityError(Capabilities::Rejection::ResourceMismatch);
+        const auto invalid = validateTerminalActions(request.actions);
+        if (!invalid.isEmpty())
+            return Error{ErrorCode::InvalidArgument, invalid};
+
+        const ClientId principal{lease.context().principal.value()};
+        const auto facts = fetchFacts(principal, reference);
+        const auto prepared = state.prepareInput(principal, request, claims, facts);
+        if (const auto* error = errorIfAny(prepared))
+            return *error;
+
+        const auto admission = std::get<InputAdmission>(prepared);
+        if (admission == InputAdmission::Replay && !allowReplay) {
+            return Error{ErrorCode::InputSequenceConflict,
+                QStringLiteral("A new task cannot attach to an existing terminal input operation.")};
+        }
+        if (admission != InputAdmission::Replay) {
+            auto reserved = state.reserveInput(principal, request, facts);
+            if (const auto* error = errorIfAny(reserved))
+                return *error;
+            // InputReservation 析构时自动回滚未提交的预留。
+            auto reservation = std::move(std::get<ObservationState::InputReservation>(reserved));
+            if (const auto reason = lease.check())
+                return capabilityError(*reason);
+
+            if (admission == InputAdmission::Release) {
+                releaseControl(principal, request);
+                reservation.commit();
+            } else {
+                const bool acquired = acquireControl(principal, reference);
+                if (!guard)
+                    return capabilityError(Capabilities::Rejection::Unavailable);
+                if (!acquired) {
+                    return Error{ErrorCode::TerminalBusy,
+                        QStringLiteral("Terminal input is owned by another operation.")};
+                }
+                if (const auto reason = lease.check()) {
+                    releaseControl(principal, request);
+                    return capabilityError(*reason);
+                }
+                const bool submittedOk = submitControl(principal, request);
+                if (submittedOk)
+                    reservation.commit();
+                if (!guard)
+                    return capabilityError(Capabilities::Rejection::Unavailable);
+                if (!submittedOk) {
+                    return Error{ErrorCode::InputBusy,
+                        QStringLiteral("Input was not accepted.")};
+                }
+            }
+            if (!guard)
+                return capabilityError(Capabilities::Rejection::Unavailable);
+
+            const bool retained = reservation.commit();
+            const auto after = fetchFacts(principal, reference);
+            if (retained && !after.unavailable
+                && after.session.session == facts.session.session
+                && after.session.epoch == facts.session.epoch
+                && after.grant == facts.grant
+                && after.cacheGeneration == facts.cacheGeneration
+                && after.user == facts.user) {
+                state.inputAccepted(principal, request, after);
+            }
+            if (admission == InputAdmission::Submit && submitted)
+                submitted();
+            if (!guard)
+                return capabilityError(Capabilities::Rejection::Unavailable);
+        }
+        if (const auto reason = lease.check())
+            return capabilityError(*reason);
+        return admission;
+    }
+
+    void beginWait(ObservationWait wait, Capabilities::InvocationLease lease,
+                   std::function<void(Capabilities::Result<ObservationCompletion>)> done)
+    {
+        if (wait.request.isEmpty() || activeWaits.count(wait.request.str())) {
+            done(Capabilities::Rejection::DuplicateOperation);
+            return;
+        }
+        wait.client = ClientId{lease.context().principal.value()};
+        wait.grant = ClientAccessVersion{lease.context().accessVersion};
+        const auto admitted = state.admit(wait);
+        if (const auto* error = errorIfAny(admitted)) {
+            const auto reason = lease.complete();
+            if (reason == Capabilities::Rejection::AlreadyCompleted)
+                return;
+            if (reason)
+                done(*reason);
+            else
+                done(ObservationCompletion{wait, *error, ObservationWake::Deadline});
+            return;
+        }
+        const auto id = wait.request;
+        const QPointer<TerminalInteraction> guard(q);
+        lease.onCancel([this, guard, id] {
+            if (guard && !closed)
+                cancelWait(id);
+        });
+        activeWaits.emplace(id.str(), ActiveWait{std::move(lease), std::move(done)});
+        for (const auto& replaced : std::get<QList<ObservationCompletion>>(admitted)) {
+            if (!guard || closed)
+                break;
+            completeWait(replaced);
+        }
+    }
+
+    void completeWait(ObservationCompletion completion)
+    {
+        auto node = activeWaits.extract(completion.wait.request.str());
+        if (node.empty())
+            return;
+        auto owned = std::move(node.mapped());
+        const auto reason = owned.lease.complete();
+        if (reason == Capabilities::Rejection::AlreadyCompleted)
+            return;
+        if (reason)
+            owned.done(*reason);
+        else
+            owned.done(std::move(completion));
+    }
+
+    void cancelWait(const RequestId& id)
+    {
+        state.cancel(id);
+        activeWaits.erase(id.str());
+    }
+
+    TerminalControlFacts fetchFacts(const ClientId& client, const SessionReference& reference) {
         const auto entry = sessions->find(reference.session.str());
         if (!entry || entry->epoch != reference.epoch.str() || !access->canRead(client.str(), *entry)) {
             TerminalControlFacts result; result.unavailable = ErrorCode::SessionNotAvailable; return result;
         }
         return controlFacts(client.str(), *entry, true);
     }
-    bool acquire(const ClientId& client, const SessionReference& reference) override {
+    bool acquireControl(const ClientId& client, const SessionReference& reference) {
         const auto entry = sessions->find(reference.session.str());
         return entry && entry->session && entry->epoch == reference.epoch.str()
             && entry->session->terminalController()->acquire(client.str());
     }
-    bool submit(const ClientId& client, const InteractTerminalRequest& request) override {
+    bool submitControl(const ClientId& client, const InteractTerminalRequest& request) {
         const auto entry = sessions->find(request.session.str());
         if (!entry || !entry->session || entry->epoch != request.epoch.str()
             || !access->canControlTerminal(client.str(), *entry)) return false;
@@ -391,12 +606,12 @@ public:
         return controller->submit(client.str(), request.operation.str(), encode(request.actions, controller->lineEnding()),
             commandAction(ToolRequest{request}), int(request.actions.size()), inputClaims(request.inputToken).cacheGeneration);
     }
-    void release(const ClientId& client, const InteractTerminalRequest& request) override {
+    void releaseControl(const ClientId& client, const InteractTerminalRequest& request) {
         const auto entry = sessions->find(request.session.str());
         if (entry && entry->session && entry->epoch == request.epoch.str())
             entry->session->terminalController()->release(client.str(), QStringLiteral("released"), request.operation.str());
     }
-    bool canElevate(const ClientId& client, const SessionReference& reference) override {
+    bool canElevate(const ClientId& client, const SessionReference& reference) {
         const auto entry = sessions->find(reference.session.str());
         return entry && entry->epoch == reference.epoch.str() && access->canUseElevation(client.str(), *entry);
     }
@@ -409,36 +624,46 @@ public:
         for (const auto& action : actions) {
             NovaTerm::TerminalInputAction input;
             bool command = false;
-            std::visit([&](const auto& value) {
-                using Type = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<Type, TextAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Text;
-                    input.text = value.text.toUtf8().toStdString();
-                } else if constexpr (std::is_same_v<Type, PasteAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Paste;
-                    input.text = value.text.toUtf8().toStdString();
-                } else if constexpr (std::is_same_v<Type, CommandAction>) {
-                    command = true;
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Text;
-                    input.text = value.command.toUtf8().toStdString();
-                } else if constexpr (std::is_same_v<Type, LineEndingAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Bytes;
-                    input.text = ending.toStdString();
-                } else if constexpr (std::is_same_v<Type, KeyAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Key;
-                    const auto index = keys.indexOf(value.key);
-                    if (index > 0) input.key = static_cast<NovaTerm::InputKey>(index);
-                    else input.text = value.key.toUtf8().toStdString();
-                    for (const auto modifier : value.modifiers)
-                        input.modifiers |= modifier == KeyModifier::Ctrl ? 4U
-                            : modifier == KeyModifier::Alt ? 2U : 1U;
+            switch (action.kind) {
+            case TerminalAction::Kind::Text:
+                input.kind = NovaTerm::TerminalInputAction::Kind::Text;
+                input.text = action.text.toUtf8().toStdString();
+                break;
+            case TerminalAction::Kind::Paste:
+                input.kind = NovaTerm::TerminalInputAction::Kind::Paste;
+                input.text = action.text.toUtf8().toStdString();
+                break;
+            case TerminalAction::Kind::Command:
+                command = true;
+                input.kind = NovaTerm::TerminalInputAction::Kind::Text;
+                input.text = action.text.toUtf8().toStdString();
+                break;
+            case TerminalAction::Kind::LineEnding:
+                input.kind = NovaTerm::TerminalInputAction::Kind::Bytes;
+                input.text = ending.toStdString();
+                break;
+            case TerminalAction::Kind::Key: {
+                input.kind = NovaTerm::TerminalInputAction::Kind::Key;
+                const auto index = keys.indexOf(action.text);
+                if (index > 0)
+                    input.key = static_cast<NovaTerm::InputKey>(index);
+                else
+                    input.text = action.text.toUtf8().toStdString();
+                for (const auto modifier : action.modifiers) {
+                    input.modifiers |= modifier == KeyModifier::Ctrl ? 4U
+                        : modifier == KeyModifier::Alt ? 2U : 1U;
                 }
-            }, action);
+                break;
+            }
+            case TerminalAction::Kind::Release:
+                break;
+            }
             result.push_back(std::move(input));
             if (command) {
                 NovaTerm::TerminalInputAction enter;
                 enter.kind = NovaTerm::TerminalInputAction::Kind::Bytes;
-                enter.text = ending.toStdString(); result.push_back(std::move(enter));
+                enter.text = ending.toStdString();
+                result.push_back(std::move(enter));
             }
         }
         return result;
@@ -457,7 +682,7 @@ public:
         }
         return {};
     }
-    void deliver(const ObservationCompletion& completed) { observationPorts.complete(completed); }
+    void deliver(const ObservationCompletion& completed) { completeWait(completed); }
     void flush() {
         if (flushing) return;
         const QPointer<TerminalInteraction> guard(q);
@@ -780,66 +1005,8 @@ public:
             request.maxBytes, request.maxLines, value->value("id").toString(), client, entry,
             generation, true, value->value("offset").toInt(), value->value("byte").toInt()));
     }
-    void search(const QString& client, const SessionDirectory::Entry& entry,
-                const SearchContextRequest& request, Completion done,
-                const Capabilities::InvocationContext& context)
-    {
-        const auto captured = observation->captures().find(request.capture.str());
-        if (!captured || !state.captureAvailable(*captured, ClientId{client},
-            {SessionId{entry.id}, Epoch{entry.epoch}}, ClientAccessVersion{access->version(client)},
-            entry.session->core()->cacheGeneration())) {
-            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available."));
-            return;
-        }
-        auto searchContext = context;
-        searchContext.operation = Capabilities::OperationId{context.operation.value() + "/search"};
-        auto admitted = dispatcher.admit(
-            Capabilities::CapabilityId{QStringLiteral("terminal.context.search")}, searchContext);
-        if (const auto* rejection = std::get_if<Capabilities::Rejection>(&admitted)) {
-            done(ToolCodec::encodeFailure(capabilityError(*rejection)));
-            return;
-        }
-        auto& lease = std::get<Capabilities::InvocationLease>(admitted);
-        const auto* binding = std::get_if<Capabilities::SessionBinding>(&lease.context().resource);
-        if (!binding || binding->session.value() != request.session.str()
-            || binding->epoch.value() != request.epoch.str()) {
-            done(ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
-            return;
-        }
-        if (request.query.isEmpty() || request.query.toUtf8().size() > 1024
-            || request.maxMatches < 1 || request.maxMatches > 100) {
-            done(ToolCodec::encodeFailure(Error{ErrorCode::InvalidArgument}));
-            return;
-        }
-        const auto& record = *captured;
-        if (record.session != binding->session.value() || record.epoch != binding->epoch.value()
-            || (record.scope == CaptureScope::Client && (record.owner != lease.context().principal.value()
-                || record.grantVersion != lease.context().accessVersion))) {
-            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available."));
-            return;
-        }
-        const auto found = searchCapture(record, request.query, request.caseSensitive,
-            searchScopeName(request.scope), request.maxMatches);
-        if (const auto reason = lease.check()) {
-            done(ToolCodec::encodeFailure(capabilityError(*reason)));
-            return;
-        }
-        const auto current = sessions->find(record.session);
-        if (!current || !current->session || !access->canRead(client, *current)
-            || !state.captureAvailable(record, ClientId{client},
-                {SessionId{current->id}, Epoch{current->epoch}}, ClientAccessVersion{access->version(client)},
-                current->session->core()->cacheGeneration())) {
-            done(failure("CAPTURE_NOT_AVAILABLE", "Capture is not available."));
-            return;
-        }
-        if (found.interrupted) {
-            done(ToolCodec::encodeFailure(Error{ErrorCode::DeadlineExceeded}));
-            return;
-        }
-        done(success(encodeSearchContextPayload(request.capture, record, found)));
-    }
     void cancel(const QString& request) {
-        observationPorts.cancel(RequestId{request});
+        cancelWait(RequestId{request});
         updatePolling();
     }
     void revoke(const QString& client, const QString& session) {
@@ -896,8 +1063,16 @@ QJsonObject TerminalInteraction::capabilities(const QString& client,
 {
     return _impl->capabilities(client, session);
 }
-bool TerminalInteraction::ownsCapture(const QString& client, const QString& capture) const {
-    return _impl->observation->captures().ownedByClient(capture, client);
+bool TerminalInteraction::isClientCaptureAvailable(
+    const CaptureRecord& record, const QString& client,
+    const SessionDirectory::Entry& entry) const
+{
+    if (!entry.session)
+        return false;
+    return _impl->state.captureAvailable(
+        record, ClientId{client}, {SessionId{entry.id}, Epoch{entry.epoch}},
+        ClientAccessVersion{_impl->access->version(client)},
+        entry.session->core()->cacheGeneration());
 }
 bool TerminalInteraction::ownsCursor(const QString& client, const QString& cursor) const {
     const auto value = verifyToken(cursor, _impl->key);

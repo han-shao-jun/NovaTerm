@@ -612,7 +612,7 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
             if (!relaxed.isEmpty()) return relaxed;
         }
         if (name == "novaterm_start_task" && std::any_of(actions.begin(), actions.end(), [](const auto& action) {
-            return std::holds_alternative<ReleaseAction>(action);
+            return action.kind == TerminalAction::Kind::Release;
         })) return "Task start requires input, not release.";
     }
     if (name == "novaterm_wait_text") {
@@ -729,20 +729,19 @@ QString textArgument(const QJsonObject& arguments, const char* key)
         const auto action = value.toObject();
         const auto type = action.value(QStringLiteral("type")).toString();
         if (type == QLatin1String("text")) {
-            result.emplace_back(TextAction{action.value(QStringLiteral("text")).toString()});
+            result.push_back(TerminalAction::makeText(action.value(QStringLiteral("text")).toString()));
         } else if (type == QLatin1String("paste")) {
-            result.emplace_back(PasteAction{action.value(QStringLiteral("text")).toString()});
+            result.push_back(TerminalAction::makePaste(action.value(QStringLiteral("text")).toString()));
         } else if (type == QLatin1String("key")) {
-            KeyAction key;
-            key.key = action.value(QStringLiteral("key")).toString();
-            key.modifiers = keyModifiers(action.value(QStringLiteral("modifiers")).toArray());
-            result.emplace_back(std::move(key));
+            result.push_back(TerminalAction::makeKey(
+                action.value(QStringLiteral("key")).toString(),
+                keyModifiers(action.value(QStringLiteral("modifiers")).toArray())));
         } else if (type == QLatin1String("line_ending")) {
-            result.emplace_back(LineEndingAction{});
+            result.push_back(TerminalAction::makeLineEnding());
         } else if (type == QLatin1String("command")) {
-            result.emplace_back(CommandAction{action.value(QStringLiteral("command")).toString()});
+            result.push_back(TerminalAction::makeCommand(action.value(QStringLiteral("command")).toString()));
         } else if (type == QLatin1String("release")) {
-            result.emplace_back(ReleaseAction{});
+            result.push_back(TerminalAction::makeRelease());
         }
     }
     return result;
@@ -892,29 +891,35 @@ QJsonArray ToolCodec::encodeActions(const std::vector<TerminalAction>& actions)
         return {};
     };
     for (const auto& action : actions) {
-        std::visit([&result, &modifier](const auto& value) {
-            using Type = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<Type, TextAction>)
-                result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
-                    {QStringLiteral("text"), value.text}});
-            else if constexpr (std::is_same_v<Type, PasteAction>)
-                result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("paste")},
-                    {QStringLiteral("text"), value.text}});
-            else if constexpr (std::is_same_v<Type, KeyAction>) {
-                QJsonArray modifiers;
-                for (const auto item : value.modifiers)
-                    modifiers.append(modifier(item));
-                result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("key")},
-                    {QStringLiteral("key"), value.key},
-                    {QStringLiteral("modifiers"), modifiers}});
-            } else if constexpr (std::is_same_v<Type, LineEndingAction>)
-                result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("line_ending")}});
-            else if constexpr (std::is_same_v<Type, CommandAction>)
-                result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("command")},
-                    {QStringLiteral("command"), value.command}});
-            else
-                result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("release")}});
-        }, action);
+        switch (action.kind) {
+        case TerminalAction::Kind::Text:
+            result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("text")},
+                {QStringLiteral("text"), action.text}});
+            break;
+        case TerminalAction::Kind::Paste:
+            result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("paste")},
+                {QStringLiteral("text"), action.text}});
+            break;
+        case TerminalAction::Kind::Key: {
+            QJsonArray modifiers;
+            for (const auto item : action.modifiers)
+                modifiers.append(modifier(item));
+            result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("key")},
+                {QStringLiteral("key"), action.text},
+                {QStringLiteral("modifiers"), modifiers}});
+            break;
+        }
+        case TerminalAction::Kind::LineEnding:
+            result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("line_ending")}});
+            break;
+        case TerminalAction::Kind::Command:
+            result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("command")},
+                {QStringLiteral("command"), action.text}});
+            break;
+        case TerminalAction::Kind::Release:
+            result.append(QJsonObject{{QStringLiteral("type"), QStringLiteral("release")}});
+            break;
+        }
     }
     return result;
 }

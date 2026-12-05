@@ -1,9 +1,9 @@
 #include "capabilities/CapabilityRegistry.h"
 #include "capabilities/CapabilityDispatcher.h"
-#include "capabilities/TypedCapabilityPort.h"
-#include "capabilities/McpCapabilityAdapter.h"
 #include <QtTest>
+
 using namespace NovaTerm::Capabilities;
+
 class CapabilityRuntimeTests : public QObject
 {
     Q_OBJECT
@@ -38,10 +38,9 @@ private slots:
         allowed = false;
         QVERIFY(std::holds_alternative<Rejection>(dispatcher.admit(CapabilityId{"session.list"}, context)));
     }
-    void twoUnrelatedTypedPortsShareAdmission()
+
+    void twoUnrelatedCapabilitiesShareDispatcherAdmission()
     {
-        struct Read { int lines; };
-        struct Analyze { QString text; };
         auto registry = CapabilityRegistry::terminalCapabilities();
         QVERIFY(registry.add({CapabilityId{"test.log.analyze"}, 1, ImplementationStatus::Implemented,
             ResourceKind::ImportedFile, Policy::ReadOutput, {}}));
@@ -51,32 +50,29 @@ private slots:
             return allowed ? std::optional<AuthorizationSnapshot>{{resource, 1}} : std::nullopt;
         }};
         CapabilityDispatcher dispatcher{registry, auth};
-        int calls = 0;
-        TypedCapabilityPort<Read, int> read{dispatcher, CapabilityId{"session.list"},
-            [&](Read value, InvocationLease lease, auto done) { ++calls; QVERIFY(!lease.check()); done(value.lines); }};
-        TypedCapabilityPort<Analyze, QString> analyze{dispatcher, CapabilityId{"test.log.analyze"},
-            [&](Analyze value, InvocationLease, auto done) { ++calls; done(value.text.toUpper()); }};
-        McpCapabilityAdapter mcp{auth, PrincipalId{"client"}};
-        McpCapabilityAdapter second{auth, PrincipalId{"client"}};
-        int readValue = 0;
-        mcp.invoke(read, Read{4}, DirectoryBinding{}, 1, OperationId{"mcp"},
-            Clock::now() + std::chrono::seconds(5), [&](auto result) { readValue = std::get<int>(result); });
-        QCOMPARE(readValue, 4);
-        second.invoke(read, Read{4}, DirectoryBinding{}, 1, OperationId{"second"},
-            Clock::now() + std::chrono::seconds(5), [&](auto result) { readValue = std::get<int>(result); });
-        QCOMPARE(readValue, 4);
-        QString text;
-        second.invoke(analyze, Analyze{"boot"}, ImportedFileBinding{ResourceId{"file"}, "hash", 4}, 1,
-            OperationId{"analysis"}, Clock::now() + std::chrono::seconds(5),
-            [&](auto result) { text = std::get<QString>(result); });
-        QCOMPARE(text, QString("BOOT"));
-        QCOMPARE(calls, 3);
+        const auto first = auth.trust(PrincipalId{"client"}, EntryKind::Mcp);
+        const auto second = auth.trust(PrincipalId{"client"}, EntryKind::Mcp);
+
+        const auto run = [&](const TrustedPrincipal& principal, const CapabilityId& id,
+                             ResourceBinding resource, const QString& op) -> std::optional<Rejection> {
+            auto ctx = auth.context(principal, std::move(resource), 1,
+                OperationId{op}, Clock::now() + std::chrono::seconds(5));
+            auto admitted = dispatcher.admit(id, ctx);
+            if (const auto* reason = std::get_if<Rejection>(&admitted))
+                return *reason;
+            return std::get<InvocationLease>(admitted).complete();
+        };
+
+        QVERIFY(!run(first, CapabilityId{"session.list"}, DirectoryBinding{}, "first"));
+        QVERIFY(!run(second, CapabilityId{"session.list"}, DirectoryBinding{}, "second"));
+        QVERIFY(!run(second, CapabilityId{"test.log.analyze"},
+            ImportedFileBinding{ResourceId{"file"}, "hash", 4}, "analysis"));
         allowed = false;
-        second.invoke(read, Read{4}, DirectoryBinding{}, 1, OperationId{"denied"},
-            Clock::now() + std::chrono::seconds(5), [](auto result) { QVERIFY(std::holds_alternative<Rejection>(result)); });
-        QCOMPARE(calls, 3);
+        QCOMPARE(run(second, CapabilityId{"session.list"}, DirectoryBinding{}, "denied"),
+            std::optional<Rejection>{Rejection::Denied});
         QCOMPARE(dispatcher.activeCount(), size_t(0));
     }
+
     void cancellationAndResourceSeparation()
     {
         const auto registry = CapabilityRegistry::terminalCapabilities();
@@ -98,6 +94,7 @@ private slots:
         QVERIFY(!lease.finish());
         QVERIFY(!lease.finish());
     }
+
     void revocationDeadlineAndBoundedAdmission()
     {
         static_assert(!std::is_copy_constructible_v<InvocationLease>);
@@ -108,34 +105,29 @@ private slots:
         CapabilityAuthorization auth{[&version](const PrincipalId&, EntryKind, const ResourceBinding& resource,
             const Definition&) { return std::optional<AuthorizationSnapshot>{{resource, version}}; }};
         CapabilityDispatcher dispatcher{registry, auth, [&now] { return now; }};
-        McpCapabilityAdapter second{auth, PrincipalId{"client"}};
-        auto context = second.context(DirectoryBinding{}, 1, OperationId{"queued"}, now + std::chrono::seconds(5));
-        int calls = 0;
-        Completion<int> delivery;
-        std::optional<InvocationLease> held;
-        TypedCapabilityPort<int, int> port{dispatcher, CapabilityId{"session.list"},
-            [&calls, &delivery, &held](int, InvocationLease lease, auto done) {
-                ++calls; held = std::move(lease); delivery = std::move(done);
-            }};
+        const auto principal = auth.trust(PrincipalId{"client"}, EntryKind::Mcp);
+        auto context = auth.context(principal, DirectoryBinding{}, 1,
+            OperationId{"queued"}, now + std::chrono::seconds(5));
+
         ++version;
-        port.invoke(1, context, [](auto result) { QCOMPARE(std::get<Rejection>(result), Rejection::AuthorizationChanged); });
-        QCOMPARE(calls, 0);
+        QCOMPARE(std::get<Rejection>(dispatcher.admit(CapabilityId{"session.list"}, context)),
+            Rejection::AuthorizationChanged);
+
         context.accessVersion = version;
-        int replies = 0;
-        port.invoke(1, context, [&replies](auto result) {
-            ++replies; QCOMPARE(std::get<Rejection>(result), Rejection::AuthorizationChanged);
-        });
+        auto admitted = dispatcher.admit(CapabilityId{"session.list"}, context);
+        QVERIFY(std::holds_alternative<InvocationLease>(admitted));
+        auto lease = std::move(std::get<InvocationLease>(admitted));
         ++version;
-        delivery(42); delivery(42);
-        QCOMPARE(replies, 1);
-        QCOMPARE(calls, 1);
-        held.reset(); delivery = {};
+        QCOMPARE(lease.complete(), std::optional<Rejection>{Rejection::AuthorizationChanged});
+        QCOMPARE(lease.complete(), std::optional<Rejection>{Rejection::AlreadyCompleted});
+
         std::vector<InvocationLease> leases;
         for (size_t i = 0; i < CapabilityDispatcher::MaxOperations; ++i) {
-            context.operation = OperationId{QString::number(i)}; context.accessVersion = version;
-            auto admitted = dispatcher.admit(CapabilityId{"session.list"}, context);
-            QVERIFY(std::holds_alternative<InvocationLease>(admitted));
-            leases.push_back(std::move(std::get<InvocationLease>(admitted)));
+            context.operation = OperationId{QString::number(i)};
+            context.accessVersion = version;
+            auto slot = dispatcher.admit(CapabilityId{"session.list"}, context);
+            QVERIFY(std::holds_alternative<InvocationLease>(slot));
+            leases.push_back(std::move(std::get<InvocationLease>(slot)));
         }
         context.operation = OperationId{"overflow"};
         QCOMPARE(std::get<Rejection>(dispatcher.admit(CapabilityId{"session.list"}, context)), Rejection::Busy);
@@ -144,6 +136,7 @@ private slots:
         leases.clear();
         QCOMPARE(dispatcher.activeCount(), size_t(0));
     }
+
     void catalogHasStableIds()
     {
         const auto registry = CapabilityRegistry::terminalCapabilities();
@@ -155,6 +148,7 @@ private slots:
         QVERIFY(!registry.find(CapabilityId{"novaterm_read_context"}));
         QVERIFY(registry.findByMcpTool("novaterm_list_sessions"));
     }
+
     void unimplementedToolsNotRegistered()
     {
         auto registry = CapabilityRegistry::terminalCapabilities();
@@ -167,5 +161,6 @@ private slots:
         QCOMPARE(registry.definitions().size(), size_t(5));
     }
 };
+
 QTEST_GUILESS_MAIN(CapabilityRuntimeTests)
 #include "CapabilityRuntimeTests.moc"

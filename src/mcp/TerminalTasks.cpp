@@ -245,7 +245,7 @@ public:
         }
         const auto invalid = validateTerminalActions(request.actions);
         if (!invalid.isEmpty() || request.operation.isEmpty()
-            || std::holds_alternative<ReleaseAction>(request.actions.front())
+            || request.actions.front().kind == TerminalAction::Kind::Release
             || request.timeout.count() < 1 || request.timeout > Budget::TerminalTaskMaxTimeout) {
             done(failure("INVALID_ARGUMENT", invalid.isEmpty() ? "Invalid task input or timeout." : invalid)); return;
         }
@@ -368,7 +368,8 @@ public:
                     reject(failure("CONTROL_INVALID", "The original task execution changed.")); return;
                 }
                 InteractTerminalRequest input{SessionId{row->session}, Epoch{row->epoch}, token,
-                    OperationId{row->stopOperation}, {KeyAction{"c", {KeyModifier::Ctrl}}},
+                    OperationId{row->stopOperation},
+                    {TerminalAction::makeKey(QStringLiteral("c"), {KeyModifier::Ctrl})},
                     std::chrono::milliseconds(0), {}, ProjectionMode::Compact, {}, false};
                 if (!row->execution.isEmpty()) input.replyToExecution = ExecutionId{row->execution};
                 interaction.call(row->client, row->stopKey, ToolRequest{input},

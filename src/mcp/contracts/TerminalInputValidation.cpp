@@ -41,9 +41,9 @@ QString validateTextAction(const QString& text, bool disallowControls, bool requ
     return {};
 }
 
-QString validateKeyAction(const KeyAction& value)
+QString validateKeyAction(const TerminalAction& value)
 {
-    if (!validText(value.key) || value.key.toUtf8().size() > 16 || !validKey(value.key)) {
+    if (!validText(value.text) || value.text.toUtf8().size() > 16 || !validKey(value.text)) {
         return QStringLiteral("Invalid terminal key.");
     }
     QSet<int> modifiers;
@@ -68,21 +68,32 @@ QString validateTerminalActions(const std::vector<TerminalAction>& actions)
     qsizetype totalBytes = 0;
     for (const auto& action : actions) {
         QString error;
-        if (const auto* text = std::get_if<TextAction>(&action)) {
-            error = validateTextAction(text->text, /*disallowControls=*/true, /*requireNonEmpty=*/false, totalBytes);
-        } else if (const auto* paste = std::get_if<PasteAction>(&action)) {
-            error = validateTextAction(paste->text, /*disallowControls=*/false, /*requireNonEmpty=*/false, totalBytes);
-        } else if (const auto* command = std::get_if<CommandAction>(&action)) {
-            error = validateTextAction(command->command, /*disallowControls=*/true, /*requireNonEmpty=*/true, totalBytes);
+        switch (action.kind) {
+        case TerminalAction::Kind::Text:
+            error = validateTextAction(action.text, /*disallowControls=*/true, /*requireNonEmpty=*/false, totalBytes);
+            break;
+        case TerminalAction::Kind::Paste:
+            error = validateTextAction(action.text, /*disallowControls=*/false, /*requireNonEmpty=*/false, totalBytes);
+            break;
+        case TerminalAction::Kind::Command:
+            error = validateTextAction(action.text, /*disallowControls=*/true, /*requireNonEmpty=*/true, totalBytes);
             if (error.isEmpty() && actions.size() != 1) {
                 error = QStringLiteral("command and release must be the only action.");
             }
-        } else if (const auto* key = std::get_if<KeyAction>(&action)) {
-            error = validateKeyAction(*key);
-        } else if (std::holds_alternative<ReleaseAction>(action)) {
+            break;
+        case TerminalAction::Kind::Key:
+            error = validateKeyAction(action);
+            break;
+        case TerminalAction::Kind::Release:
             if (actions.size() != 1) {
                 error = QStringLiteral("command and release must be the only action.");
             }
+            break;
+        case TerminalAction::Kind::LineEnding:
+            break;
+        default:
+            error = QStringLiteral("Invalid terminal action.");
+            break;
         }
         if (!error.isEmpty()) {
             return error;
@@ -96,10 +107,13 @@ QString validateTerminalActions(const std::vector<TerminalAction>& actions)
 QString validateRelaxedTerminalActions(const std::vector<TerminalAction>& actions, bool replying)
 {
     if (!replying) {
-        if (actions.size() == 1 && std::holds_alternative<CommandAction>(actions.front())) return {};
-        if (actions.size() == 2 && std::holds_alternative<LineEndingAction>(actions.back())) {
-            if (const auto* text = std::get_if<TextAction>(&actions.front()); text && !text->text.isEmpty())
-                return {};
+        if (actions.size() == 1 && actions.front().kind == TerminalAction::Kind::Command)
+            return {};
+        if (actions.size() == 2
+            && actions.front().kind == TerminalAction::Kind::Text
+            && !actions.front().text.isEmpty()
+            && actions.back().kind == TerminalAction::Kind::LineEnding) {
+            return {};
         }
     }
     return "relaxedAdmission requires one command or one text action followed by line_ending and cannot reply to running input.";
@@ -109,18 +123,22 @@ void appendTerminalActionsForHash(QDataStream& stream, const std::vector<Termina
 {
     stream << quint32(actions.size());
     for (const auto& action : actions) {
-        stream << quint8(action.index());
-        if (const auto* text = std::get_if<TextAction>(&action)) {
-            stream << text->text;
-        } else if (const auto* paste = std::get_if<PasteAction>(&action)) {
-            stream << paste->text;
-        } else if (const auto* command = std::get_if<CommandAction>(&action)) {
-            stream << command->command;
-        } else if (const auto* key = std::get_if<KeyAction>(&action)) {
-            stream << key->key << quint32(key->modifiers.size());
-            for (const auto modifier : key->modifiers) {
+        stream << quint8(action.kind);
+        switch (action.kind) {
+        case TerminalAction::Kind::Text:
+        case TerminalAction::Kind::Paste:
+        case TerminalAction::Kind::Command:
+            stream << action.text;
+            break;
+        case TerminalAction::Kind::Key:
+            stream << action.text << quint32(action.modifiers.size());
+            for (const auto modifier : action.modifiers) {
                 stream << quint8(modifier);
             }
+            break;
+        case TerminalAction::Kind::LineEnding:
+        case TerminalAction::Kind::Release:
+            break;
         }
     }
 }

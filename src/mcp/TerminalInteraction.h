@@ -1,7 +1,9 @@
 #pragma once
+#include "mcp/application/CaptureStore.h"
 #include "mcp/contracts/ToolRequests.h"
 #include "mcp/contracts/Errors.h"
 #include "capabilities/CapabilityDispatcher.h"
+#include "session/SessionDirectory.h"
 #include <QByteArray>
 #include <QObject>
 #include <QJsonObject>
@@ -34,7 +36,9 @@ public:
     [[nodiscard]] std::optional<Error> validateNewInput(const QString& client,
         const SessionReference&, const QString& inputToken) const;
     QJsonObject capabilities(const QString& client, const QString& session);
-    bool ownsCapture(const QString& client, const QString& capture) const;
+    [[nodiscard]] bool isClientCaptureAvailable(const CaptureRecord& record,
+                                                const QString& client,
+                                                const SessionDirectory::Entry& entry) const;
     bool ownsCursor(const QString& client, const QString& cursor) const;
     std::function<void()> onChanged;
 private:

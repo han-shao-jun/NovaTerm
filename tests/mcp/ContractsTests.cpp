@@ -6,6 +6,7 @@
 #include "mcp/contracts/Errors.h"
 #include "capabilities/CapabilityRegistry.h"
 #include "mcp/contracts/Identifiers.h"
+#include "mcp/contracts/TerminalInputValidation.h"
 #include "mcp/contracts/TransferBinding.h"
 #include "mcp/protocol/ToolCodec.h"
 #include "mcp/McpProtocol.h"
@@ -675,6 +676,7 @@ private slots:
     void errorCodeMappingRoundTrips();
     void strongIdentifiersRejectLooseText();
     void projectionSizerMatchesWireEncoding();
+    void invalidTerminalActionKindIsRejected();
     void observationSchemaDescribesState();
 };
 
@@ -960,13 +962,12 @@ void ContractsTests::actionsDecodeWithoutFieldOverlap()
     QVERIFY(!isError(decoded));
     const auto& request = std::get<InteractTerminalRequest>(std::get<ToolRequest>(decoded));
     QCOMPARE(request.actions.size(), std::size_t(3));
-    const auto* key = std::get_if<KeyAction>(&request.actions[0]);
-    QVERIFY(key);
-    QCOMPARE(key->key, QStringLiteral("c"));
-    QCOMPARE(key->modifiers.size(), std::size_t(1));
-    QCOMPARE(key->modifiers[0], KeyModifier::Ctrl);
-    QVERIFY(std::holds_alternative<TextAction>(request.actions[1]));
-    QVERIFY(std::holds_alternative<LineEndingAction>(request.actions[2]));
+    QCOMPARE(request.actions[0].kind, TerminalAction::Kind::Key);
+    QCOMPARE(request.actions[0].text, QStringLiteral("c"));
+    QCOMPARE(request.actions[0].modifiers.size(), std::size_t(1));
+    QCOMPARE(request.actions[0].modifiers[0], KeyModifier::Ctrl);
+    QCOMPARE(request.actions[1].kind, TerminalAction::Kind::Text);
+    QCOMPARE(request.actions[2].kind, TerminalAction::Kind::LineEnding);
 }
 
 void ContractsTests::failureEncodingKeepsEnvelope()
@@ -1035,6 +1036,13 @@ void ContractsTests::projectionSizerMatchesWireEncoding()
         toolResult(success(payload))).toJson(QJsonDocument::Compact).size();
     QCOMPARE(encodedToolResultBytes(payload), expected);
     QVERIFY(expected > 4096);
+}
+
+void ContractsTests::invalidTerminalActionKindIsRejected()
+{
+    TerminalAction bogus;
+    bogus.kind = static_cast<TerminalAction::Kind>(255);
+    QVERIFY(!validateTerminalActions({bogus}).isEmpty());
 }
 
 

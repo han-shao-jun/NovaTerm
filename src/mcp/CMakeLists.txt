@@ -87,7 +87,7 @@ qt_add_library(novaterm_mcp_runtime STATIC
 target_link_libraries(novaterm_mcp_runtime PUBLIC
     novaterm_mcp_file_io
     novaterm_mcp_application novaterm_session_automation
-    novaterm_core Qt6::SerialPort novaterm_terminal_capabilities
-    PRIVATE novaterm_mcp_http novaterm_mcp_protocol novaterm_capabilities)
+    novaterm_core Qt6::SerialPort novaterm_capabilities
+    PRIVATE novaterm_mcp_http novaterm_mcp_protocol)
 target_link_libraries(novaterm_mcp_runtime PRIVATE novaterm_resource_sharing novaterm_history_search novaterm_history_recording novaterm_evidence)
 target_compile_definitions(novaterm_mcp_runtime PRIVATE NOVATERM_VERSION="${PROJECT_VERSION}")

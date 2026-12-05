@@ -73,15 +73,21 @@ void HistoryCapabilityAdapter::importFile(QString client, QString path, std::fun
     _impl->resources->importFile(std::move(client), std::move(path), std::move(done));
 }
 void HistoryCapabilityAdapter::clearImportedFiles(const QString& client) { _impl->resources->clearImportedFiles(client); }
-Capabilities::ResourceBinding HistoryCapabilityAdapter::binding(const HistoryToolRequest& request) const {
-    return std::visit([this](const auto& value) -> Capabilities::ResourceBinding {
-        using T = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<T, ListCapturesRequest>) return Capabilities::DirectoryBinding{};
-        else {
-            const auto resource = _impl->resources->describe({QUuid(value.capture.str())});
-            return Capabilities::HistoryCaptureBinding{Capabilities::ResourceId{value.capture.str()}, resource ? resource->generation : 0};
-        }
-    }, request);
+Capabilities::ResourceBinding HistoryCapabilityAdapter::binding(const HistoryToolRequest& request) const
+{
+    QString captureId;
+    if (const auto* read = std::get_if<ReadHistoryRequest>(&request))
+        captureId = read->capture.str();
+    else if (const auto* search = std::get_if<SearchHistoryRequest>(&request))
+        captureId = search->capture.str();
+    else
+        return Capabilities::DirectoryBinding{};
+
+    const auto resource = _impl->resources->describe({QUuid(captureId)});
+    return Capabilities::HistoryCaptureBinding{
+        Capabilities::ResourceId{captureId},
+        resource ? resource->generation : 0
+    };
 }
 quint64 HistoryCapabilityAdapter::accessVersion(const QString& client, const Capabilities::ResourceBinding& binding) const {
     const auto context = _impl->resources->context(client);
@@ -118,25 +124,45 @@ void HistoryCapabilityAdapter::call(const HistoryToolRequest& request, const Cap
                 || claims->value("expires").toDouble() <= _impl->clock.elapsed()) { done(failure("CURSOR_STALE", "Capture list cursor is stale.")); return; }
             query.after = claims->value("after").toString(); query.digest = claims->value("digest").toString();
         }
-        _impl->ports->list.invoke(query, invocation, [self, context, done = std::move(done)](auto result) mutable {
-            if (!self) return;
-            if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) { done(rejected(*rejection)); return; }
-            const auto& page = std::get<Resources::CaptureListPage>(result);
-            if (!page.error.isEmpty()) { done(failure(page.error, page.error)); return; }
-            QJsonArray rows;
-            for (const auto& row : page.captures) rows.append(QJsonObject{{"captureId", row.id.text()}, {"createdAtMs", QString::number(row.createdMs)},
-                {"active", row.active}, {"highWaterRecordId", QString::number(row.highWater)},
-                {"sourceCompleteness", completeness(row.integrity)}});
-            QString cursor;
-            if (!page.nextAfter.isEmpty()) cursor = signToken({{"principal", context.principalId}, {"epoch", QString::number(context.tokenEpoch)},
-                {"digest", page.digest}, {"after", page.nextAfter}, {"expires", double(self->_impl->clock.elapsed() + 60000)}}, self->_impl->cursorKey);
-            done(boundedSuccess({{"captures", rows}, {"nextCursor", nullable(cursor)}}));
-        }); return;
+        const auto result = _impl->ports->list(query, invocation);
+        if (!self)
+            return;
+        if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) {
+            done(rejected(*rejection));
+            return;
+        }
+        const auto& page = std::get<Resources::CaptureListPage>(result);
+        if (!page.error.isEmpty()) {
+            done(failure(page.error, page.error));
+            return;
+        }
+        QJsonArray rows;
+        for (const auto& row : page.captures) {
+            rows.append(QJsonObject{
+                {"captureId", row.id.text()},
+                {"createdAtMs", QString::number(row.createdMs)},
+                {"active", row.active},
+                {"highWaterRecordId", QString::number(row.highWater)},
+                {"sourceCompleteness", completeness(row.integrity)}
+            });
+        }
+        QString cursor;
+        if (!page.nextAfter.isEmpty()) {
+            cursor = signToken({
+                {"principal", context.principalId},
+                {"epoch", QString::number(context.tokenEpoch)},
+                {"digest", page.digest},
+                {"after", page.nextAfter},
+                {"expires", double(_impl->clock.elapsed() + 60000)}
+            }, _impl->cursorKey);
+        }
+        done(boundedSuccess({{"captures", rows}, {"nextCursor", nullable(cursor)}}));
+        return;
     }
     if (const auto* read = std::get_if<ReadHistoryRequest>(&request)) {
         R::HistoryReadRequest query; query.captureId = {QUuid(read->capture.str())}; query.cursor = read->cursor;
         query.maxResponseBytes = 24000; query.maxPayloadBytes = read->maxBytes; query.cancelled = std::move(cancelled);
-        _impl->ports->read.invoke(query, invocation, [self, done = std::move(done)](auto result) mutable {
+        _impl->ports->readAsync(query, invocation, [self, done = std::move(done)](auto result) mutable {
             if (!self) return;
             if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) { done(rejected(*rejection)); return; }
             const auto& page = std::get<R::HistoryReadPage>(result);
@@ -160,7 +186,7 @@ void HistoryCapabilityAdapter::call(const HistoryToolRequest& request, const Cap
     R::HistorySearchRequest query; query.captureId = {QUuid(search.capture.str())}; query.cursor = search.cursor; query.query = search.query;
     query.mode = search.rawBytes ? R::HistorySearchMode::RawBytes : R::HistorySearchMode::Text;
     query.maxMatches = (std::min)(search.maxMatches, 16); query.maxResponseBytes = 16000; query.cancelled = std::move(cancelled);
-    _impl->ports->search.invoke(query, invocation, [self, done = std::move(done)](auto result) mutable {
+    _impl->ports->searchAsync(query, invocation, [self, done = std::move(done)](auto result) mutable {
         if (!self) return;
         if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) { done(rejected(*rejection)); return; }
         const auto& value = std::get<Resources::EvidenceSearchPage>(result); const auto& page = value.page; const auto& evidence = value.evidence;

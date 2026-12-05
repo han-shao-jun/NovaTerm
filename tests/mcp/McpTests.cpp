@@ -15,7 +15,7 @@
 #include "recording/HistoryService.h"
 #include "mcp/TerminalClearAdapter.h"
 #include "mcp/LogReadAdapter.h"
-#include "capabilities/McpCapabilityAdapter.h"
+#include "capabilities/CapabilityDispatcher.h"
 #include "mcp/McpProtocol.h"
 #include "mcp/protocol/ToolCodec.h"
 #include "renderer/TerminalRenderer.h"

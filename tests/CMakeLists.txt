@@ -85,7 +85,7 @@ add_subdirectory(resources)
 
 
     qt_add_executable(novaterm_capability_entry_tests capabilities/EntryParityTests.cpp)
-    target_link_libraries(novaterm_capability_entry_tests PRIVATE novaterm_terminal_capabilities Qt6::Test)
+    target_link_libraries(novaterm_capability_entry_tests PRIVATE novaterm_capabilities novaterm_mcp_application Qt6::Test)
     set_target_properties(novaterm_capability_entry_tests PROPERTIES WIN32_EXECUTABLE FALSE)
     add_test(NAME novaterm_capability_entry_tests COMMAND novaterm_capability_entry_tests)
     set_tests_properties(novaterm_capability_entry_tests PROPERTIES LABELS "capabilities;mcp;p8" TIMEOUT 30)

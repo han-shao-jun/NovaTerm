@@ -1,5 +1,5 @@
 #include "resources/HistoryCapabilities.h"
-#include "capabilities/McpCapabilityAdapter.h"
+#include "capabilities/CapabilityDispatcher.h"
 #include <QFile>
 #include <QTemporaryDir>
 #include <QTest>
@@ -136,38 +136,42 @@ private slots:
             if (!grant) return {};
             return C::AuthorizationSnapshot{binding, grant->accessVersion};
         });
-        C::CapabilityDispatcher dispatcher(registry, authorization); Resources::HistoryCapabilities ports(dispatcher, resources);
-        C::McpCapabilityAdapter external(authorization, C::PrincipalId{"external"});
-        C::McpCapabilityAdapter local(authorization, C::PrincipalId{"local"});
-        const auto run = [&](auto& entry, const QString& principal) {
+        C::CapabilityDispatcher dispatcher(registry, authorization);
+        Resources::HistoryCapabilities ports(dispatcher, resources);
+        C::TrustedPrincipal external = authorization.trust(C::PrincipalId{"external"}, C::EntryKind::Mcp);
+        C::TrustedPrincipal local = authorization.trust(C::PrincipalId{"local"}, C::EntryKind::Mcp);
+        const auto run = [&](const C::TrustedPrincipal& entry, const QString& principal) {
             const auto grant = resources.authorize(resources.context(principal), capture);
-            const auto invocation = entry.context(C::HistoryCaptureBinding{C::ResourceId{capture.text()}, 1}, grant->accessVersion,
+            const auto invocation = authorization.context(
+                entry, C::HistoryCaptureBinding{C::ResourceId{capture.text()}, 1}, grant->accessVersion,
                 C::OperationId{QUuid::createUuid().toString()}, C::Clock::now() + std::chrono::seconds(5));
             R::HistoryReadRequest request; request.captureId = capture;
             std::optional<C::Result<R::HistoryReadPage>> result;
-            ports.read.invoke(request, invocation, [&](auto value) { result = std::move(value); });
+            ports.readAsync(request, invocation, [&](auto value) { result = std::move(value); });
             QElapsedTimer wait; wait.start(); while (!result && wait.elapsed() < 5000) QTest::qWait(1);
             return result;
         };
         const auto remote = run(external, "external"); QVERIFY(remote); QVERIFY(std::holds_alternative<R::HistoryReadPage>(*remote));
         QCOMPARE(std::get<R::HistoryReadPage>(*remote).byteCount, qsizetype(6));
-        external.setEnabled(false);
+        external.close();
         const auto denied = run(external, "external"); QVERIFY(denied); QVERIFY(std::holds_alternative<C::Rejection>(*denied));
         const auto trusted = run(local, "local"); QVERIFY(trusted); QVERIFY(std::holds_alternative<R::HistoryReadPage>(*trusted));
         QCOMPARE(std::get<R::HistoryReadPage>(*trusted).byteCount, qsizetype(6));
         resources.setHistorySource(source(capture, QByteArray(65536, 'x')));
         for (int i = 0; i < 70; ++i) {
-            external.setEnabled(true);
+            external = authorization.trust(C::PrincipalId{"external"}, C::EntryKind::Mcp);
             const auto grant = resources.authorize(resources.context("external"), capture);
-            const auto invocation = external.context(C::HistoryCaptureBinding{C::ResourceId{capture.text()}, 1}, grant->accessVersion,
+            const auto invocation = authorization.context(
+                external, C::HistoryCaptureBinding{C::ResourceId{capture.text()}, 1}, grant->accessVersion,
                 C::OperationId{QUuid::createUuid().toString()}, C::Clock::now() + std::chrono::seconds(5));
             R::HistoryReadRequest request; request.captureId = capture; request.maxPayloadBytes = 1;
             std::optional<C::Result<R::HistoryReadPage>> result;
-            ports.read.invoke(request, invocation, [&](auto value) { result = std::move(value); });
-            external.setEnabled(false); QTRY_VERIFY(result);
+            ports.readAsync(request, invocation, [&](auto value) { result = std::move(value); });
+            external.close(); QTRY_VERIFY(result);
             QVERIFY(std::holds_alternative<C::Rejection>(*result));
         }
-        external.setEnabled(true); const auto afterClose = run(external, "external");
+        external = authorization.trust(C::PrincipalId{"external"}, C::EntryKind::Mcp);
+        const auto afterClose = run(external, "external");
         QVERIFY(afterClose); QVERIFY(std::holds_alternative<R::HistoryReadPage>(*afterClose));
         QVERIFY(std::get<R::HistoryReadPage>(*afterClose).error.isEmpty());
     }

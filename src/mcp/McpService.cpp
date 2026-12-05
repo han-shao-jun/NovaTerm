@@ -10,7 +10,8 @@
 #include "transport/SshTransport.h"
 #include "transport/SerialTransport.h"
 #include "CapabilityAdmission.h"
-#include "capabilities/McpCapabilityAdapter.h"
+#include "capabilities/CapabilityAuthorization.h"
+#include "capabilities/CapabilityDispatcher.h"
 #include "TerminalInteraction.h"
 #include "McpProtocol.h"
 #include "protocol/ToolCodec.h"
@@ -75,7 +76,7 @@ public:
     struct Connection {
         QString client;
         QByteArray key;
-        std::shared_ptr<Capabilities::McpCapabilityAdapter> capabilities;
+        Capabilities::TrustedPrincipal principal;
     };
     struct SearchMailbox {
         SearchMailbox(Service* service, Impl* ownerImpl) : receiver(service), impl(ownerImpl) {}
@@ -151,8 +152,10 @@ public:
                   Connection connection;
                   connection.client = client;
                   connection.key = randomBytes();
-                  connection.capabilities = std::make_shared<Capabilities::McpCapabilityAdapter>(
-                      capabilityAuthorization, Capabilities::PrincipalId{client});
+                  connection.principal = capabilityAuthorization.trust(
+                      Capabilities::PrincipalId{client}, Capabilities::EntryKind::Mcp);
+                  if (auto existing = connections.find(id); existing != connections.end())
+                      existing->principal.close();
                   connections.insert(id, std::move(connection));
                   emit q->changed();
                   return true;
@@ -344,7 +347,8 @@ public:
         }
         if (historyCall) resource = history.binding(*historyCall);
         const auto version = historyCall ? history.accessVersion(connection->client, resource) : access.version(connection->client);
-        pending->invocation = connection->capabilities->context(std::move(resource),
+        pending->invocation = capabilityAuthorization.context(
+            connection->principal, std::move(resource),
             version, Capabilities::OperationId{newId()},
             Capabilities::Clock::now() + std::chrono::milliseconds(pending->deadline - clock.elapsed()));
         bool directInput = false;
@@ -485,7 +489,10 @@ public:
                 cancel(key, {}, false);
         }
         scheduler.removePeer(connection);
-        connections.remove(connection);
+        if (auto it = connections.find(connection); it != connections.end()) {
+            it->principal.close();
+            connections.erase(it);
+        }
         observation.captures().removeConnection(connection);
         emit q->changed();
     }
@@ -609,42 +616,46 @@ public:
         if (pending->deadline <= clock.elapsed()) { complete(key, error("DEADLINE_EXCEEDED")); return; }
         const auto connection = connections.value(pending->connection);
         if (!access.enabled()) { complete(key, error("MCP_DISABLED")); return; }
-        if (pending->get<SerialFileTransferRequest>()) {
+        if (const auto* serial = pending->get<SerialFileTransferRequest>()) {
             if (!admit(pending)) return;
-            if (const auto prior = serialFileTransfers->replay(connection.client, access.identityVersion(connection.client), *pending->get<SerialFileTransferRequest>())) {
+            if (const auto prior = serialFileTransfers->replay(connection.client, access.identityVersion(connection.client), *serial)) {
                 if (const auto* failed = std::get_if<Error>(&*prior)) complete(key, ToolCodec::encodeFailure(*failed));
                 else complete(key, success(std::get<QJsonObject>(*prior)));
                 return;
             }
-            if (const auto* upload = std::get_if<StartSerialFileUploadRequest>(&*pending->get<SerialFileTransferRequest>())) {
+            if (const auto* upload = std::get_if<StartSerialFileUploadRequest>(serial)) {
                 const auto saved = *upload;
                 const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
                     saved.localPath, saved.remoteName, saved.operationId, true, false);
                 if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed)) return;
-                pending = findRequest(key); if (!pending) return;
+                pending = findRequest(key);
+                if (!pending) return;
+                serial = pending->get<SerialFileTransferRequest>();
             }
             const auto result = serialFileTransfers->call(connection.client, access.identityVersion(connection.client),
-                pending->connection, *pending->get<SerialFileTransferRequest>());
+                pending->connection, *serial);
             if (const auto* failure = std::get_if<Error>(&result)) complete(key, ToolCodec::encodeFailure(*failure));
             else complete(key, success(std::get<QJsonObject>(result)));
             return;
         }
-        if (pending->get<FileTransferRequest>()) {
+        if (const auto* transfer = pending->get<FileTransferRequest>()) {
             if (!admit(pending)) return;
-            if (const auto prior = fileTransfers->replay(connection.client, access.identityVersion(connection.client), *pending->get<FileTransferRequest>())) {
+            if (const auto prior = fileTransfers->replay(connection.client, access.identityVersion(connection.client), *transfer)) {
                 if (const auto* failed = std::get_if<Error>(&*prior)) complete(key, ToolCodec::encodeFailure(*failed));
                 else complete(key, success(std::get<QJsonObject>(*prior)));
                 return;
             }
-            if (const auto* upload = std::get_if<StartFileUploadRequest>(&*pending->get<FileTransferRequest>())) {
+            if (const auto* upload = std::get_if<StartFileUploadRequest>(transfer)) {
                 const auto saved = *upload;
                 const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
                     saved.localPath, saved.remotePath, saved.operationId, false, saved.overwrite);
                 if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed)) return;
-                pending = findRequest(key); if (!pending) return;
+                pending = findRequest(key);
+                if (!pending) return;
+                transfer = pending->get<FileTransferRequest>();
             }
             const auto result = fileTransfers->call(connection.client, access.identityVersion(connection.client),
-                pending->connection, *pending->get<FileTransferRequest>());
+                pending->connection, *transfer);
             if (const auto* failure = std::get_if<Error>(&result)) complete(key, ToolCodec::encodeFailure(*failure));
             else complete(key, success(std::get<QJsonObject>(result)));
             return;
@@ -716,8 +727,6 @@ public:
                 || read->waitFor.has_value() || read->expandToken.has_value()
                 || terminal->ownsCursor(connection.client,
                     read->sinceToken.value_or(QString{})));
-        } else if (const auto* search = std::get_if<SearchContextRequest>(&pending->terminalRequest())) {
-            usesObservation = terminal->ownsCapture(connection.client, search->capture.str());
         }
         if (usesObservation) {
             if (!pending->lease && !admit(pending)) return;
@@ -777,14 +786,32 @@ public:
         complete(key, success(std::get<QJsonObject>(result)));
     }
 
+    bool captureAvailableForSearch(const CaptureRecord& record,
+                                   const QString& connectionId,
+                                   const QString& clientId,
+                                   const SessionDirectory::Entry& entry) const
+    {
+        if (!entry.session || record.session != entry.id || record.epoch != entry.epoch
+            || record.cacheGeneration != entry.session->core()->cacheGeneration()) {
+            return false;
+        }
+        if (record.scope == CaptureScope::Connection) {
+            return record.owner == connectionId;
+        }
+        return record.scope == CaptureScope::Client
+            && terminal
+            && access.canRead(clientId, entry)
+            && terminal->isClientCaptureAvailable(record, clientId, entry);
+    }
+
     void search(PendingRequest* pending, const SessionDirectory::Entry& entry)
     {
         const auto key = requestKey(pending->connection, pending->id);
+        const QString connectionId = pending->connection;
+        const QString clientId = connections.value(connectionId).client;
         const auto typed = std::get<SearchContextRequest>(pending->terminalRequest());
         const auto captured = observation.captures().find(typed.capture.str());
-        if (!captured || captured->scope != CaptureScope::Connection || captured->owner != pending->connection
-            || captured->session != entry.id || captured->epoch != entry.epoch
-            || !entry.session || captured->cacheGeneration != entry.session->core()->cacheGeneration()) {
+        if (!captured || !captureAvailableForSearch(*captured, connectionId, clientId, entry)) {
             complete(key, error("CAPTURE_NOT_AVAILABLE"));
             return;
         }
@@ -802,6 +829,13 @@ public:
             complete(key, ToolCodec::encodeFailure(Error{ErrorCode::InvalidArgument}));
             return;
         }
+        const auto& record = *captured;
+        if (record.scope == CaptureScope::Client
+            && (record.owner != pending->lease->context().principal.value()
+                || record.grantVersion != pending->lease->context().accessVersion)) {
+            complete(key, error("CAPTURE_NOT_AVAILABLE"));
+            return;
+        }
         if (!workers) {
             workers = std::make_unique<QThreadPool>();
             workers->setMaxThreadCount(1);
@@ -810,12 +844,12 @@ public:
         }
         const auto mailbox = searchMailbox;
         const auto cancelled = pending->cancelled;
-        const auto record = *captured;
-        workers->start(QRunnable::create([mailbox, cancelled, key, record, typed]() mutable {
+        const auto recordCopy = record;
+        workers->start(QRunnable::create([mailbox, cancelled, key, connectionId, clientId, recordCopy, typed]() mutable {
             NovaTerm::setCurrentThreadName("nvterm-mcp-srch");
             QElapsedTimer timer;
             timer.start();
-            const auto found = searchCapture(record, typed.query, typed.caseSensitive,
+            const auto found = searchCapture(recordCopy, typed.query, typed.caseSensitive,
                 searchScopeName(typed.scope), typed.maxMatches,
                 [cancelled, &timer] { return *cancelled || timer.elapsed() > 100; });
             if (*cancelled) {
@@ -826,7 +860,7 @@ public:
                 return;
             }
             auto* impl = mailbox->impl;
-            QMetaObject::invokeMethod(mailbox->receiver, [impl, cancelled, key, capture = typed.capture, record, found]() {
+            QMetaObject::invokeMethod(mailbox->receiver, [impl, cancelled, key, connectionId, clientId, capture = typed.capture, recordCopy, found]() {
                 if (*cancelled) {
                     return;
                 }
@@ -838,9 +872,16 @@ public:
                     impl->complete(key, ToolCodec::encodeFailure(capabilityError(*reason)));
                     return;
                 }
-                const auto current = impl->sessions.find(record.session);
-                if (!current || !current->session || current->epoch != record.epoch
-                    || current->session->core()->cacheGeneration() != record.cacheGeneration) {
+                const auto current = impl->sessions.find(recordCopy.session);
+                const auto live = impl->observation.captures().find(capture.str());
+                if (!current || !live
+                    || !impl->captureAvailableForSearch(*live, connectionId, clientId, *current)) {
+                    impl->complete(key, error("CAPTURE_NOT_AVAILABLE"));
+                    return;
+                }
+                if (live->scope == CaptureScope::Client
+                    && (live->owner != active->lease->context().principal.value()
+                        || live->grantVersion != active->lease->context().accessVersion)) {
                     impl->complete(key, error("CAPTURE_NOT_AVAILABLE"));
                     return;
                 }
@@ -848,7 +889,7 @@ public:
                     impl->complete(key, ToolCodec::encodeFailure(Error{ErrorCode::DeadlineExceeded}));
                     return;
                 }
-                impl->complete(key, success(encodeSearchContextPayload(capture, record, found)));
+                impl->complete(key, success(encodeSearchContextPayload(capture, recordCopy, found)));
             }, Qt::QueuedConnection);
         }));
     }

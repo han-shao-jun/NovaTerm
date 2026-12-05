@@ -71,38 +71,53 @@ enum class ElevationMode
     Shell,
 };
 
-struct TextAction
+/**
+ * @brief 一次终端输入批次中的单个动作。
+ *
+ * 使用显式 Kind 标签 + 平铺字段，调用侧统一走 switch，避免多层 std::visit。
+ */
+struct TerminalAction
 {
-    QString text;
-};
+    enum class Kind
+    {
+        Text,
+        Paste,
+        Key,
+        LineEnding,
+        Command,
+        Release,
+    };
 
-struct PasteAction
-{
-    QString text;
-};
+    Kind kind{Kind::Text};
+    QString text;                       ///< Text/Paste 正文、Key 键名或 Command 命令文本
+    std::vector<KeyModifier> modifiers; ///< 仅 Key 动作使用
 
-struct KeyAction
-{
-    QString key;
-    std::vector<KeyModifier> modifiers;
+    [[nodiscard]] static TerminalAction makeText(QString value)
+    {
+        return TerminalAction{Kind::Text, std::move(value), {}};
+    }
+    [[nodiscard]] static TerminalAction makePaste(QString value)
+    {
+        return TerminalAction{Kind::Paste, std::move(value), {}};
+    }
+    [[nodiscard]] static TerminalAction makeKey(QString key,
+                                                std::vector<KeyModifier> mods = {})
+    {
+        return TerminalAction{Kind::Key, std::move(key), std::move(mods)};
+    }
+    [[nodiscard]] static TerminalAction makeLineEnding()
+    {
+        return TerminalAction{Kind::LineEnding, {}, {}};
+    }
+    [[nodiscard]] static TerminalAction makeCommand(QString value)
+    {
+        return TerminalAction{Kind::Command, std::move(value), {}};
+    }
+    [[nodiscard]] static TerminalAction makeRelease()
+    {
+        return TerminalAction{Kind::Release, {}, {}};
+    }
 };
-
-struct LineEndingAction
-{
-};
-
-struct CommandAction
-{
-    QString command;
-};
-
-struct ReleaseAction
-{
-};
-
-/** @brief 一次输入批次中的单个动作；互斥字段不再并存。 */
-using TerminalAction = std::variant<TextAction, PasteAction, KeyAction,
-    LineEndingAction, CommandAction, ReleaseAction>;
 
 struct ListSessionsRequest
 {
@@ -178,13 +193,15 @@ using ToolRequest = std::variant<ListSessionsRequest, ReadContextRequest,
 [[nodiscard]] inline std::optional<SessionReference> sessionReference(
     const ToolRequest& request)
 {
-    return std::visit([](const auto& value) -> std::optional<SessionReference> {
-        using Type = std::decay_t<decltype(value)>;
-        if constexpr (std::is_same_v<Type, ListSessionsRequest>)
-            return std::nullopt;
-        else
-            return SessionReference{value.session, value.epoch};
-    }, request);
+    if (const auto* read = std::get_if<ReadContextRequest>(&request))
+        return SessionReference{read->session, read->epoch};
+    if (const auto* search = std::get_if<SearchContextRequest>(&request))
+        return SessionReference{search->session, search->epoch};
+    if (const auto* interact = std::get_if<InteractTerminalRequest>(&request))
+        return SessionReference{interact->session, interact->epoch};
+    if (const auto* elevation = std::get_if<RequestElevationRequest>(&request))
+        return SessionReference{elevation->session, elevation->epoch};
+    return std::nullopt;
 }
 
 } // namespace NovaTerm::Mcp

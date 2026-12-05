@@ -370,8 +370,8 @@ P8 的读取走 `TerminalSession::tryTerminalContext()` 与 Core 的 try-lock �
 输入判重由共享`ObservationState`除最近Replay外，保留固定10分钟的已受理ID，
 按client/session/epoch/grant/cacheGeneration隔离；control释放或后续输入不会遗忘旧ID。
 每作用域4096、全局16384条，满时拒绝新受理，不驱逐未过期记录；当前owner另留释放余量。
-`InputCapabilities`在副作用前预留，成功受理提交、失败回滚；弱引用回滚及QPointer存活检查
-覆盖同步回调销毁，serial阻止迟到外层覆盖较新事实。仍复用原Controller/Arbiter/Transport，
+`TerminalInteraction` 直接经 `CapabilityDispatcher` 准入并在副作用前预留，成功受理提交、失败回滚；弱引用回滚及 QPointer 存活检查
+覆盖同步回调销毁，serial 阻止迟到外层覆盖较新事实。仍复用原 Controller/Arbiter/Transport，
 不新增执行器。原失败及定向实机复验见[HTML记录](architecture/stages/P8_AI_MCP_Interface/B4_Test_Report.html#s15-fix-detail)。
 
 本机 sudo/su 凭据分开保存；UI 的异步凭据入口由专用工作线程拥有独立系统连接。
