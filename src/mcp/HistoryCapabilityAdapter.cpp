@@ -101,83 +101,179 @@ std::optional<Capabilities::AuthorizationSnapshot> HistoryCapabilityAdapter::sna
     return Capabilities::AuthorizationSnapshot{binding, version};
 }
 namespace {
-QJsonObject rejected(Capabilities::Rejection rejection) {
+QJsonObject rejected(Capabilities::Rejection rejection)
+{
     return ToolCodec::encodeFailure(capabilityError(rejection));
 }
 }
-void HistoryCapabilityAdapter::call(const HistoryToolRequest& request, const Capabilities::InvocationContext& invocation,
-    std::shared_ptr<std::atomic<bool>> cancelled, std::function<void(QJsonObject)> done) {
-    if (!_impl->ports) { done(failure("APP_UNAVAILABLE", "History domain is not connected.")); return; }
+
+void HistoryCapabilityAdapter::call(const HistoryToolRequest& request,
+                                    const Capabilities::InvocationContext& invocation,
+                                    std::shared_ptr<std::atomic<bool>> cancelled,
+                                    std::function<void(QJsonObject)> done)
+{
+    if (!_impl->ports) {
+        done(failure("APP_UNAVAILABLE", "History domain is not connected."));
+        return;
+    }
     const auto context = _impl->resources->context(invocation.principal.value());
     const QPointer<HistoryCapabilityAdapter> self(this);
+
     if (const auto* list = std::get_if<ListCapturesRequest>(&request)) {
-        Resources::CaptureListQuery query; query.limit = (std::min)(list->limit, 40);
+        Resources::CaptureListQuery query;
+        query.limit = (std::min)(list->limit, 40);
         if (!list->cursor.isEmpty()) {
             const auto claims = verifyToken(list->cursor, _impl->cursorKey);
-            if (!claims || claims->value("principal") != context.principalId || claims->value("epoch") != QString::number(context.tokenEpoch)
-                || claims->value("expires").toDouble() <= _impl->clock.elapsed()) { done(failure("CURSOR_STALE", "Capture list cursor is stale.")); return; }
-            query.after = claims->value("after").toString(); query.digest = claims->value("digest").toString();
-        }
-        _impl->ports->list.invoke(query, invocation, [self, context, done = std::move(done)](auto result) mutable {
-            if (!self) return;
-            if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) { done(rejected(*rejection)); return; }
-            const auto& page = std::get<Resources::CaptureListPage>(result);
-            if (!page.error.isEmpty()) { done(failure(page.error, page.error)); return; }
-            QJsonArray rows;
-            for (const auto& row : page.captures) rows.append(QJsonObject{{"captureId", row.id.text()}, {"createdAtMs", QString::number(row.createdMs)},
-                {"active", row.active}, {"highWaterRecordId", QString::number(row.highWater)},
-                {"sourceCompleteness", completeness(row.integrity)}});
-            QString cursor;
-            if (!page.nextAfter.isEmpty()) cursor = signToken({{"principal", context.principalId}, {"epoch", QString::number(context.tokenEpoch)},
-                {"digest", page.digest}, {"after", page.nextAfter}, {"expires", double(self->_impl->clock.elapsed() + 60000)}}, self->_impl->cursorKey);
-            done(boundedSuccess({{"captures", rows}, {"nextCursor", nullable(cursor)}}));
-        }); return;
-    }
-    if (const auto* read = std::get_if<ReadHistoryRequest>(&request)) {
-        R::HistoryReadRequest query; query.captureId = {QUuid(read->capture.str())}; query.cursor = read->cursor;
-        query.maxResponseBytes = 24000; query.maxPayloadBytes = read->maxBytes; query.cancelled = std::move(cancelled);
-        _impl->ports->read.invoke(query, invocation, [self, done = std::move(done)](auto result) mutable {
-            if (!self) return;
-            if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) { done(rejected(*rejection)); return; }
-            const auto& page = std::get<R::HistoryReadPage>(result);
-            if (!page.error.isEmpty()) { done(failure(page.error, page.error)); return; }
-            QJsonArray records;
-            for (const auto& fragment : page.records) {
-                const auto& r = fragment.record;
-                records.append(QJsonObject{{"recordId", QString::number(r.recordId)}, {"lastRecordId", QString::number(r.lastRecordId)},
-                    {"byteOffset", double(fragment.byteOffset)}, {"byteCount", double(r.payload.size())},
-                    {"base64", QString::fromLatin1(r.payload.toBase64())}, {"kind", r.kind == R::RecordKind::Payload ? "payload" : r.kind == R::RecordKind::Gap ? "gap" : "boundary"},
-                    {"reason", r.reason}, {"wallTimestampMs", QString::number(r.wallTimestampMs)},
-                    {"lostByteCount", r.lostByteCount ? QJsonValue(QString::number(*r.lostByteCount)) : QJsonValue(QJsonValue::Null)},
-                    {"lostRecordCount", r.lostRecordCount ? QJsonValue(QString::number(*r.lostRecordCount)) : QJsonValue(QJsonValue::Null)}});
+            if (!claims
+                || claims->value("principal") != context.principalId
+                || claims->value("epoch") != QString::number(context.tokenEpoch)
+                || claims->value("expires").toDouble() <= _impl->clock.elapsed()) {
+                done(failure("CURSOR_STALE", "Capture list cursor is stale."));
+                return;
             }
-            done(boundedSuccess({{"records", records}, {"byteCount", double(page.byteCount)}, {"highWaterRecordId", QString::number(page.highWaterRecordId)},
-                {"sourceCompleteness", completeness(page.sourceCompleteness)}, {"truncated", page.truncated}, {"nextCursor", nullable(page.nextCursor)}}));
-
-        }); return;
+            query.after = claims->value("after").toString();
+            query.digest = claims->value("digest").toString();
+        }
+        _impl->ports->list.invoke(query, invocation,
+            [self, context, done = std::move(done)](auto result) mutable {
+                if (!self)
+                    return;
+                if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) {
+                    done(rejected(*rejection));
+                    return;
+                }
+                const auto& page = std::get<Resources::CaptureListPage>(result);
+                if (!page.error.isEmpty()) {
+                    done(failure(page.error, page.error));
+                    return;
+                }
+                QJsonArray rows;
+                for (const auto& row : page.captures) {
+                    rows.append(QJsonObject{
+                        {"captureId", row.id.text()},
+                        {"createdAtMs", QString::number(row.createdMs)},
+                        {"active", row.active},
+                        {"highWaterRecordId", QString::number(row.highWater)},
+                        {"sourceCompleteness", completeness(row.integrity)}
+                    });
+                }
+                QString cursor;
+                if (!page.nextAfter.isEmpty()) {
+                    cursor = signToken({
+                        {"principal", context.principalId},
+                        {"epoch", QString::number(context.tokenEpoch)},
+                        {"digest", page.digest},
+                        {"after", page.nextAfter},
+                        {"expires", double(self->_impl->clock.elapsed() + 60000)}
+                    }, self->_impl->cursorKey);
+                }
+                done(boundedSuccess({{"captures", rows}, {"nextCursor", nullable(cursor)}}));
+            });
+        return;
     }
+
+    if (const auto* read = std::get_if<ReadHistoryRequest>(&request)) {
+        R::HistoryReadRequest query;
+        query.captureId = {QUuid(read->capture.str())};
+        query.cursor = read->cursor;
+        query.maxResponseBytes = 24000;
+        query.maxPayloadBytes = read->maxBytes;
+        query.cancelled = std::move(cancelled);
+        _impl->ports->read.invoke(query, invocation,
+            [self, done = std::move(done)](auto result) mutable {
+                if (!self)
+                    return;
+                if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) {
+                    done(rejected(*rejection));
+                    return;
+                }
+                const auto& page = std::get<R::HistoryReadPage>(result);
+                if (!page.error.isEmpty()) {
+                    done(failure(page.error, page.error));
+                    return;
+                }
+                QJsonArray records;
+                for (const auto& fragment : page.records) {
+                    const auto& r = fragment.record;
+                    const char* kindName = r.kind == R::RecordKind::Payload ? "payload"
+                        : r.kind == R::RecordKind::Gap ? "gap" : "boundary";
+                    records.append(QJsonObject{
+                        {"recordId", QString::number(r.recordId)},
+                        {"lastRecordId", QString::number(r.lastRecordId)},
+                        {"byteOffset", double(fragment.byteOffset)},
+                        {"byteCount", double(r.payload.size())},
+                        {"base64", QString::fromLatin1(r.payload.toBase64())},
+                        {"kind", kindName},
+                        {"reason", r.reason},
+                        {"wallTimestampMs", QString::number(r.wallTimestampMs)},
+                        {"lostByteCount", r.lostByteCount
+                            ? QJsonValue(QString::number(*r.lostByteCount))
+                            : QJsonValue(QJsonValue::Null)},
+                        {"lostRecordCount", r.lostRecordCount
+                            ? QJsonValue(QString::number(*r.lostRecordCount))
+                            : QJsonValue(QJsonValue::Null)}
+                    });
+                }
+                done(boundedSuccess({
+                    {"records", records},
+                    {"byteCount", double(page.byteCount)},
+                    {"highWaterRecordId", QString::number(page.highWaterRecordId)},
+                    {"sourceCompleteness", completeness(page.sourceCompleteness)},
+                    {"truncated", page.truncated},
+                    {"nextCursor", nullable(page.nextCursor)}
+                }));
+            });
+        return;
+    }
+
     const auto& search = std::get<SearchHistoryRequest>(request);
-    R::HistorySearchRequest query; query.captureId = {QUuid(search.capture.str())}; query.cursor = search.cursor; query.query = search.query;
+    R::HistorySearchRequest query;
+    query.captureId = {QUuid(search.capture.str())};
+    query.cursor = search.cursor;
+    query.query = search.query;
     query.mode = search.rawBytes ? R::HistorySearchMode::RawBytes : R::HistorySearchMode::Text;
-    query.maxMatches = (std::min)(search.maxMatches, 16); query.maxResponseBytes = 16000; query.cancelled = std::move(cancelled);
-    _impl->ports->search.invoke(query, invocation, [self, done = std::move(done)](auto result) mutable {
-        if (!self) return;
-        if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) { done(rejected(*rejection)); return; }
-        const auto& value = std::get<Resources::EvidenceSearchPage>(result); const auto& page = value.page; const auto& evidence = value.evidence;
-        if (!page.error.isEmpty()) { done(failure(page.error, page.error)); return; }
-            QJsonArray hits, gaps;
+    query.maxMatches = (std::min)(search.maxMatches, 16);
+    query.maxResponseBytes = 16000;
+    query.cancelled = std::move(cancelled);
+    _impl->ports->search.invoke(query, invocation,
+        [self, done = std::move(done)](auto result) mutable {
+            if (!self)
+                return;
+            if (const auto* rejection = std::get_if<Capabilities::Rejection>(&result)) {
+                done(rejected(*rejection));
+                return;
+            }
+            const auto& value = std::get<Resources::EvidenceSearchPage>(result);
+            const auto& page = value.page;
+            const auto& evidence = value.evidence;
+            if (!page.error.isEmpty()) {
+                done(failure(page.error, page.error));
+                return;
+            }
+            QJsonArray hits;
+            QJsonArray gaps;
             for (const auto& hit : page.hits) {
-                QJsonArray ranges; for (const auto& part : hit.ranges) ranges.append(rawRange(part));
+                QJsonArray ranges;
+                for (const auto& part : hit.ranges)
+                    ranges.append(rawRange(part));
                 hits.append(QJsonObject{{"ranges", ranges}, {"evidenceId", evidence.evidenceId}});
             }
-            for (const auto& part : page.projectionGaps) gaps.append(rawRange(part));
-            auto payload = boundedSuccess({{"matches", hits}, {"nextCursor", nullable(page.nextCursor)}, {"complete", page.complete},
-                {"highWaterRecordId", QString::number(page.highWaterRecordId)}, {"sourceCompleteness", completeness(page.sourceCompleteness)},
-                {"projectionVersion", page.projectionVersion}, {"projectionGaps", gaps}, {"reason", nullable(page.reason)},
-                {"evidencePersistence", "memory"}, {"evidenceExpiresAt", evidence.expiresAt.toString(Qt::ISODateWithMs)},
-                {"evidenceHash", QString::fromLatin1(evidence.contentHash)}});
+            for (const auto& part : page.projectionGaps)
+                gaps.append(rawRange(part));
+            auto payload = boundedSuccess({
+                {"matches", hits},
+                {"nextCursor", nullable(page.nextCursor)},
+                {"complete", page.complete},
+                {"highWaterRecordId", QString::number(page.highWaterRecordId)},
+                {"sourceCompleteness", completeness(page.sourceCompleteness)},
+                {"projectionVersion", page.projectionVersion},
+                {"projectionGaps", gaps},
+                {"reason", nullable(page.reason)},
+                {"evidencePersistence", "memory"},
+                {"evidenceExpiresAt", evidence.expiresAt.toString(Qt::ISODateWithMs)},
+                {"evidenceHash", QString::fromLatin1(evidence.contentHash)}
+            });
             done(std::move(payload));
-
-    });
+        });
 }
 }
