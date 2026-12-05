@@ -3,49 +3,73 @@
 #include <QDataStream>
 #include <QSet>
 #include <QStringList>
+#include <optional>
 namespace NovaTerm::Mcp {
 namespace {
-bool validText(const QString& text)
+// 单遍 UTF-16 扫描：同时检查空字符、孤立代理项与 UTF-8 字节长度，避免临时 toUtf8() 堆分配。
+std::optional<qsizetype> validTextUtf8Bytes(const QString& text, qsizetype maxBytes)
 {
-    if (text.size() > Budget::MaxTerminalActionTextBytes || text.contains(QChar::Null)) return false;
+    if (text.size() > maxBytes)
+        return std::nullopt;
+    qsizetype utf8Bytes = 0;
     for (qsizetype i = 0; i < text.size(); ++i) {
-        if (text[i].isHighSurrogate()) {
-            if (++i >= text.size() || !text[i].isLowSurrogate()) return false;
-        } else if (text[i].isLowSurrogate()) return false;
+        const char16_t unit = text[i].unicode();
+        if (unit == 0)
+            return std::nullopt;
+        if (QChar::isHighSurrogate(unit)) {
+            if (++i >= text.size() || !text[i].isLowSurrogate())
+                return std::nullopt;
+            utf8Bytes += 4;
+        } else if (QChar::isLowSurrogate(unit)) {
+            return std::nullopt;
+        } else if (unit <= 0x7Fu) {
+            utf8Bytes += 1;
+        } else if (unit <= 0x7FFu) {
+            utf8Bytes += 2;
+        } else {
+            utf8Bytes += 3;
+        }
+        if (utf8Bytes > maxBytes)
+            return std::nullopt;
     }
-    return text.toUtf8().size() <= Budget::MaxTerminalActionTextBytes;
+    return utf8Bytes;
 }
+
 bool controls(const QString& text)
 {
-    for (const auto character : text) if (character.unicode() < 32 || character.unicode() == 127) return true;
+    for (const auto character : text) {
+        if (character.unicode() < 32 || character.unicode() == 127)
+            return true;
+    }
     return false;
 }
+
 bool validKey(const QString& key)
 {
     static const QStringList named{"Enter", "Tab", "Backspace", "Escape", "Up", "Down", "Left", "Right",
         "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"};
-    if (named.contains(key)) return true;
+    if (named.contains(key))
+        return true;
     const auto scalars = key.toUcs4();
     return scalars.size() == 1 && QChar::isPrint(scalars.front());
 }
+
 QString validateTextAction(const QString& text, bool disallowControls, bool requireNonEmpty,
     qsizetype& totalBytes)
 {
-    if (!validText(text) || (requireNonEmpty && text.isEmpty())) {
+    const auto utf8Bytes = validTextUtf8Bytes(text, Budget::MaxTerminalActionTextBytes);
+    if (!utf8Bytes || (requireNonEmpty && text.isEmpty()))
         return QStringLiteral("Invalid argument: actions");
-    }
-    if (disallowControls && controls(text)) {
+    if (disallowControls && controls(text))
         return QStringLiteral("text and command cannot contain C0 or DEL characters.");
-    }
-    totalBytes += text.toUtf8().size();
+    totalBytes += *utf8Bytes;
     return {};
 }
 
-QString validateKeyAction(const KeyAction& value)
+QString validateKeyAction(const TerminalAction& value)
 {
-    if (!validText(value.key) || value.key.toUtf8().size() > 16 || !validKey(value.key)) {
+    if (!validTextUtf8Bytes(value.text, 16) || !validKey(value.text))
         return QStringLiteral("Invalid terminal key.");
-    }
     QSet<int> modifiers;
     for (const auto modifier : value.modifiers) {
         const int number = static_cast<int>(modifier);
@@ -62,31 +86,38 @@ QString validateKeyAction(const KeyAction& value)
 
 QString validateTerminalActions(const std::vector<TerminalAction>& actions)
 {
-    if (actions.empty() || actions.size() > static_cast<size_t>(Budget::MaxTerminalActions)) {
+    if (actions.empty() || actions.size() > static_cast<size_t>(Budget::MaxTerminalActions))
         return QStringLiteral("Invalid argument: actions");
-    }
     qsizetype totalBytes = 0;
     for (const auto& action : actions) {
         QString error;
-        if (const auto* text = std::get_if<TextAction>(&action)) {
-            error = validateTextAction(text->text, /*disallowControls=*/true, /*requireNonEmpty=*/false, totalBytes);
-        } else if (const auto* paste = std::get_if<PasteAction>(&action)) {
-            error = validateTextAction(paste->text, /*disallowControls=*/false, /*requireNonEmpty=*/false, totalBytes);
-        } else if (const auto* command = std::get_if<CommandAction>(&action)) {
-            error = validateTextAction(command->command, /*disallowControls=*/true, /*requireNonEmpty=*/true, totalBytes);
-            if (error.isEmpty() && actions.size() != 1) {
+        switch (action.kind) {
+        case TerminalActionKind::Text:
+            error = validateTextAction(action.text, /*disallowControls=*/true, /*requireNonEmpty=*/false, totalBytes);
+            break;
+        case TerminalActionKind::Paste:
+            error = validateTextAction(action.text, /*disallowControls=*/false, /*requireNonEmpty=*/false, totalBytes);
+            break;
+        case TerminalActionKind::Command:
+            error = validateTextAction(action.text, /*disallowControls=*/true, /*requireNonEmpty=*/true, totalBytes);
+            if (error.isEmpty() && actions.size() != 1)
                 error = QStringLiteral("command and release must be the only action.");
-            }
-        } else if (const auto* key = std::get_if<KeyAction>(&action)) {
-            error = validateKeyAction(*key);
-        } else if (std::holds_alternative<ReleaseAction>(action)) {
-            if (actions.size() != 1) {
+            break;
+        case TerminalActionKind::Key:
+            error = validateKeyAction(action);
+            break;
+        case TerminalActionKind::LineEnding:
+            break;
+        case TerminalActionKind::Release:
+            if (actions.size() != 1)
                 error = QStringLiteral("command and release must be the only action.");
-            }
+            break;
+        default:
+            error = QStringLiteral("Invalid argument: actions");
+            break;
         }
-        if (!error.isEmpty()) {
+        if (!error.isEmpty())
             return error;
-        }
     }
     return totalBytes > Budget::MaxTerminalActionTextBytes
         ? QStringLiteral("Combined action text exceeds 16 KiB.")
@@ -96,10 +127,13 @@ QString validateTerminalActions(const std::vector<TerminalAction>& actions)
 QString validateRelaxedTerminalActions(const std::vector<TerminalAction>& actions, bool replying)
 {
     if (!replying) {
-        if (actions.size() == 1 && std::holds_alternative<CommandAction>(actions.front())) return {};
-        if (actions.size() == 2 && std::holds_alternative<LineEndingAction>(actions.back())) {
-            if (const auto* text = std::get_if<TextAction>(&actions.front()); text && !text->text.isEmpty())
-                return {};
+        if (actions.size() == 1 && actions.front().kind == TerminalActionKind::Command)
+            return {};
+        if (actions.size() == 2
+            && actions.front().kind == TerminalActionKind::Text
+            && !actions.front().text.isEmpty()
+            && actions.back().kind == TerminalActionKind::LineEnding) {
+            return {};
         }
     }
     return "relaxedAdmission requires one command or one text action followed by line_ending and cannot reply to running input.";
@@ -109,18 +143,22 @@ void appendTerminalActionsForHash(QDataStream& stream, const std::vector<Termina
 {
     stream << quint32(actions.size());
     for (const auto& action : actions) {
-        stream << quint8(action.index());
-        if (const auto* text = std::get_if<TextAction>(&action)) {
-            stream << text->text;
-        } else if (const auto* paste = std::get_if<PasteAction>(&action)) {
-            stream << paste->text;
-        } else if (const auto* command = std::get_if<CommandAction>(&action)) {
-            stream << command->command;
-        } else if (const auto* key = std::get_if<KeyAction>(&action)) {
-            stream << key->key << quint32(key->modifiers.size());
-            for (const auto modifier : key->modifiers) {
+        stream << quint8(action.kind);
+        switch (action.kind) {
+        case TerminalActionKind::Text:
+        case TerminalActionKind::Paste:
+        case TerminalActionKind::Command:
+            stream << action.text;
+            break;
+        case TerminalActionKind::Key:
+            stream << action.text << quint32(action.modifiers.size());
+            for (const auto modifier : action.modifiers)
                 stream << quint8(modifier);
-            }
+            break;
+        case TerminalActionKind::LineEnding:
+        case TerminalActionKind::Release:
+        default:
+            break;
         }
     }
 }

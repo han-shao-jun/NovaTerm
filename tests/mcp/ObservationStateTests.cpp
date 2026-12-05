@@ -43,7 +43,7 @@ void ObservationStateTests::queuedAdmissionChecksCurrentClockAndBinding()
     const ClientId client{"c"}; const auto claims = state.inputClaims(client, facts);
     InteractTerminalRequest request; request.session = facts.session.session;
     request.epoch = facts.session.epoch; request.operation = OperationId{"queued"};
-    request.actions = {TextAction{"one"}};
+    request.actions = {TerminalAction::makeText("one")};
     RequestScheduler scheduler{{1, 4}};
     QCOMPARE(scheduler.enqueue("peer", "long-read", [] {}), RequestScheduler::Admission::Accepted);
     auto active = scheduler.takeReady(); QCOMPARE(active.size(), size_t(1)); active.front().run();
@@ -68,7 +68,7 @@ void ObservationStateTests::queuedAdmissionChecksCurrentClockAndBinding()
         QCOMPARE(writes, 1); QVERIFY(!error);
         now = claims.expires + 1;
         QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, request, claims, facts)), InputAdmission::Replay);
-        request.actions = {TextAction{"changed"}};
+        request.actions = {TerminalAction::makeText("changed")};
         QCOMPARE(errorIfAny(state.prepareInput(client, request, claims, facts))->code, ErrorCode::InputSequenceConflict);
     } else {
         QCOMPARE(writes, 0); QVERIFY(error);
@@ -133,12 +133,12 @@ void ObservationStateTests::inputReplayAndGenerations()
     facts.grant = ClientAccessVersion{2}; facts.control = 3;
     InteractTerminalRequest request;
     request.session = facts.session.session; request.epoch = facts.session.epoch;
-    request.operation = OperationId{"op"}; request.actions = {TextAction{"text"}};
+    request.operation = OperationId{"op"}; request.actions = {TerminalAction::makeText("text")};
     const auto claims = state.inputClaims(client, facts);
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, request, claims, facts)), InputAdmission::Submit);
     state.inputAccepted(client, request, facts);
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, request, claims, facts)), InputAdmission::Replay);
-    request.actions = {TextAction{"different"}};
+    request.actions = {TerminalAction::makeText("different")};
     QCOMPARE(errorIfAny(state.prepareInput(client, request, claims, facts))->code, ErrorCode::InputSequenceConflict);
     request.operation = OperationId{"new"};
     QCOMPARE(errorIfAny(state.prepareInput(client, request, claims, facts))->code, ErrorCode::InputAlreadySubmitted);
@@ -157,7 +157,7 @@ void ObservationStateTests::releaseRequiresCurrentOwner()
     facts.owner = owner;
     InteractTerminalRequest request;
     request.session = facts.session.session; request.epoch = facts.session.epoch;
-    request.operation = OperationId{"release"}; request.actions = {ReleaseAction{}};
+    request.operation = OperationId{"release"}; request.actions = {TerminalAction::makeRelease()};
     const auto claims = state.inputClaims(client, facts);
     const auto rejected = state.prepareInput(client, request, claims, facts);
     QVERIFY(isError(rejected));
@@ -170,10 +170,10 @@ void ObservationStateTests::historyHasFixedExpiryAndKeepsBindingIsolation()
     const ClientId client{"c"};
     TerminalControlFacts facts; facts.session = {SessionId{"s"}, Epoch{"e"}};
     InteractTerminalRequest a; a.session = facts.session.session; a.epoch = facts.session.epoch;
-    a.operation = OperationId{"a"}; a.actions = {TextAction{"one"}};
+    a.operation = OperationId{"a"}; a.actions = {TerminalAction::makeText("one")};
     state.inputAccepted(client, a, facts);
     now = 10;
-    auto b = a; b.operation = OperationId{"b"}; b.actions = {TextAction{"two"}};
+    auto b = a; b.operation = OperationId{"b"}; b.actions = {TerminalAction::makeText("two")};
     state.inputAccepted(client, b, facts);
     now = Budget::TerminalInputRecordRetention.count() - 1;
     QCOMPARE(errorIfAny(state.prepareInput(client, a, state.inputClaims(client, facts), facts))->code,
@@ -212,9 +212,9 @@ void ObservationStateTests::lateAcceptanceCannotReplaceNewerOperationFacts()
     const ClientId client{"c"}; TerminalControlFacts facts;
     facts.session = {SessionId{"s"}, Epoch{"e"}}; facts.owner = client;
     InteractTerminalRequest first; first.session = facts.session.session; first.epoch = facts.session.epoch;
-    first.operation = OperationId{"first"}; first.actions = {TextAction{"x"}};
+    first.operation = OperationId{"first"}; first.actions = {TerminalAction::makeText("x")};
     auto outer = state.reserveInput(client, first, facts); QVERIFY(!isError(outer));
-    auto release = first; release.operation = OperationId{"release"}; release.actions = {ReleaseAction{}};
+    auto release = first; release.operation = OperationId{"release"}; release.actions = {TerminalAction::makeRelease()};
     auto inner = state.reserveInput(client, release, facts); QVERIFY(!isError(inner));
     QVERIFY(std::get<ObservationState::InputReservation>(inner).commit());
     ++facts.control; facts.owner = ClientId{}; state.inputAccepted(client, release, facts);
@@ -230,7 +230,7 @@ void ObservationStateTests::reservationsRollbackAndRespectCapacity()
     const ClientId client{"c"}; TerminalControlFacts facts;
     facts.session = {SessionId{"s"}, Epoch{"e"}}; facts.owner = client;
     InteractTerminalRequest input; input.session = facts.session.session; input.epoch = facts.session.epoch;
-    input.operation = OperationId{"pending"}; input.actions = {TextAction{"x"}};
+    input.operation = OperationId{"pending"}; input.actions = {TerminalAction::makeText("x")};
     auto pending = state.reserveInput(client, input, facts); QVERIFY(!isError(pending));
     QCOMPARE(errorIfAny(state.prepareInput(client, input, state.inputClaims(client, facts), facts))->code,
         ErrorCode::InputBusy);
@@ -247,7 +247,7 @@ void ObservationStateTests::reservationsRollbackAndRespectCapacity()
     QCOMPARE(errorIfAny(state.prepareInput(client, extra, state.inputClaims(client, facts), facts))->code, ErrorCode::Busy);
     input.operation = OperationId{"0"};
     QCOMPARE(errorIfAny(state.prepareInput(client, input, state.inputClaims(client, facts), facts))->code, ErrorCode::InputSequenceConflict);
-    auto release = extra; release.actions = {ReleaseAction{}};
+    auto release = extra; release.actions = {TerminalAction::makeRelease()};
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, release, state.inputClaims(client, facts), facts)), InputAdmission::Release);
     auto reserved = state.reserveInput(client, release, facts); QVERIFY(!isError(reserved));
     QVERIFY(std::get<ObservationState::InputReservation>(reserved).commit());
@@ -270,7 +270,7 @@ void ObservationStateTests::globalHistoryCannotEvictLiveIdentities()
 {
     ObservationState state{[] { return qint64(0); }};
     const ClientId client{"c"}; TerminalControlFacts facts;
-    InteractTerminalRequest input; input.actions = {TextAction{"x"}};
+    InteractTerminalRequest input; input.actions = {TerminalAction::makeText("x")};
     for (int i = 0; i < Budget::MaxTerminalInputRecords; ++i) {
         facts.session = {SessionId{QString::number(i / Budget::MaxTerminalInputRecordsPerScope)}, Epoch{"e"}};
         input.session = facts.session.session; input.epoch = facts.session.epoch;
@@ -378,7 +378,7 @@ void ObservationStateTests::cacheGenerationInvalidatesInputReplayCursorCaptureAn
     facts.cacheGeneration = 7;
     InteractTerminalRequest input;
     input.session = facts.session.session; input.epoch = facts.session.epoch;
-    input.operation = OperationId{"op"}; input.actions = {TextAction{"x"}};
+    input.operation = OperationId{"op"}; input.actions = {TerminalAction::makeText("x")};
     const auto claims = state.inputClaims(client, facts);
     state.inputAccepted(client, input, facts);
     QCOMPARE(std::get<InputAdmission>(state.prepareInput(client, input, claims, facts)), InputAdmission::Replay);

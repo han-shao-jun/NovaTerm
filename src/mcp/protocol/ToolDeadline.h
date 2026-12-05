@@ -38,7 +38,7 @@ inline std::chrono::milliseconds waitOf(std::optional<std::chrono::milliseconds>
 inline std::chrono::milliseconds interactWait(const InteractTerminalRequest& request)
 {
     const auto command = request.actions.empty()
-        || std::holds_alternative<CommandAction>(request.actions.front());
+        || request.actions.front().kind == TerminalActionKind::Command;
     const auto fallback = command ? std::chrono::milliseconds{Budget::MaxTerminalWaitMs}
                                   : Budget::InteractDefaultWait;
     return waitOf(request.wait, fallback);
@@ -47,7 +47,7 @@ inline std::chrono::milliseconds interactWait(const InteractTerminalRequest& req
 inline bool releasesFirst(const InteractTerminalRequest& request)
 {
     return !request.actions.empty()
-        && std::holds_alternative<ReleaseAction>(request.actions.front());
+        && request.actions.front().kind == TerminalActionKind::Release;
 }
 
 } // namespace DeadlineDetail

@@ -29,7 +29,7 @@ bool commandAction(const ToolRequest& request)
 {
     if (const auto* value = std::get_if<InteractTerminalRequest>(&request))
         return !value->actions.empty()
-            && std::holds_alternative<CommandAction>(value->actions.front());
+            && value->actions.front().kind == TerminalActionKind::Command;
     return false;
 }
 
@@ -733,36 +733,47 @@ public:
         for (const auto& action : actions) {
             NovaTerm::TerminalInputAction input;
             bool command = false;
-            std::visit([&](const auto& value) {
-                using Type = std::decay_t<decltype(value)>;
-                if constexpr (std::is_same_v<Type, TextAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Text;
-                    input.text = value.text.toUtf8().toStdString();
-                } else if constexpr (std::is_same_v<Type, PasteAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Paste;
-                    input.text = value.text.toUtf8().toStdString();
-                } else if constexpr (std::is_same_v<Type, CommandAction>) {
-                    command = true;
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Text;
-                    input.text = value.command.toUtf8().toStdString();
-                } else if constexpr (std::is_same_v<Type, LineEndingAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Bytes;
-                    input.text = ending.toStdString();
-                } else if constexpr (std::is_same_v<Type, KeyAction>) {
-                    input.kind = NovaTerm::TerminalInputAction::Kind::Key;
-                    const auto index = keys.indexOf(value.key);
-                    if (index > 0) input.key = static_cast<NovaTerm::InputKey>(index);
-                    else input.text = value.key.toUtf8().toStdString();
-                    for (const auto modifier : value.modifiers)
-                        input.modifiers |= modifier == KeyModifier::Ctrl ? 4U
-                            : modifier == KeyModifier::Alt ? 2U : 1U;
+            switch (action.kind) {
+            case TerminalActionKind::Text:
+                input.kind = NovaTerm::TerminalInputAction::Kind::Text;
+                input.text = action.text.toUtf8().toStdString();
+                break;
+            case TerminalActionKind::Paste:
+                input.kind = NovaTerm::TerminalInputAction::Kind::Paste;
+                input.text = action.text.toUtf8().toStdString();
+                break;
+            case TerminalActionKind::Command:
+                command = true;
+                input.kind = NovaTerm::TerminalInputAction::Kind::Text;
+                input.text = action.text.toUtf8().toStdString();
+                break;
+            case TerminalActionKind::LineEnding:
+                input.kind = NovaTerm::TerminalInputAction::Kind::Bytes;
+                input.text = ending.toStdString();
+                break;
+            case TerminalActionKind::Key: {
+                input.kind = NovaTerm::TerminalInputAction::Kind::Key;
+                const auto index = keys.indexOf(action.text);
+                if (index > 0)
+                    input.key = static_cast<NovaTerm::InputKey>(index);
+                else
+                    input.text = action.text.toUtf8().toStdString();
+                for (const auto modifier : action.modifiers) {
+                    input.modifiers |= modifier == KeyModifier::Ctrl ? 4U
+                        : modifier == KeyModifier::Alt ? 2U : 1U;
                 }
-            }, action);
+                break;
+            }
+            case TerminalActionKind::Release:
+            default:
+                break;
+            }
             result.push_back(std::move(input));
             if (command) {
                 NovaTerm::TerminalInputAction enter;
                 enter.kind = NovaTerm::TerminalInputAction::Kind::Bytes;
-                enter.text = ending.toStdString(); result.push_back(std::move(enter));
+                enter.text = ending.toStdString();
+                result.push_back(std::move(enter));
             }
         }
         return result;

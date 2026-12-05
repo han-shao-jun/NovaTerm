@@ -86,7 +86,7 @@ struct Fixture {
     StartTerminalTaskRequest start(const QString& text = "work") {
         const auto e = entry();
         return {NovaTerm::Mcp::SessionId{e.id}, Epoch{e.epoch}, observe().value("inputToken").toString(),
-            OperationId{newId()}, {TextAction{text}, LineEndingAction{}}, std::chrono::milliseconds(600000)};
+            OperationId{newId()}, {TerminalAction::makeText(text), TerminalAction::makeLineEnding()}, std::chrono::milliseconds(600000)};
     }
     QJsonObject call(const TerminalTaskRequest& request) {
         QJsonObject result; const auto key = newId();
@@ -130,12 +130,12 @@ private slots:
             }
         });
         InteractTerminalRequest input{NovaTerm::Mcp::SessionId{e.id}, Epoch{e.epoch}, {}, OperationId{newId()},
-            {TextAction{"first"}, LineEndingAction{}}, std::chrono::milliseconds(0), {}, {}, {}, false};
+            {TerminalAction::makeText("first"), TerminalAction::makeLineEnding()}, std::chrono::milliseconds(0), {}, {}, {}, false};
 
         revokeAt = RevokeAt::Acquire;
         const auto revokedOnAcquire = f.interact(input);
         QVERIFY2(!revokedOnAcquire.value("ok").toBool(), qPrintable(QJsonDocument(revokedOnAcquire).toJson()));
-        QVERIFY(f.authorizationAllowed == false);
+        QVERIFY2(f.authorizationAllowed == false, qPrintable(QJsonDocument(revokedOnAcquire).toJson(QJsonDocument::Compact)));
         QVERIFY(controller->owner().isEmpty());
         QTest::qWait(50);
         QVERIFY(f.transport.written.isEmpty());
@@ -145,17 +145,17 @@ private slots:
         QTRY_COMPARE(f.transport.written, QByteArray("first\r"));
 
         input.operation = OperationId{newId()};
-        input.actions = {TextAction{"second"}, LineEndingAction{}};
+        input.actions = {TerminalAction::makeText("second"), TerminalAction::makeLineEnding()};
         revokeAt = RevokeAt::Submit;
         const auto revokedOnSubmit = f.interact(input);
         QVERIFY2(!revokedOnSubmit.value("ok").toBool(), qPrintable(QJsonDocument(revokedOnSubmit).toJson()));
-        QVERIFY(f.authorizationAllowed == false);
+        QVERIFY2(f.authorizationAllowed == false, qPrintable(QJsonDocument(revokedOnSubmit).toJson(QJsonDocument::Compact)));
         QTRY_COMPARE(f.transport.written, QByteArray("first\rsecond\r"));
         f.authorizationAllowed = true;
         // 同一内容重试按已受理 ID 重放，不再写入；改变内容复用该 ID 则冲突。
         const auto replayed = f.interact(input);
         QVERIFY2(replayed.value("ok").toBool(), qPrintable(QJsonDocument(replayed).toJson()));
-        input.actions = {TextAction{"changed"}};
+        input.actions = {TerminalAction::makeText("changed")};
         QCOMPARE(f.interact(input).value("error").toObject().value("code").toString(),
                  QString("INPUT_SEQUENCE_CONFLICT"));
         QTest::qWait(50);
@@ -201,7 +201,7 @@ private slots:
         const auto oldToken = f.observe().value("inputToken").toString();
         f.inputNow += 600000; // Approval delay precedes receipt; no client token in the new request.
         InteractTerminalRequest input{NovaTerm::Mcp::SessionId{e.id}, Epoch{e.epoch}, {}, OperationId{newId()},
-            {TextAction{"direct"}, LineEndingAction{}}, std::chrono::milliseconds(0), {}, {}, {}, false};
+            {TerminalAction::makeText("direct"), TerminalAction::makeLineEnding()}, std::chrono::milliseconds(0), {}, {}, {}, false};
         auto legacy = input; legacy.inputToken = oldToken;
         QCOMPARE(f.interact(legacy).value("error").toObject().value("code").toString(), QString("INPUT_TOKEN_EXPIRED"));
         QVERIFY(f.transport.written.isEmpty());
@@ -210,7 +210,7 @@ private slots:
         f.inputNow += 300000;
         QVERIFY(f.interact(input).value("ok").toBool());
         QCOMPARE(f.transport.written, QByteArray("direct\r"));
-        input.actions = {TextAction{"changed"}};
+        input.actions = {TerminalAction::makeText("changed")};
         QCOMPARE(f.interact(input).value("error").toObject().value("code").toString(), QString("INPUT_SEQUENCE_CONFLICT"));
         QCOMPARE(f.transport.written, QByteArray("direct\r"));
     }
@@ -220,17 +220,17 @@ private slots:
         static_cast<void>(f.observe());
         const auto e = f.entry(); const auto operation = OperationId{newId()};
         InteractTerminalRequest input{NovaTerm::Mcp::SessionId{e.id}, Epoch{e.epoch}, {}, operation,
-            {TextAction{"first"}, LineEndingAction{}}, std::chrono::milliseconds(0), {}, {}, {}, false};
+            {TerminalAction::makeText("first"), TerminalAction::makeLineEnding()}, std::chrono::milliseconds(0), {}, {}, {}, false};
         const auto firstInput = f.interact(input);
         QVERIFY2(firstInput.value("ok").toBool(), qPrintable(QJsonDocument(firstInput).toJson()));
         QTRY_COMPARE(f.transport.written, QByteArray("first\r"));
         StartTerminalTaskRequest task{input.session, input.epoch, {}, operation, input.actions, std::chrono::milliseconds(60000)};
         QCOMPARE(f.call(task).value("error").toObject().value("code").toString(), QString("INPUT_SEQUENCE_CONFLICT"));
         QCOMPARE(f.transport.written, QByteArray("first\r"));
-        task.operation = OperationId{newId()}; task.actions = {TextAction{"second"}, LineEndingAction{}};
+        task.operation = OperationId{newId()}; task.actions = {TerminalAction::makeText("second"), TerminalAction::makeLineEnding()};
         QVERIFY(f.call(task).value("ok").toBool());
         QTRY_COMPARE(f.transport.written, QByteArray("first\rsecond\r"));
-        input.operation = task.operation; input.actions = {TextAction{"unexpected"}};
+        input.operation = task.operation; input.actions = {TerminalAction::makeText("unexpected")};
         QCOMPARE(f.interact(input).value("error").toObject().value("code").toString(), QString("INPUT_SEQUENCE_CONFLICT"));
         QCOMPARE(f.transport.written, QByteArray("first\rsecond\r"));
     }
@@ -244,7 +244,7 @@ private slots:
         const auto repeated = f.call(start); QVERIFY(repeated.value("ok").toBool());
         QCOMPARE(repeated.value("data").toObject().value("taskId").toString(), id);
         QCOMPARE(f.transport.written, QByteArray("work\r"));
-        start.actions = {TextAction{"changed"}};
+        start.actions = {TerminalAction::makeText("changed")};
         QCOMPARE(f.call(start).value("error").toObject().value("code").toString(), QString("INPUT_SEQUENCE_CONFLICT"));
         QCOMPARE(f.transport.written, QByteArray("work\r"));
     }
@@ -270,13 +270,13 @@ private slots:
         const auto fresh = f.observe().value("inputToken").toString();
         QVERIFY(!f.interaction.validateNewInput(f.client, reference, fresh));
         InteractTerminalRequest input{reference.session, reference.epoch, fresh, OperationId{newId()},
-            {TextAction{"harmless"}, LineEndingAction{}}, std::chrono::milliseconds(0), {}, {}, {}, false};
+            {TerminalAction::makeText("harmless"), TerminalAction::makeLineEnding()}, std::chrono::milliseconds(0), {}, {}, {}, false};
         QVERIFY(f.interact(input).value("ok").toBool());
         QTRY_COMPARE(f.transport.written, QByteArray("work\rharmless\r"));
         f.inputNow += Budget::TerminalInputTokenLifetime.count();
         QVERIFY(f.interact(input).value("ok").toBool()); // Exact retry returns fact even after token expiry.
         QCOMPARE(f.transport.written, QByteArray("work\rharmless\r"));
-        input.actions = {TextAction{"different"}};
+        input.actions = {TerminalAction::makeText("different")};
         QCOMPARE(f.interact(input).value("error").toObject().value("code").toString(), QString("INPUT_SEQUENCE_CONFLICT"));
         QCOMPARE(f.transport.written, QByteArray("work\rharmless\r"));
     }
@@ -340,7 +340,7 @@ private slots:
         auto owner = std::make_unique<TerminalInteraction>(&f.access, &f.directory, &f.observations, f.dispatcher, nullptr);
         const auto observed = f.observe(owner.get()); const auto entry = f.entry();
         InteractTerminalRequest input{NovaTerm::Mcp::SessionId{entry.id}, Epoch{entry.epoch},
-            observed.value("inputToken").toString(), OperationId{newId()}, {TextAction{"held"}},
+            observed.value("inputToken").toString(), OperationId{newId()}, {TerminalAction::makeText("held")},
             std::chrono::milliseconds(0), {}, {}, {}, false};
         QJsonObject response;
         owner->call(f.client, newId(), ToolRequest{input}, [&](auto value) { response = std::move(value); }, {}, f.context(newId()));
@@ -419,7 +419,7 @@ private slots:
         owner->onChanged = [&] { destroyed = true; owner.reset(); };
         InteractTerminalRequest input{read.session, read.epoch,
             observed.value("data").toObject().value("inputToken").toString(), OperationId{newId()},
-            {TextAction{"must-not-send"}}, std::chrono::milliseconds(0), {}, {}, {}, false};
+            {TerminalAction::makeText("must-not-send")}, std::chrono::milliseconds(0), {}, {}, {}, false};
         owner->call(f.client, newId(), ToolRequest{input}, [](auto) {}, {}, f.context(newId()));
         QVERIFY(destroyed); QVERIFY(!owner);
         QTest::qWait(20); QVERIFY(f.transport.written.isEmpty());
@@ -452,18 +452,18 @@ private slots:
         QTRY_COMPARE(f.transport.written, QByteArray("first\r"));
         auto second = first; second.operation = OperationId{newId()};
         second.inputToken = f.observe().value("inputToken").toString();
-        second.actions = {TextAction{"second"}, LineEndingAction{}};
+        second.actions = {TerminalAction::makeText("second"), TerminalAction::makeLineEnding()};
         QVERIFY(f.interact(second).value("ok").toBool());
         QTRY_COMPARE(f.transport.written, QByteArray("first\rsecond\r"));
         QVERIFY(f.interact(second).value("ok").toBool());
         if (released) {
             auto release = second; release.operation = OperationId{newId()};
             release.inputToken = f.observe().value("inputToken").toString();
-            release.actions = {ReleaseAction{}};
+            release.actions = {TerminalAction::makeRelease()};
             QVERIFY(f.interact(release).value("ok").toBool());
         }
         auto old = first; old.inputToken = f.observe().value("inputToken").toString();
-        if (changed) old.actions = {TextAction{"UNEXPECTED"}, LineEndingAction{}};
+        if (changed) old.actions = {TerminalAction::makeText("UNEXPECTED"), TerminalAction::makeLineEnding()};
         const auto result = asTask ? f.call(StartTerminalTaskRequest{old.session, old.epoch,
             old.inputToken, old.operation, old.actions, std::chrono::milliseconds(60000)}) : f.interact(old);
         QVERIFY2(!result.value("ok").toBool(), QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
@@ -471,7 +471,7 @@ private slots:
         QTest::qWait(20); QCOMPARE(f.transport.written, QByteArray("first\rsecond\r"));
         auto next = second; next.operation = OperationId{newId()};
         next.inputToken = f.observe().value("inputToken").toString();
-        next.actions = {TextAction{"third"}, LineEndingAction{}};
+        next.actions = {TerminalAction::makeText("third"), TerminalAction::makeLineEnding()};
         QVERIFY(f.interact(next).value("ok").toBool());
         QTRY_COMPARE(f.transport.written, QByteArray("first\rsecond\rthird\r"));
     }
@@ -486,7 +486,7 @@ private slots:
         QTest::qWait(20); QCOMPARE(f.transport.written, QByteArray("work\r"));
         auto query = f.query(task); query.task.reset(); query.operation = request.operation;
         QCOMPARE(f.call(query).value("data").toObject().value("taskId").toString(), task);
-        request.actions = {TextAction{"different"}};
+        request.actions = {TerminalAction::makeText("different")};
         QCOMPARE(f.call(request).value("error").toObject().value("code").toString(), QString("INPUT_SEQUENCE_CONFLICT"));
     }
     void serialSilenceIsRunningWithoutExitEvidence() {
@@ -568,7 +568,7 @@ private slots:
     void commandCompletionBetweenStopSubmissionAndEncodingPreventsCtrlC() {
         Fixture f; auto* ctrl = f.session.terminalController();
         ctrl->handleEvent({InteractiveStreamEventKind::PromptReady, 1, {}, 0});
-        auto start = f.start(); start.actions = {CommandAction{"work"}};
+        auto start = f.start(); start.actions = {TerminalAction::makeCommand("work")};
         const auto first = f.call(start); QVERIFY(first.value("ok").toBool());
         QTRY_COMPARE(f.transport.written, QByteArray("work\r"));
         const auto e = f.entry();
@@ -712,7 +712,7 @@ private slots:
         if (completedCommand) {
             f.session.commandCoordinator()->notePromptReady(1, controller->userGeneration());
             QVERIFY(controller->readyForCommand());
-            request.actions = {CommandAction{"work"}};
+            request.actions = {TerminalAction::makeCommand("work")};
             request.inputToken = f.observe().value("inputToken").toString();
         }
         InteractTerminalRequest input{request.session, request.epoch, request.inputToken,

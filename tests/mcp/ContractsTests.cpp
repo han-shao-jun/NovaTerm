@@ -960,13 +960,12 @@ void ContractsTests::actionsDecodeWithoutFieldOverlap()
     QVERIFY(!isError(decoded));
     const auto& request = std::get<InteractTerminalRequest>(std::get<ToolRequest>(decoded));
     QCOMPARE(request.actions.size(), std::size_t(3));
-    const auto* key = std::get_if<KeyAction>(&request.actions[0]);
-    QVERIFY(key);
-    QCOMPARE(key->key, QStringLiteral("c"));
-    QCOMPARE(key->modifiers.size(), std::size_t(1));
-    QCOMPARE(key->modifiers[0], KeyModifier::Ctrl);
-    QVERIFY(std::holds_alternative<TextAction>(request.actions[1]));
-    QVERIFY(std::holds_alternative<LineEndingAction>(request.actions[2]));
+    QCOMPARE(request.actions[0].kind, TerminalActionKind::Key);
+    QCOMPARE(request.actions[0].text, QStringLiteral("c"));
+    QCOMPARE(request.actions[0].modifiers.size(), std::size_t(1));
+    QCOMPARE(request.actions[0].modifiers[0], KeyModifier::Ctrl);
+    QCOMPARE(request.actions[1].kind, TerminalActionKind::Text);
+    QCOMPARE(request.actions[2].kind, TerminalActionKind::LineEnding);
 }
 
 void ContractsTests::failureEncodingKeepsEnvelope()

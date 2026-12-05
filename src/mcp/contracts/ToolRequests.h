@@ -71,38 +71,48 @@ enum class ElevationMode
     Shell,
 };
 
-struct TextAction
+enum class TerminalActionKind
 {
-    QString text;
+    Text,
+    Paste,
+    Key,
+    LineEnding,
+    Command,
+    Release,
 };
 
-struct PasteAction
+/** @brief 一次输入批次中的单个动作；按 kind 区分负载，避免多分支 variant 模板展开。 */
+struct TerminalAction
 {
+    TerminalActionKind kind{TerminalActionKind::Text};
     QString text;
-};
-
-struct KeyAction
-{
-    QString key;
     std::vector<KeyModifier> modifiers;
-};
 
-struct LineEndingAction
-{
+    [[nodiscard]] static TerminalAction makeText(QString value)
+    {
+        return {TerminalActionKind::Text, std::move(value), {}};
+    }
+    [[nodiscard]] static TerminalAction makePaste(QString value)
+    {
+        return {TerminalActionKind::Paste, std::move(value), {}};
+    }
+    [[nodiscard]] static TerminalAction makeKey(QString key, std::vector<KeyModifier> mods = {})
+    {
+        return {TerminalActionKind::Key, std::move(key), std::move(mods)};
+    }
+    [[nodiscard]] static TerminalAction makeLineEnding()
+    {
+        return {TerminalActionKind::LineEnding, {}, {}};
+    }
+    [[nodiscard]] static TerminalAction makeCommand(QString command)
+    {
+        return {TerminalActionKind::Command, std::move(command), {}};
+    }
+    [[nodiscard]] static TerminalAction makeRelease()
+    {
+        return {TerminalActionKind::Release, {}, {}};
+    }
 };
-
-struct CommandAction
-{
-    QString command;
-};
-
-struct ReleaseAction
-{
-};
-
-/** @brief 一次输入批次中的单个动作；互斥字段不再并存。 */
-using TerminalAction = std::variant<TextAction, PasteAction, KeyAction,
-    LineEndingAction, CommandAction, ReleaseAction>;
 
 struct ListSessionsRequest
 {

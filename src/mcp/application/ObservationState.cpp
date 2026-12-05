@@ -17,7 +17,7 @@ bool commandAction(const ToolRequest& request)
 {
     const auto* input = std::get_if<InteractTerminalRequest>(&request);
     return input && !input->actions.empty()
-        && std::holds_alternative<CommandAction>(input->actions.front());
+        && input->actions.front().kind == TerminalActionKind::Command;
 }
 
 QByteArray inputIdentity(const InteractTerminalRequest& request)
@@ -55,7 +55,7 @@ std::pair<qint64, WaitCondition> waitPolicy(const ObservationWait& wait)
         ? WaitCondition::Change : WaitCondition::Attention);
     const auto* input = std::get_if<InteractTerminalRequest>(&wait.typed);
     const bool release = input && !input->actions.empty()
-        && std::holds_alternative<ReleaseAction>(input->actions.front());
+        && input->actions.front().kind == TerminalActionKind::Release;
     return {wait.initial || wait.immediate || release ? 0 : milliseconds, mode};
 }
 } // namespace
@@ -207,8 +207,8 @@ Result<InputAdmission> ObservationState::prepareInput(const ClientId& client,
         if (!invalid.isEmpty()) return Error{ErrorCode::InvalidArgument, invalid};
     }
     if (const auto error = validateInput(claims, client, facts)) return *error;
-    const bool release = !request.actions.empty() && std::holds_alternative<ReleaseAction>(request.actions.front());
-    const bool command = !request.actions.empty() && std::holds_alternative<CommandAction>(request.actions.front());
+    const bool release = !request.actions.empty() && request.actions.front().kind == TerminalActionKind::Release;
+    const bool command = !request.actions.empty() && request.actions.front().kind == TerminalActionKind::Command;
     if ((request.replyToExecution && (!facts.commandActive || facts.execution != *request.replyToExecution))
         || (facts.commandActive && !release && !request.replyToExecution))
         return Error{ErrorCode::CommandContextChanged};
@@ -318,7 +318,7 @@ Result<ObservationState::InputReservation> ObservationState::reserveInput(const 
         return Error{ErrorCode::InputBusy};
     }
     const bool releasing = !request.actions.empty()
-        && std::holds_alternative<ReleaseAction>(request.actions.front())
+        && request.actions.front().kind == TerminalActionKind::Release
         && facts.owner == client;
     if (!_inputs->room(key.scope, releasing)) {
         return Error{ErrorCode::Busy};
