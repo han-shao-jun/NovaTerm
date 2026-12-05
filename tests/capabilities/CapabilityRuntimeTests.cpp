@@ -1,7 +1,5 @@
 #include "capabilities/CapabilityRegistry.h"
 #include "capabilities/CapabilityDispatcher.h"
-#include "capabilities/TypedCapabilityPort.h"
-#include "capabilities/McpCapabilityAdapter.h"
 #include <QtTest>
 using namespace NovaTerm::Capabilities;
 class CapabilityRuntimeTests : public QObject
@@ -38,10 +36,8 @@ private slots:
         allowed = false;
         QVERIFY(std::holds_alternative<Rejection>(dispatcher.admit(CapabilityId{"session.list"}, context)));
     }
-    void twoUnrelatedTypedPortsShareAdmission()
+    void independentPrincipalsShareDispatcherAndCloseIndependently()
     {
-        struct Read { int lines; };
-        struct Analyze { QString text; };
         auto registry = CapabilityRegistry::terminalCapabilities();
         QVERIFY(registry.add({CapabilityId{"test.log.analyze"}, 1, ImplementationStatus::Implemented,
             ResourceKind::ImportedFile, Policy::ReadOutput, {}}));
@@ -51,30 +47,35 @@ private slots:
             return allowed ? std::optional<AuthorizationSnapshot>{{resource, 1}} : std::nullopt;
         }};
         CapabilityDispatcher dispatcher{registry, auth};
-        int calls = 0;
-        TypedCapabilityPort<Read, int> read{dispatcher, CapabilityId{"session.list"},
-            [&](Read value, InvocationLease lease, auto done) { ++calls; QVERIFY(!lease.check()); done(value.lines); }};
-        TypedCapabilityPort<Analyze, QString> analyze{dispatcher, CapabilityId{"test.log.analyze"},
-            [&](Analyze value, InvocationLease, auto done) { ++calls; done(value.text.toUpper()); }};
-        McpCapabilityAdapter mcp{auth, PrincipalId{"client"}};
-        McpCapabilityAdapter second{auth, PrincipalId{"client"}};
-        int readValue = 0;
-        mcp.invoke(read, Read{4}, DirectoryBinding{}, 1, OperationId{"mcp"},
-            Clock::now() + std::chrono::seconds(5), [&](auto result) { readValue = std::get<int>(result); });
-        QCOMPARE(readValue, 4);
-        second.invoke(read, Read{4}, DirectoryBinding{}, 1, OperationId{"second"},
-            Clock::now() + std::chrono::seconds(5), [&](auto result) { readValue = std::get<int>(result); });
-        QCOMPARE(readValue, 4);
-        QString text;
-        second.invoke(analyze, Analyze{"boot"}, ImportedFileBinding{ResourceId{"file"}, "hash", 4}, 1,
-            OperationId{"analysis"}, Clock::now() + std::chrono::seconds(5),
-            [&](auto result) { text = std::get<QString>(result); });
-        QCOMPARE(text, QString("BOOT"));
-        QCOMPARE(calls, 3);
+        const auto first = auth.trust(PrincipalId{"client"}, EntryKind::Mcp);
+        const auto second = auth.trust(PrincipalId{"client"}, EntryKind::Mcp);
+        const auto deadline = Clock::now() + std::chrono::seconds(5);
+        {
+            auto admitted = dispatcher.admit(CapabilityId{"session.list"},
+                auth.context(first, DirectoryBinding{}, 1, OperationId{"first"}, deadline));
+            QVERIFY(std::holds_alternative<InvocationLease>(admitted));
+            QVERIFY(std::get<InvocationLease>(admitted).finish());
+        }
+        {
+            auto admitted = dispatcher.admit(CapabilityId{"test.log.analyze"},
+                auth.context(second, ImportedFileBinding{ResourceId{"file"}, "hash", 4}, 1,
+                    OperationId{"analysis"}, deadline));
+            QVERIFY(std::holds_alternative<InvocationLease>(admitted));
+            QVERIFY(std::get<InvocationLease>(admitted).finish());
+        }
+        first.close();
+        QCOMPARE(std::get<Rejection>(dispatcher.admit(CapabilityId{"session.list"},
+            auth.context(first, DirectoryBinding{}, 1, OperationId{"first-closed"}, deadline))),
+            Rejection::UntrustedPrincipal);
+        {
+            auto admitted = dispatcher.admit(CapabilityId{"session.list"},
+                auth.context(second, DirectoryBinding{}, 1, OperationId{"second-open"}, deadline));
+            QVERIFY(std::holds_alternative<InvocationLease>(admitted));
+            QVERIFY(std::get<InvocationLease>(admitted).finish());
+        }
         allowed = false;
-        second.invoke(read, Read{4}, DirectoryBinding{}, 1, OperationId{"denied"},
-            Clock::now() + std::chrono::seconds(5), [](auto result) { QVERIFY(std::holds_alternative<Rejection>(result)); });
-        QCOMPARE(calls, 3);
+        QVERIFY(std::holds_alternative<Rejection>(dispatcher.admit(CapabilityId{"session.list"},
+            auth.context(second, DirectoryBinding{}, 1, OperationId{"denied"}, deadline))));
         QCOMPARE(dispatcher.activeCount(), size_t(0));
     }
     void cancellationAndResourceSeparation()
@@ -91,8 +92,12 @@ private slots:
         context.resource = DirectoryBinding{};
         auto admitted = dispatcher.admit(CapabilityId{"session.list"}, context);
         auto lease = std::move(std::get<InvocationLease>(admitted));
+        int cancelHits = 0;
+        lease.onCancel([&cancelHits] { ++cancelHits; });
         QVERIFY(!dispatcher.cancel(PrincipalId{"other"}, OperationId{"op"}));
+        QCOMPARE(cancelHits, 0);
         QVERIFY(dispatcher.cancel(PrincipalId{"client"}, OperationId{"op"}));
+        QCOMPARE(cancelHits, 1);
         QCOMPARE(*lease.check(), Rejection::Cancelled);
         // Cancellation is a delivery/admission fact, never remote termination evidence.
         QVERIFY(!lease.finish());
@@ -108,34 +113,27 @@ private slots:
         CapabilityAuthorization auth{[&version](const PrincipalId&, EntryKind, const ResourceBinding& resource,
             const Definition&) { return std::optional<AuthorizationSnapshot>{{resource, version}}; }};
         CapabilityDispatcher dispatcher{registry, auth, [&now] { return now; }};
-        McpCapabilityAdapter second{auth, PrincipalId{"client"}};
-        auto context = second.context(DirectoryBinding{}, 1, OperationId{"queued"}, now + std::chrono::seconds(5));
-        int calls = 0;
-        Completion<int> delivery;
-        std::optional<InvocationLease> held;
-        TypedCapabilityPort<int, int> port{dispatcher, CapabilityId{"session.list"},
-            [&calls, &delivery, &held](int, InvocationLease lease, auto done) {
-                ++calls; held = std::move(lease); delivery = std::move(done);
-            }};
+        const auto principal = auth.trust(PrincipalId{"client"}, EntryKind::Mcp);
+        auto context = auth.context(principal, DirectoryBinding{}, 1,
+            OperationId{"queued"}, now + std::chrono::seconds(5));
         ++version;
-        port.invoke(1, context, [](auto result) { QCOMPARE(std::get<Rejection>(result), Rejection::AuthorizationChanged); });
-        QCOMPARE(calls, 0);
+        QCOMPARE(std::get<Rejection>(dispatcher.admit(CapabilityId{"session.list"}, context)),
+            Rejection::AuthorizationChanged);
         context.accessVersion = version;
-        int replies = 0;
-        port.invoke(1, context, [&replies](auto result) {
-            ++replies; QCOMPARE(std::get<Rejection>(result), Rejection::AuthorizationChanged);
-        });
+        auto admitted = dispatcher.admit(CapabilityId{"session.list"}, context);
+        QVERIFY(std::holds_alternative<InvocationLease>(admitted));
+        auto lease = std::move(std::get<InvocationLease>(admitted));
+        const auto finish = lease.completion();
         ++version;
-        delivery(42); delivery(42);
-        QCOMPARE(replies, 1);
-        QCOMPARE(calls, 1);
-        held.reset(); delivery = {};
+        QCOMPARE(finish(), std::optional<Rejection>{Rejection::AuthorizationChanged});
+        QCOMPARE(finish(), std::optional<Rejection>{Rejection::AlreadyCompleted});
+        lease = {};
         std::vector<InvocationLease> leases;
         for (size_t i = 0; i < CapabilityDispatcher::MaxOperations; ++i) {
             context.operation = OperationId{QString::number(i)}; context.accessVersion = version;
-            auto admitted = dispatcher.admit(CapabilityId{"session.list"}, context);
-            QVERIFY(std::holds_alternative<InvocationLease>(admitted));
-            leases.push_back(std::move(std::get<InvocationLease>(admitted)));
+            auto slot = dispatcher.admit(CapabilityId{"session.list"}, context);
+            QVERIFY(std::holds_alternative<InvocationLease>(slot));
+            leases.push_back(std::move(std::get<InvocationLease>(slot)));
         }
         context.operation = OperationId{"overflow"};
         QCOMPARE(std::get<Rejection>(dispatcher.admit(CapabilityId{"session.list"}, context)), Rejection::Busy);

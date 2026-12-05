@@ -8,7 +8,6 @@
 #include "transport/SshTransport.h"
 #include "transport/SerialTransport.h"
 #include "CapabilityAdmission.h"
-#include "capabilities/McpCapabilityAdapter.h"
 #include "TerminalInteraction.h"
 #include "McpProtocol.h"
 #include "protocol/ToolCodec.h"
@@ -73,7 +72,7 @@ public:
     struct Connection {
         QString client;
         QByteArray key;
-        std::shared_ptr<Capabilities::McpCapabilityAdapter> capabilities;
+        Capabilities::TrustedPrincipal principal;
     };
     struct SearchMailbox {
         SearchMailbox(Service* service, Impl* ownerImpl) : receiver(service), impl(ownerImpl) {}
@@ -149,8 +148,8 @@ public:
                   Connection connection;
                   connection.client = client;
                   connection.key = randomBytes();
-                  connection.capabilities = std::make_shared<Capabilities::McpCapabilityAdapter>(
-                      capabilityAuthorization, Capabilities::PrincipalId{client});
+                  connection.principal = capabilityAuthorization.trust(
+                      Capabilities::PrincipalId{client}, Capabilities::EntryKind::Mcp);
                   connections.insert(id, std::move(connection));
                   emit q->changed();
                   return true;
@@ -340,7 +339,7 @@ public:
         }
         if (historyCall) resource = history.binding(*historyCall);
         const auto version = historyCall ? history.accessVersion(connection->client, resource) : access.version(connection->client);
-        pending->invocation = connection->capabilities->context(std::move(resource),
+        pending->invocation = capabilityAuthorization.context(connection->principal, std::move(resource),
             version, Capabilities::OperationId{newId()},
             Capabilities::Clock::now() + std::chrono::milliseconds(pending->deadline - clock.elapsed()));
         bool directInput = false;
@@ -481,7 +480,10 @@ public:
                 cancel(key, {}, false);
         }
         scheduler.removePeer(connection);
-        connections.remove(connection);
+        if (const auto it = connections.find(connection); it != connections.end()) {
+            it->principal.close();
+            connections.erase(it);
+        }
         observation.captures().removeConnection(connection);
         emit q->changed();
     }

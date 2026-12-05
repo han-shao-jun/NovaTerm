@@ -84,12 +84,6 @@ add_subdirectory(resources)
     add_dependencies(check novaterm_capabilities_tests)
 
 
-    qt_add_executable(novaterm_capability_entry_tests capabilities/EntryParityTests.cpp)
-    target_link_libraries(novaterm_capability_entry_tests PRIVATE novaterm_terminal_capabilities Qt6::Test)
-    set_target_properties(novaterm_capability_entry_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-    add_test(NAME novaterm_capability_entry_tests COMMAND novaterm_capability_entry_tests)
-    set_tests_properties(novaterm_capability_entry_tests PROPERTIES LABELS "capabilities;mcp;p8" TIMEOUT 30)
-    add_dependencies(check novaterm_capability_entry_tests)
 
     # 契约与解码边界：目录 fixture、参数接受/拒绝集合、强类型 ID 与错误映射。
     qt_add_executable(novaterm_mcp_clear_operations_tests mcp/ClearOperationsTests.cpp)

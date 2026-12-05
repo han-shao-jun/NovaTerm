@@ -4,7 +4,6 @@
 #include "mcp/McpAccess.h"
 #include "mcp/McpProtocol.h"
 #include "mcp/LogReadAdapter.h"
-#include "capabilities/McpCapabilityAdapter.h"
 #include "session/SessionDirectory.h"
 #include "session/SessionTerminalController.h"
 #include "TestGrantSupport.h"
@@ -38,9 +37,12 @@ struct Fixture {
     AccessStore access{root.path(), std::make_unique<MemoryCredentialStore>()};
     QString client;
     C::CapabilityRegistry registry{C::CapabilityRegistry::terminalCapabilities()};
+    bool authorizationAllowed{true}; ///< 置 false 模拟执行途中撤权。
     C::CapabilityAuthorization auth{[this](const C::PrincipalId&, C::EntryKind,
-        const C::ResourceBinding& resource, const C::Definition&) {
-        return std::optional<C::AuthorizationSnapshot>{{resource, access.version(client)}};
+        const C::ResourceBinding& resource, const C::Definition&) -> std::optional<C::AuthorizationSnapshot> {
+        if (!authorizationAllowed)
+            return std::nullopt;
+        return C::AuthorizationSnapshot{resource, access.version(client)};
     }};
     C::CapabilityDispatcher dispatcher{registry, auth};
     ObservationService observations{[] { return clearTicketClock(); }};
@@ -110,6 +112,55 @@ struct Fixture {
 class TerminalTaskTests final : public QObject {
     Q_OBJECT
 private slots:
+    void authorizationRevokedDuringInputAdmissionRollsBackOrRetainsId() {
+        // 获取控制权后、提交前撤权：预留回滚且不写入，恢复授权后同一 operationId 可重新受理。
+        // 提交后撤权：输入已受理并保留 ID，重试不得再次写入终端。
+        Fixture f(true);
+        static_cast<void>(f.observe());
+        const auto e = f.entry();
+        auto* controller = f.session.terminalController();
+        QVERIFY(controller);
+        enum class RevokeAt { None, Acquire, Submit };
+        RevokeAt revokeAt = RevokeAt::None;
+        QObject::connect(&f.session, &TerminalSession::terminalControlChanged, &f.session, [&] {
+            if ((revokeAt == RevokeAt::Acquire && controller->owner() == f.client)
+                || (revokeAt == RevokeAt::Submit && controller->pending())) {
+                revokeAt = RevokeAt::None;
+                f.authorizationAllowed = false;
+            }
+        });
+        InteractTerminalRequest input{NovaTerm::Mcp::SessionId{e.id}, Epoch{e.epoch}, {}, OperationId{newId()},
+            {TextAction{"first"}, LineEndingAction{}}, std::chrono::milliseconds(0), {}, {}, {}, false};
+
+        revokeAt = RevokeAt::Acquire;
+        const auto revokedOnAcquire = f.interact(input);
+        QVERIFY2(!revokedOnAcquire.value("ok").toBool(), qPrintable(QJsonDocument(revokedOnAcquire).toJson()));
+        QVERIFY(f.authorizationAllowed == false);
+        QVERIFY(controller->owner().isEmpty());
+        QTest::qWait(50);
+        QVERIFY(f.transport.written.isEmpty());
+        f.authorizationAllowed = true;
+        const auto retried = f.interact(input);
+        QVERIFY2(retried.value("ok").toBool(), qPrintable(QJsonDocument(retried).toJson()));
+        QTRY_COMPARE(f.transport.written, QByteArray("first\r"));
+
+        input.operation = OperationId{newId()};
+        input.actions = {TextAction{"second"}, LineEndingAction{}};
+        revokeAt = RevokeAt::Submit;
+        const auto revokedOnSubmit = f.interact(input);
+        QVERIFY2(!revokedOnSubmit.value("ok").toBool(), qPrintable(QJsonDocument(revokedOnSubmit).toJson()));
+        QVERIFY(f.authorizationAllowed == false);
+        QTRY_COMPARE(f.transport.written, QByteArray("first\rsecond\r"));
+        f.authorizationAllowed = true;
+        // 同一内容重试按已受理 ID 重放，不再写入；改变内容复用该 ID 则冲突。
+        const auto replayed = f.interact(input);
+        QVERIFY2(replayed.value("ok").toBool(), qPrintable(QJsonDocument(replayed).toJson()));
+        input.actions = {TextAction{"changed"}};
+        QCOMPARE(f.interact(input).value("error").toObject().value("code").toString(),
+                 QString("INPUT_SEQUENCE_CONFLICT"));
+        QTest::qWait(50);
+        QCOMPARE(f.transport.written, QByteArray("first\rsecond\r"));
+    }
     void taskEntrySnapshotsArgumentsBeforeSynchronousRelease() {
         Fixture f;
         auto start = f.start(); start.timeout = std::chrono::milliseconds(20);

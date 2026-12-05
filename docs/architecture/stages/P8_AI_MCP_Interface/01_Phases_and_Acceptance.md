@@ -136,7 +136,8 @@
 | contracts/wire/HTTP/endpoint、授权、ReadUseCases、ObservationState、CommandRuntime、McpTests | 保留：现有对外契约和终端闭环回归；B0～B3 定向扩充 |
 | Core 清空字节屏障、Session 输入仲裁、SSH 传输、Serial 相关用例 | 保留：生产功能仍在；不因删方案丢掉回归 |
 | history/recording/historysearch/resources/evidence | 保留：覆盖现有独立功能及复用应用边界 |
-| capabilities/CapabilityRuntimeTests、EntryParityTests | 保留：覆盖通用准入、绑定、撤权、取消、断连和入口关闭；原本机 Agent 入口断言已迁移到两个独立 MCP 入口 |
+| capabilities/CapabilityRuntimeTests | 保留：直接以 `CapabilityDispatcher` 覆盖通用准入、绑定、撤权、取消、断连和入口关闭 |
+| capabilities/EntryParityTests | 已随 `TypedCapabilityPort` / `McpCapabilityAdapter` / `capabilities/terminal` 端口层退役；终端输入与观察准入并入 `TerminalInteraction`，重放与判重由 McpTests、ObservationStateTests 覆盖；获取控制权后撤权的预留回滚与提交后撤权的 ID 保留由 TerminalTaskTests::authorizationRevokedDuringInputAdmissionRollsBackOrRetainsId 端到端覆盖 |
 | capabilities/DiagnosticTaskTests、EnvironmentRoutingTests 及 McpTests 的两条 Recipe 用例 | 已随无生产消费者的 P1 Recipe/环境链退役；两个专属测试目标的源码、注册和依赖已删除，CommandRuntime/Controller 的现行安全回归保留 |
 | tests/diagnostics 三目标及 McpTests 的 P4 扩展断言 | 已随未发布 P4 实现退役，专属测试、注册、依赖及新增夹具同步清理；已发布十二工具的契约与行为回归保留 |
 | 内置 Agent/聊天/多后端 FakeDriver 的拟议测试 | 未发现实际注册/源文件，旧计划中的拟议目标随文档删除，不创建 |

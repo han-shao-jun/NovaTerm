@@ -134,7 +134,7 @@ void HistoryCapabilityAdapter::call(const HistoryToolRequest& request,
             query.after = claims->value("after").toString();
             query.digest = claims->value("digest").toString();
         }
-        _impl->ports->list.invoke(query, invocation,
+        _impl->ports->list(query, invocation,
             [self, context, done = std::move(done)](auto result) mutable {
                 if (!self)
                     return;
@@ -179,7 +179,7 @@ void HistoryCapabilityAdapter::call(const HistoryToolRequest& request,
         query.maxResponseBytes = 24000;
         query.maxPayloadBytes = read->maxBytes;
         query.cancelled = std::move(cancelled);
-        _impl->ports->read.invoke(query, invocation,
+        _impl->ports->read(query, invocation,
             [self, done = std::move(done)](auto result) mutable {
                 if (!self)
                     return;
@@ -235,7 +235,7 @@ void HistoryCapabilityAdapter::call(const HistoryToolRequest& request,
     query.maxMatches = (std::min)(search.maxMatches, 16);
     query.maxResponseBytes = 16000;
     query.cancelled = std::move(cancelled);
-    _impl->ports->search.invoke(query, invocation,
+    _impl->ports->search(query, invocation,
         [self, done = std::move(done)](auto result) mutable {
             if (!self)
                 return;
