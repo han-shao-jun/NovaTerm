@@ -76,29 +76,29 @@ class SshTransportTestAccess
 public:
     static void connected(SshTransport& transport)
     {
-        transport._connected = true;
+        transport._state->connected = true;
     }
     static void verified(SshTransport& transport) {
-        connected(transport); transport._serverHostKeyFingerprint = QString(64, 'a');
+        connected(transport); transport._state->serverHostKeyFingerprint = QString(64, 'a');
     }
     static void advance(SshTransport& transport) { ++transport._connectionGeneration; }
-    static bool monitoring(SshTransport& transport) { return transport._monitorEnabled; }
-    static quint64 generation(SshTransport& transport) { return transport._monitorGeneration; }
-    static quint64 pendingSample(SshTransport& transport) { return transport._monitorRequestId; }
-    static bool includesFileSystems(SshTransport& transport) { return transport._monitorIncludeFileSystems; }
-    static bool commandPending(SshTransport& transport) { return !transport._commandQueue.isEmpty(); }
+    static bool monitoring(SshTransport& transport) { return transport._state->monitorEnabled; }
+    static quint64 generation(SshTransport& transport) { return transport._state->monitorGeneration; }
+    static quint64 pendingSample(SshTransport& transport) { return transport._state->monitorRequestId; }
+    static bool includesFileSystems(SshTransport& transport) { return transport._state->monitorIncludeFileSystems; }
+    static bool commandPending(SshTransport& transport) { return !transport._state->commandQueue.isEmpty(); }
     static QByteArray finishCommand(SshTransport& transport, const QByteArray& output)
     {
-        if (transport._commandQueue.isEmpty())
+        if (transport._state->commandQueue.isEmpty())
             return {};
-        const auto command = transport._commandQueue.dequeue();
+        const auto command = transport._state->commandQueue.dequeue();
         emit transport.commandFinished(command.requestId, output, {}, {});
         return command.command;
     }
     static void finishSample(SshTransport& transport, const QByteArray& output,
                              const QString& error = {})
     {
-        const quint64 id = std::exchange(transport._monitorRequestId, 0);
+        const quint64 id = std::exchange(transport._state->monitorRequestId, 0);
         emit transport.resourceSampleFinished(id, output, error);
     }
 };

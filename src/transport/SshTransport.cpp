@@ -76,76 +76,274 @@ void commandExitStatusCallback(ssh_session, ssh_channel, int exitStatus,
 
 } // namespace
 
-SshTransport::SshTransport(SshConfig config, QObject* parent)
-    : ITransport(parent)
-    , _config(std::move(config))
-    , _knownHostsPath(defaultKnownHostsPath())
-    , _keepAliveMs(_config.keepAliveSeconds > 0 ? _config.keepAliveSeconds * 1000 : 0)
-    , _wakeup(std::make_shared<SshWorkerWakeup>())
+SshTransport::WorkerState::WorkerState(SshTransport* transport,
+                                       SshConfig configValue,
+                                       QString knownHostsValue)
+    : owner(transport)
+    , config(std::move(configValue))
+    , knownHostsPath(std::move(knownHostsValue))
+    , keepAliveMs(config.keepAliveSeconds > 0 ? config.keepAliveSeconds * 1000 : 0)
+    , wakeup(std::make_shared<SshWorkerWakeup>())
 {
     // 静态链接 libssh 必须显式初始化（共享库由 DllMain 自动做）。
-    // ssh_init()/ssh_finalize() 内部带引用计数，多个实例安全配对。
+    // 将 ssh_init()/ssh_finalize() 绑定到 WorkerState 生命周期：即使断开等待超时
+    // 放弃工作线程，ssh_finalize() 也会延后到最后一个工作线程释放 state 时再调用。
     ssh_init();
+}
+
+SshTransport::WorkerState::~WorkerState()
+{
+    ssh_finalize();
+}
+
+qsizetype SshTransport::WorkerState::inboundCapacity() const
+{
+    QMutexLocker lock(&inboundMutex);
+    return MaxInboundBytes - (inbound.size() - inboundHead);
+}
+
+void SshTransport::WorkerState::scheduleInboundLocked()
+{
+    if (inboundScheduled || readPaused.load(std::memory_order_acquire)
+        || (inbound.size() == inboundHead && !inboundClosed))
+        return;
+    inboundScheduled = true;
+    const quint64 generation = inboundGeneration;
+    QMutexLocker ownerLock(&ownerMutex);
+    if (!owner)
+        return;
+    QMetaObject::invokeMethod(owner, [transport = owner, generation]() {
+        transport->deliverInbound(generation);
+    }, Qt::QueuedConnection);
+}
+
+template <typename Fn>
+void SshTransport::WorkerState::postToOwner(quint64 generation, Fn&& fn)
+{
+    if (activeGeneration.load(std::memory_order_acquire) != generation)
+        return;
+    QMutexLocker ownerLock(&ownerMutex);
+    if (!owner)
+        return;
+    QMetaObject::invokeMethod(
+        owner,
+        [transport = owner, generation, fn = std::forward<Fn>(fn)]() mutable {
+            if (transport->connectionGeneration() != generation)
+                return;
+            fn(transport);
+        },
+        Qt::QueuedConnection);
+}
+
+void SshTransport::WorkerState::emitReadyReadForGeneration(
+    const QByteArray& data, quint64 generation)
+{
+    QMutexLocker lock(&inboundMutex);
+    if (activeGeneration.load(std::memory_order_acquire) != generation)
+        return;
+    // worker 读取前按剩余容量限长，唯一消费者只会增加可用容量。
+    Q_ASSERT(data.size() <= MaxInboundBytes - (inbound.size() - inboundHead));
+    if (inboundHead > 0 && inbound.size() + data.size() > MaxInboundBytes) {
+        inbound.remove(0, inboundHead);
+        inboundHead = 0;
+    }
+    inbound.append(data);
+    inboundReceivedBytes += static_cast<quint64>(data.size());
+    inboundPeakBytes = std::max(inboundPeakBytes, inbound.size() - inboundHead);
+    scheduleInboundLocked();
+}
+
+void SshTransport::WorkerState::closeInboundForGeneration(quint64 generation)
+{
+    QMutexLocker lock(&inboundMutex);
+    // GUI 已断开并开启下一代时，旧 worker 的收尾 EOF 不得关闭新连接的入站流。
+    if (activeGeneration.load(std::memory_order_acquire) != generation)
+        return;
+    inboundClosed = true;
+    scheduleInboundLocked();
+}
+
+void SshTransport::WorkerState::releaseWrittenBytesForGeneration(
+    qint64 bytes, quint64 generation)
+{
+    QMutexLocker lock(&writeMutex);
+    // 下一代连接已把计数清零重计，旧 worker 的写完成不得扣减新连接的额度。
+    if (activeGeneration.load(std::memory_order_acquire) != generation)
+        return;
+    const qint64 current = pendingWriteBytes.load(std::memory_order_relaxed);
+    pendingWriteBytes.store(std::max<qint64>(0, current - bytes),
+                            std::memory_order_release);
+}
+
+void SshTransport::WorkerState::reportError(const QString& message,
+                                            TransportErrorCategory category,
+                                            bool retryable,
+                                            quint64 generation)
+{
+    if (activeGeneration.load(std::memory_order_acquire) != generation)
+        return;
+    {
+        QMutexLocker lock(&errorMutex);
+        if (activeGeneration.load(std::memory_order_acquire) != generation)
+            return;
+        errorString = message;
+    }
+    // 两条信号在同一次 invokeMethod 内按约定顺序发出，保证 TerminalSession
+    // 看到 errorOccurred 时 transportError 已经到达；若首个槽同步销毁 transport，
+    // QPointer 守卫避免第二条信号触发 UAF。
+    postToOwner(generation, [message, category, retryable](SshTransport* transport) {
+        QPointer<SshTransport> guard(transport);
+        emit transport->transportError(TransportError{category, 0, message, retryable});
+        if (guard)
+            emit transport->errorOccurred(message);
+    });
+}
+
+void SshTransport::WorkerState::emitSignal(void (SshTransport::*signal)(),
+                                           quint64 generation)
+{
+    postToOwner(generation, [signal](SshTransport* transport) {
+        emit (transport->*signal)();
+    });
+}
+
+void SshTransport::WorkerState::emitWarning(const QString& warning,
+                                            quint64 generation)
+{
+    // 与错误不同：告警不写入 errorString，也不触发会话失败。
+    postToOwner(generation, [warning](SshTransport* transport) {
+        emit transport->warningOccurred(warning);
+    });
+}
+
+void SshTransport::WorkerState::emitHostKeyRequired(const SshHostKeyInfo& info,
+                                                    quint64 generation)
+{
+    postToOwner(generation, [info](SshTransport* transport) {
+        emit transport->hostKeyRequired(info);
+    });
+}
+
+void SshTransport::WorkerState::emitBytesWritten(qint64 bytes, quint64 generation)
+{
+    postToOwner(generation, [bytes](SshTransport* transport) {
+        emit transport->bytesWritten(bytes);
+    });
+}
+
+void SshTransport::WorkerState::emitCommandFinished(quint64 requestId,
+                                                    QByteArray standardOutput,
+                                                    QByteArray standardError,
+                                                    QString errorMessage,
+                                                    quint64 generation)
+{
+    // 移动捕获可避免复制较大的输出，同时保证信号最终在对象所属的 GUI 线程发出。
+    postToOwner(
+        generation,
+        [requestId, standardOutput = std::move(standardOutput),
+         standardError = std::move(standardError),
+         errorMessage = std::move(errorMessage)](SshTransport* transport) {
+            emit transport->commandFinished(requestId, standardOutput, standardError,
+                                            errorMessage);
+        });
+}
+
+void SshTransport::WorkerState::emitResourceSampleFinished(quint64 requestId,
+                                                           QByteArray payload,
+                                                           QString errorMessage,
+                                                           quint64 generation)
+{
+    postToOwner(
+        generation,
+        [requestId, payload = std::move(payload),
+         errorMessage = std::move(errorMessage)](SshTransport* transport) {
+            emit transport->resourceSampleFinished(requestId, payload, errorMessage);
+        });
+}
+
+SshTransport::SshTransport(SshConfig config, QObject* parent)
+    : ITransport(parent)
+    , _state(std::make_shared<WorkerState>(
+          this, std::move(config), defaultKnownHostsPath()))
+{
 }
 
 SshTransport::~SshTransport()
 {
-    // 析构在即：成员即将失效，仍在运行的工作线程访问它们就是 UAF。
-    // 比交互路径更有耐心，等满阻塞调用串行的最坏场景。
+    // 先置空共享状态中的 owner，使仍在运行或被放弃的工作线程不再投递任何 GUI 事件；
+    // 随后尽量等待线程正常退出，即使超时放弃也不会访问已析构的 SshTransport。
+    {
+        QMutexLocker lock(&_state->ownerMutex);
+        _state->owner = nullptr;
+    }
     disconnectInternal(TeardownDestructorWaitMs);
-    ssh_finalize();
+}
+
+const SshConfig& SshTransport::sessionConfig() const noexcept
+{
+    return _state->config;
+}
+
+const QString& SshTransport::knownHostsPath() const noexcept
+{
+    return _state->knownHostsPath;
 }
 
 bool SshTransport::connectToHost()
 {
     disconnect();
 
+    const quint64 generation = _connectionGeneration.load(std::memory_order_acquire);
+
     if (_workerAbandoned) {
-        reportError(tr("The previous SSH session is still shutting down; "
-                       "please try again shortly."),
-                    TransportErrorCategory::Unknown);
+        _state->reportError(tr("The previous SSH session is still shutting down; "
+                               "please try again shortly."),
+                            TransportErrorCategory::Unknown, false, generation);
         return false;
     }
 
-    if (!_wakeup->valid()) {
-        reportError(QStringLiteral("Cannot create SSH worker wakeup socket."),
-                    TransportErrorCategory::Io);
+    if (!_state->wakeup->valid()) {
+        _state->reportError(QStringLiteral("Cannot create SSH worker wakeup socket."),
+                            TransportErrorCategory::Io, false, generation);
         return false;
     }
 
-    if (!_config.isValid()) {
-        reportError(tr("Invalid SSH configuration."),
-                    TransportErrorCategory::Configuration);
+    if (!_state->config.isValid()) {
+        _state->reportError(tr("Invalid SSH configuration."),
+                            TransportErrorCategory::Configuration, false, generation);
         return false;
     }
 
     // 确保 known_hosts 所在目录存在，否则首次信任写入会失败。
-    const QString kh = _knownHostsPath;
+    const QString kh = _state->knownHostsPath;
     QDir().mkpath(QFileInfo(kh).absolutePath());
 
-    _running.store(true);
-    _connected.store(false);
-    _readPaused.store(false);
+    {
+        QMutexLocker lock(&_state->lifecycleMutex);
+        _state->activeGeneration.store(generation, std::memory_order_release);
+        _state->running.store(true, std::memory_order_release);
+        _state->connected.store(false, std::memory_order_release);
+    }
+    _state->readPaused.store(false, std::memory_order_release);
     {
         // 新连接不得继承上一代会话尚未执行的辅助命令，避免命令被发往错误主机。
-        QMutexLocker lock(&_commandMutex);
-        _commandQueue.clear();
-        _commandActive.store(false, std::memory_order_release);
+        QMutexLocker lock(&_state->commandMutex);
+        _state->commandQueue.clear();
+        _state->commandActive.store(false, std::memory_order_release);
     }
     {
-        QMutexLocker lock(&_monitorMutex);
-        _monitorEnabled = false;
-        ++_monitorGeneration;
-        _monitorRequestId = 0;
+        QMutexLocker lock(&_state->monitorMutex);
+        _state->monitorEnabled = false;
+        ++_state->monitorGeneration;
+        _state->monitorRequestId = 0;
     }
-    // 注意：不重置 _pendingSize —— attachTransport 在 connectToHost()
+    // 注意：不重置 pendingSize —— attachTransport 在 connectToHost()
     // 之前已通过 resizeTerminal() 写入当前终端尺寸，worker 打开 channel
     // 时以它作为初始 PTY 尺寸。
 
-    // 唤醒 socket 按值捕获：被放弃的 worker 可能在本对象析构后仍用它
-    // （见 SshTransport.h 中 _wakeup 的注释）。
-    std::shared_ptr<SshWorkerWakeup> wakeup = _wakeup;
-    _thread = QThread::create([this, wakeup]() { workerMain(wakeup); });
+    // 工作线程仅按值捕获共享状态和连接代际，不持有裸 SshTransport*。
+    std::shared_ptr<WorkerState> state = _state;
+    _thread = QThread::create([state, generation]() { workerMain(state, generation); });
     _thread->setObjectName(QString::fromLatin1(SshWorkerThreadName));
     _thread->start();
     return true;
@@ -158,52 +356,57 @@ void SshTransport::disconnect()
 
 void SshTransport::disconnectInternal(int waitMs)
 {
-    _connectionGeneration.fetch_add(1, std::memory_order_acq_rel);
-    _running.store(false);
-    _wakeup->notify();
-    _readPaused.store(false, std::memory_order_release);
+    bool wasConnected = false;
+    {
+        QMutexLocker lock(&_state->lifecycleMutex);
+        const quint64 nextGeneration =
+            _connectionGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+        _state->activeGeneration.store(nextGeneration, std::memory_order_release);
+        _state->running.store(false, std::memory_order_release);
+        wasConnected = _state->connected.exchange(false, std::memory_order_acq_rel);
+    }
+    _state->wakeup->notify();
+    _state->readPaused.store(false, std::memory_order_release);
 
     // 唤醒可能阻塞在主机密钥决策上的工作线程。
     {
-        QMutexLocker lock(&_keyMutex);
-        _keyDecision = 0;
-        _keyWait.wakeAll();
+        QMutexLocker lock(&_state->keyMutex);
+        _state->keyDecision = 0;
+        _state->keyWait.wakeAll();
     }
-
-    const bool wasConnected = _connected.exchange(false);
     {
         // 整体赋值而非 clear()：clear 保留容量，经历过一次 1 MiB 峰值后
         // 这块堆内存会驻留到对象析构。disconnect 是冷路径，realloc 无关
         // 性能；热路径（deliverInbound 全消费处）保持 clear 不动。
-        QMutexLocker lock(&_inboundMutex);
-        ++_inboundGeneration;
-        _inbound = QByteArray{};
-        _inboundHead = 0;
-        _inboundScheduled = false;
-        _inboundClosed = false;
+        QMutexLocker lock(&_state->inboundMutex);
+        ++_state->inboundGeneration;
+        _state->inbound = QByteArray{};
+        _state->inboundHead = 0;
+        _state->inboundScheduled = false;
+        _state->inboundClosed = false;
     }
 
     {
         // 丢弃尚未开始的请求；正在执行的 channel 由工作线程退出路径统一回收。
-        QMutexLocker lock(&_commandMutex);
-        _commandQueue.clear();
+        QMutexLocker lock(&_state->commandMutex);
+        _state->commandQueue.clear();
     }
     {
-        QMutexLocker lock(&_monitorMutex);
-        _monitorEnabled = false;
-        ++_monitorGeneration;
-        _monitorRequestId = 0;
+        QMutexLocker lock(&_state->monitorMutex);
+        _state->monitorEnabled = false;
+        ++_state->monitorGeneration;
+        _state->monitorRequestId = 0;
     }
 
     if (_thread) {
-        // 唤醒事件循环立即检查 _running；waitMs 需覆盖连接+认证等
+        // 唤醒事件循环立即检查 running；waitMs 需覆盖连接+认证等
         // 阻塞调用串行的最坏场景（每步以 ConnectTimeoutSec 为上限）。
         if (_thread->wait(waitMs)) {
             delete _thread;
         } else {
             // 工作线程仍卡在不可中止的阻塞调用里。绝不能 delete 仍在
-            // 运行的 QThread（UB）：让它结束后自毁，并标记本对象不可再
-            // 启动新会话 —— 僵尸线程可能仍在访问成员。
+            // 运行的 QThread（UB）：让它结束后自毁，并标记本对象不再复用。
+            // 工作线程仅持有 shared_ptr<WorkerState>，析构本对象不会触发 UAF。
             qWarning("SshTransport: worker did not stop within %d ms; "
                      "deferring thread teardown", waitMs);
             _thread->disconnect();
@@ -214,18 +417,18 @@ void SshTransport::disconnectInternal(int waitMs)
         _thread = nullptr;
     }
     {
-        QMutexLocker lock(&_inboundMutex);
-        ++_inboundGeneration;
-        // 线程已 join，无并发写者：同样整体赋值归还峰值容量。
-        _inbound = QByteArray{};
-        _inboundHead = 0;
-        _inboundClosed = false;
-        _inboundScheduled = false;
+        QMutexLocker lock(&_state->inboundMutex);
+        ++_state->inboundGeneration;
+        // 归还峰值容量；若线程已放弃，锁保护并发写者。
+        _state->inbound = QByteArray{};
+        _state->inboundHead = 0;
+        _state->inboundClosed = false;
+        _state->inboundScheduled = false;
     }
     {
-        QMutexLocker lock(&_writeMutex);
-        _writeQueue = QByteArray{};  // 同上：归还 1 MiB 峰值容量
-        _pendingWriteBytes.store(0, std::memory_order_release);
+        QMutexLocker lock(&_state->writeMutex);
+        _state->writeQueue = QByteArray{};  // 同上：归还 1 MiB 峰值容量
+        _state->pendingWriteBytes.store(0, std::memory_order_release);
     }
 
     // 主动断开使旧的输入/EOF 投递失效，必须在清理完成后自行通知一次。
@@ -236,19 +439,23 @@ void SshTransport::disconnectInternal(int waitMs)
 
 void SshTransport::write(const QByteArray& data)
 {
-    if (data.isEmpty() || !_running.load(std::memory_order_acquire))
+    if (data.isEmpty() || !_state->running.load(std::memory_order_acquire))
         return;
 
-    QMutexLocker lock(&_writeMutex);
-    if (_pendingWriteBytes.load(std::memory_order_relaxed) + data.size()
-        > MaxPendingWriteBytes) {
-        reportError(tr("SSH write queue exceeded its 1 MiB limit."),
-                    TransportErrorCategory::Overload);
-        return;
+    {
+        QMutexLocker lock(&_state->writeMutex);
+        if (_state->pendingWriteBytes.load(std::memory_order_relaxed) + data.size()
+            > MaxPendingWriteBytes) {
+            lock.unlock();
+            _state->reportError(tr("SSH write queue exceeded its 1 MiB limit."),
+                                TransportErrorCategory::Overload, false,
+                                _connectionGeneration.load(std::memory_order_acquire));
+            return;
+        }
+        _state->writeQueue.append(data);
+        _state->pendingWriteBytes.fetch_add(data.size(), std::memory_order_release);
     }
-    _writeQueue.append(data);
-    _pendingWriteBytes.fetch_add(data.size(), std::memory_order_release);
-    _wakeup->notify();
+    _state->wakeup->notify();
 }
 
 void SshTransport::resizeTerminal(int cols, int rows)
@@ -256,181 +463,133 @@ void SshTransport::resizeTerminal(int cols, int rows)
     if (cols <= 0 || rows <= 0)
         return;
     // 单字发布：worker 侧一次 load 即得到一致的 (列, 行)，不会被撕成
-    // 「列来自本次、行来自下次」。此前是两个独立原子，属可发生的竞争。
-    _pendingSize.store(packPendingSize(cols, rows));
-    _wakeup->notify();
+    // 「列来自本次、行来自下次」。
+    _state->pendingSize.store(packPendingSize(cols, rows));
+    _state->wakeup->notify();
 }
 
 bool SshTransport::isConnected() const
 {
-    return _connected.load(std::memory_order_acquire);
+    return _state->connected.load(std::memory_order_acquire);
 }
 
 QString SshTransport::errorString() const
 {
-    QMutexLocker lock(&_errorMutex);
-    return _errorString;
+    QMutexLocker lock(&_state->errorMutex);
+    return _state->errorString;
 }
 
 bool SshTransport::setReadPaused(bool paused)
 {
-    _readPaused.store(paused, std::memory_order_release);
+    _state->readPaused.store(paused, std::memory_order_release);
     if (!paused) {
-        QMutexLocker lock(&_inboundMutex);
-        scheduleInboundLocked();
+        QMutexLocker lock(&_state->inboundMutex);
+        _state->scheduleInboundLocked();
     }
-    _wakeup->notify();
+    _state->wakeup->notify();
     return true;
 }
 
 void SshTransport::acceptHostKey()
 {
-    QMutexLocker lock(&_keyMutex);
-    _keyDecision = 1;
-    _keyWait.wakeAll();
+    QMutexLocker lock(&_state->keyMutex);
+    _state->keyDecision = 1;
+    _state->keyWait.wakeAll();
 }
 
 void SshTransport::rejectHostKey()
 {
-    QMutexLocker lock(&_keyMutex);
-    _keyDecision = 0;
-    _keyWait.wakeAll();
+    QMutexLocker lock(&_state->keyMutex);
+    _state->keyDecision = 0;
+    _state->keyWait.wakeAll();
 }
 
 bool SshTransport::executeCommand(quint64 requestId, QByteArray command)
 {
-    if (!_connected.load(std::memory_order_acquire) || requestId == 0
+    if (!_state->connected.load(std::memory_order_acquire) || requestId == 0
         || command.isEmpty() || command.size() > MaxCommandBytes) {
         return false;
     }
 
     // 此方法由 GUI 线程提交，工作线程在事件循环中取走；只保留一个待执行请求。
-    QMutexLocker lock(&_commandMutex);
-    if (_commandActive.load(std::memory_order_acquire)
-        || !_commandQueue.isEmpty())
+    QMutexLocker lock(&_state->commandMutex);
+    if (_state->commandActive.load(std::memory_order_acquire)
+        || !_state->commandQueue.isEmpty())
         return false;
-    _commandQueue.enqueue(CommandRequest{requestId, std::move(command)});
-    _wakeup->notify();
+    _state->commandQueue.enqueue(CommandRequest{requestId, std::move(command)});
+    _state->wakeup->notify();
     return true;
 }
 
 QString SshTransport::serverHostKeyFingerprint() const
 {
-    QMutexLocker lock(&_keyMutex);
-    return _serverHostKeyFingerprint;
+    QMutexLocker lock(&_state->keyMutex);
+    return _state->serverHostKeyFingerprint;
 }
 
 void SshTransport::startResourceMonitoring()
 {
-    if (!_connected.load(std::memory_order_acquire))
+    if (!_state->connected.load(std::memory_order_acquire))
         return;
-    QMutexLocker lock(&_monitorMutex);
-    if (_monitorEnabled)
+    QMutexLocker lock(&_state->monitorMutex);
+    if (_state->monitorEnabled)
         return;
-    _monitorEnabled = true;
-    _wakeup->notify();
-    ++_monitorGeneration;
-    _monitorRequestId = 0;
+    _state->monitorEnabled = true;
+    _state->wakeup->notify();
+    ++_state->monitorGeneration;
+    _state->monitorRequestId = 0;
 }
 
 void SshTransport::stopResourceMonitoring()
 {
-    QMutexLocker lock(&_monitorMutex);
-    if (!_monitorEnabled && _monitorRequestId == 0)
+    QMutexLocker lock(&_state->monitorMutex);
+    if (!_state->monitorEnabled && _state->monitorRequestId == 0)
         return;
-    _monitorEnabled = false;
-    ++_monitorGeneration;
-    _monitorRequestId = 0;
-    _wakeup->notify();
+    _state->monitorEnabled = false;
+    ++_state->monitorGeneration;
+    _state->monitorRequestId = 0;
+    _state->wakeup->notify();
 }
 
 bool SshTransport::requestResourceSample(quint64 requestId, bool includeFileSystems)
 {
-    if (!_connected.load(std::memory_order_acquire) || requestId == 0)
+    if (!_state->connected.load(std::memory_order_acquire) || requestId == 0)
         return false;
-    QMutexLocker lock(&_monitorMutex);
-    if (!_monitorEnabled || _monitorRequestId != 0)
+    QMutexLocker lock(&_state->monitorMutex);
+    if (!_state->monitorEnabled || _state->monitorRequestId != 0)
         return false;
-    _monitorRequestId = requestId;
-    _monitorIncludeFileSystems = includeFileSystems;
-    _wakeup->notify();
+    _state->monitorRequestId = requestId;
+    _state->monitorIncludeFileSystems = includeFileSystems;
+    _state->wakeup->notify();
     return true;
-}
-
-void SshTransport::reportError(const QString& message,
-                               TransportErrorCategory category, bool retryable)
-{
-    {
-        QMutexLocker lock(&_errorMutex);
-        _errorString = message;
-    }
-    // 两条信号在同一次 invokeMethod 内按约定顺序发出，保证 TerminalSession
-    // 看到 errorOccurred 时 transportError 已经到达。
-    QMetaObject::invokeMethod(this, [this, message, category, retryable]() {
-        emit transportError(TransportError{category, 0, message, retryable});
-        emit errorOccurred(message);
-    }, Qt::QueuedConnection);
-}
-
-void SshTransport::emitReadyRead(const QByteArray& data)
-{
-    QMutexLocker lock(&_inboundMutex);
-    // worker 读取前按剩余容量限长，唯一消费者只会增加可用容量。
-    Q_ASSERT(data.size() <= MaxInboundBytes - (_inbound.size() - _inboundHead));
-    if (_inboundHead > 0 && _inbound.size() + data.size() > MaxInboundBytes) {
-        _inbound.remove(0, _inboundHead);
-        _inboundHead = 0;
-    }
-    _inbound.append(data);
-    _inboundReceivedBytes += static_cast<quint64>(data.size());
-    _inboundPeakBytes = std::max(_inboundPeakBytes, _inbound.size() - _inboundHead);
-    scheduleInboundLocked();
-}
-
-qsizetype SshTransport::inboundCapacity() const
-{
-    QMutexLocker lock(&_inboundMutex);
-    return MaxInboundBytes - (_inbound.size() - _inboundHead);
 }
 
 SshTransport::InboundStatistics SshTransport::inboundStatistics() const
 {
-    QMutexLocker lock(&_inboundMutex);
-    return {_inboundReceivedBytes, _inboundDeliveredBytes,
-            _inbound.size() - _inboundHead, _inboundPeakBytes};
-}
-
-void SshTransport::scheduleInboundLocked()
-{
-    if (_inboundScheduled || _readPaused.load(std::memory_order_acquire)
-        || (_inbound.size() == _inboundHead && !_inboundClosed))
-        return;
-    _inboundScheduled = true;
-    const quint64 generation = _inboundGeneration;
-    QMetaObject::invokeMethod(this, [this, generation] {
-        deliverInbound(generation);
-    }, Qt::QueuedConnection);
+    QMutexLocker lock(&_state->inboundMutex);
+    return {_state->inboundReceivedBytes, _state->inboundDeliveredBytes,
+            _state->inbound.size() - _state->inboundHead, _state->inboundPeakBytes};
 }
 
 void SshTransport::deliverInbound(quint64 generation)
 {
     QByteArray bytes;
     {
-        QMutexLocker lock(&_inboundMutex);
-        if (generation != _inboundGeneration)
+        QMutexLocker lock(&_state->inboundMutex);
+        if (generation != _state->inboundGeneration)
             return;
-        if (_readPaused.load(std::memory_order_acquire)) {
-            _inboundScheduled = false;
+        if (_state->readPaused.load(std::memory_order_acquire)) {
+            _state->inboundScheduled = false;
             return;
         }
         const qsizetype count = std::min(InboundDeliveryBytes,
-                                         _inbound.size() - _inboundHead);
-        bytes = _inbound.mid(_inboundHead, count);
-        _inboundHead += count;
-        _inboundDeliveredBytes += static_cast<quint64>(count);
-        if (_inboundHead == _inbound.size()) {
-            _inbound.clear();
-            _inboundHead = 0;
+                                         _state->inbound.size() - _state->inboundHead);
+        bytes = _state->inbound.mid(_state->inboundHead, count);
+        _state->inboundHead += count;
+        _state->inboundDeliveredBytes += static_cast<quint64>(count);
+        if (_state->inboundHead == _state->inbound.size()) {
+            _state->inbound.clear();
+            _state->inboundHead = 0;
         }
     }
     // 不持锁发信号：输入泵可同步暂停，甚至关闭/重连当前 transport。
@@ -439,71 +598,33 @@ void SshTransport::deliverInbound(quint64 generation)
         emit readyRead(bytes);
     if (!guard)
         return;
-    _wakeup->notify();
+    _state->wakeup->notify();
     bool closed = false;
     {
-        QMutexLocker lock(&_inboundMutex);
-        if (generation != _inboundGeneration)
+        QMutexLocker lock(&_state->inboundMutex);
+        if (generation != _state->inboundGeneration)
             return;
-        _inboundScheduled = false;
-        closed = _inboundClosed && _inbound.isEmpty();
+        _state->inboundScheduled = false;
+        closed = _state->inboundClosed && _state->inbound.isEmpty();
         if (closed)
-            _inboundClosed = false;
+            _state->inboundClosed = false;
         else
-            scheduleInboundLocked();
+            _state->scheduleInboundLocked();
     }
-    if (closed && _connected.exchange(false))
+    if (closed && _state->connected.exchange(false))
         emit disconnected();
 }
 
-void SshTransport::emitSignal(void (SshTransport::*signal)())
-{
-    QMetaObject::invokeMethod(this, [this, signal]() {
-        emit (this->*signal)();
-    }, Qt::QueuedConnection);
-}
-
-void SshTransport::emitWarning(const QString& warning)
-{
-    // 与错误不同：告警不写入 _errorString，也不触发会话失败。
-    QMetaObject::invokeMethod(this, [this, warning]() {
-        emit warningOccurred(warning);
-    }, Qt::QueuedConnection);
-}
-
-void SshTransport::emitCommandFinished(quint64 requestId,
-                                       QByteArray standardOutput,
-                                       QByteArray standardError,
-                                       QString errorMessage)
-{
-    // 移动捕获可避免复制较大的输出，同时保证信号最终在对象所属的 GUI 线程发出。
-    QMetaObject::invokeMethod(
-        this,
-        [this, requestId, standardOutput = std::move(standardOutput),
-         standardError = std::move(standardError),
-         errorMessage = std::move(errorMessage)]() {
-            emit commandFinished(requestId, standardOutput, standardError,
-                                 errorMessage);
-        },
-        Qt::QueuedConnection);
-}
-
-void SshTransport::emitResourceSampleFinished(quint64 requestId,
-                                              QByteArray payload,
-                                              QString errorMessage)
-{
-    QMetaObject::invokeMethod(
-        this,
-        [this, requestId, payload = std::move(payload),
-         errorMessage = std::move(errorMessage)]() {
-            emit resourceSampleFinished(requestId, payload, errorMessage);
-        },
-        Qt::QueuedConnection);
-}
-
-void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
+void SshTransport::workerMain(std::shared_ptr<WorkerState> state, quint64 generation)
 {
     NovaTerm::setCurrentThreadName(SshWorkerThreadName);
+    WorkerState& s = *state;
+    const auto& wakeup = s.wakeup;
+    const auto reportError = [&s, generation](const QString& message,
+                                              TransportErrorCategory category = TransportErrorCategory::Io,
+                                              bool retryable = false) {
+        s.reportError(message, category, retryable, generation);
+    };
     ssh_session session = ssh_new();
     if (!session) {
         reportError(tr("Failed to create SSH session."),
@@ -511,16 +632,16 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         return;
     }
 
-    const QByteArray host = _config.host.trimmed().toUtf8();
-    const QByteArray user = _config.username.trimmed().toUtf8();
-    const QByteArray term = _config.terminalType.trimmed().isEmpty()
+    const QByteArray host = s.config.host.trimmed().toUtf8();
+    const QByteArray user = s.config.username.trimmed().toUtf8();
+    const QByteArray term = s.config.terminalType.trimmed().isEmpty()
         ? QByteArrayLiteral("xterm-256color")
-        : _config.terminalType.trimmed().toUtf8();
+        : s.config.terminalType.trimmed().toUtf8();
 
-    int port = static_cast<int>(_config.port);
+    int port = static_cast<int>(s.config.port);
     long timeoutSec = ConnectTimeoutSec;
     const QByteArray knownHosts =
-        QDir::toNativeSeparators(_knownHostsPath).toUtf8();
+        QDir::toNativeSeparators(s.knownHostsPath).toUtf8();
     const char* hostKeyAlgorithms =
         "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256,ssh-rsa";
 
@@ -528,9 +649,9 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
     ssh_options_set(session, SSH_OPTIONS_PORT, &port);
     ssh_options_set(session, SSH_OPTIONS_USER, user.constData());
     ssh_options_set(session, SSH_OPTIONS_KNOWNHOSTS, knownHosts.constData());
-    if (!_processUserConfiguration) {
-        const auto directory = QDir::toNativeSeparators(QFileInfo(_knownHostsPath).absolutePath()).toUtf8();
-        if (ssh_options_set(session, SSH_OPTIONS_PROCESS_CONFIG, &_processUserConfiguration) != SSH_OK
+    if (!s.processUserConfiguration) {
+        const auto directory = QDir::toNativeSeparators(QFileInfo(s.knownHostsPath).absolutePath()).toUtf8();
+        if (ssh_options_set(session, SSH_OPTIONS_PROCESS_CONFIG, &s.processUserConfiguration) != SSH_OK
             || ssh_options_set(session, SSH_OPTIONS_SSH_DIR, directory.constData()) != SSH_OK
             || ssh_options_set(session, SSH_OPTIONS_GLOBAL_KNOWNHOSTS, knownHosts.constData()) != SSH_OK) {
             reportError(QStringLiteral("Cannot isolate SSH configuration."), TransportErrorCategory::Configuration);
@@ -553,10 +674,15 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
     // ── 连接 ─────────────────────────────────────────────
     if (ssh_connect(session) != SSH_OK) {
         reportError(tr("SSH connection to %1:%2 failed: %3")
-                        .arg(_config.host)
-                        .arg(_config.port)
+                        .arg(s.config.host)
+                        .arg(s.config.port)
                         .arg(QString::fromUtf8(ssh_get_error(session))),
                     TransportErrorCategory::Connection, true);
+        ssh_free(session);
+        return;
+    }
+    if (!s.running.load(std::memory_order_acquire)) {
+        ssh_disconnect(session);
         ssh_free(session);
         return;
     }
@@ -586,8 +712,8 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
 
     if (knownState != SSH_KNOWN_HOSTS_OK) {
         SshHostKeyInfo info;
-        info.host = _config.host;
-        info.port = _config.port;
+        info.host = s.config.host;
+        info.port = s.config.port;
         info.status = (knownState == SSH_KNOWN_HOSTS_CHANGED
                        || knownState == SSH_KNOWN_HOSTS_OTHER)
             ? SshHostKeyStatus::Changed
@@ -610,37 +736,43 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
 
         // 请求 UI 决策，然后在此线程上等待（带超时，可被 disconnect 唤醒）。
         //
-        // _keyDecision 的复位必须在 _keyMutex 内：其余所有写入方
+        // s.keyDecision 的复位必须在 s.keyMutex 内：其余所有写入方
         // （acceptHostKey / rejectHostKey / disconnectInternal）都持该锁。
         // 锁外写会与「取锁前的那个窗口」竞争 —— 若 accept/reject 落在复位与
         // 取锁之间，该判定会被这里的 -1 覆盖，工作线程随后在永不为假的谓词上
         // 空等（对话框已关、连接无限挂起）；反向时序则会让连接凭一个用户
         // 并未为它做过的判定继续，等于跳过主机密钥校验。
         // 取锁后 while 会重新检查谓词，故复位与等待之间的决策不会丢失。
-        {
-            QMutexLocker lock(&_keyMutex);
-            _keyDecision = -1;
+        if (!s.running.load(std::memory_order_acquire)) {
+            ssh_key_free(serverKey);
+            ssh_disconnect(session);
+            ssh_free(session);
+            return;
         }
-        QMetaObject::invokeMethod(this, [this, info]() {
-            emit hostKeyRequired(info);
-        }, Qt::QueuedConnection);
-
         {
-            QMutexLocker lock(&_keyMutex);
-            while (_running.load(std::memory_order_acquire) && _keyDecision < 0)
-                _keyWait.wait(&_keyMutex, 100);
+            QMutexLocker lock(&s.keyMutex);
+            s.keyDecision = -1;
+        }
+        s.emitHostKeyRequired(info, generation);
+
+        int decision = -1;
+        {
+            QMutexLocker lock(&s.keyMutex);
+            while (s.running.load(std::memory_order_acquire) && s.keyDecision < 0)
+                s.keyWait.wait(&s.keyMutex, 100);
+            decision = s.keyDecision;
         }
 
-        if (!_running.load(std::memory_order_acquire)) {
+        if (!s.running.load(std::memory_order_acquire)) {
             // disconnect() 已请求中止。
             ssh_key_free(serverKey);
             ssh_disconnect(session);
             ssh_free(session);
             return;
         }
-        if (_keyDecision != 1) {
+        if (decision != 1) {
             reportError(tr("Host key verification failed; connection aborted."),
-                    TransportErrorCategory::HostKey);
+                        TransportErrorCategory::HostKey);
             ssh_key_free(serverKey);
             ssh_disconnect(session);
             ssh_free(session);
@@ -654,14 +786,15 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         // 的做法降级为“仅本次会话信任”并告警，不能因此中断已经获准的连接；
         // 下一次连接会重新要求确认，不会静默跳过校验。
         if (ssh_session_update_known_hosts(session) != SSH_OK) {
-            emitWarning(tr("Host key for %1:%2 is trusted for this session only: "
+            s.emitWarning(tr("Host key for %1:%2 is trusted for this session only: "
                            "cannot update %3 (%4). The next connection will ask "
                            "again; check the file permissions or set a writable "
                            "known_hosts path.")
-                            .arg(_config.host)
-                            .arg(_config.port)
-                            .arg(_knownHostsPath,
-                                 QString::fromUtf8(ssh_get_error(session))));
+                            .arg(s.config.host)
+                            .arg(s.config.port)
+                            .arg(s.knownHostsPath,
+                                 QString::fromUtf8(ssh_get_error(session))),
+                          generation);
         }
     }
     {
@@ -674,25 +807,32 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
                 reinterpret_cast<const char*>(hash), qsizetype(length)).toHex());
             ssh_clean_pubkey_hash(&hash);
         }
-        QMutexLocker lock(&_keyMutex);
-        _serverHostKeyFingerprint = fingerprint;
+        QMutexLocker lock(&s.keyMutex);
+        if (s.activeGeneration.load(std::memory_order_acquire) == generation)
+            s.serverHostKeyFingerprint = fingerprint;
     }
     ssh_key_free(serverKey);
 
+    if (!s.running.load(std::memory_order_acquire)) {
+        ssh_disconnect(session);
+        ssh_free(session);
+        return;
+    }
+
     // ── 认证 ─────────────────────────────────────────────
     int authResult = SSH_AUTH_ERROR;
-    if (_config.authMethod == QStringLiteral("publickey")) {
+    if (s.config.authMethod == QStringLiteral("publickey")) {
         ssh_key privkey = nullptr;
         const QByteArray keyPath =
-            QDir::toNativeSeparators(_config.privateKeyPath.trimmed()).toUtf8();
-        const QByteArray passphrase = _config.keyPassphrase.toUtf8();
+            QDir::toNativeSeparators(s.config.privateKeyPath.trimmed()).toUtf8();
+        const QByteArray passphrase = s.config.keyPassphrase.toUtf8();
         if (ssh_pki_import_privkey_file(
                 keyPath.constData(),
                 passphrase.isEmpty() ? nullptr : passphrase.constData(),
                 nullptr, nullptr, &privkey) != SSH_OK
             || !privkey) {
             reportError(tr("Failed to load private key %1: %2")
-                            .arg(_config.privateKeyPath,
+                            .arg(s.config.privateKeyPath,
                                  QString::fromUtf8(ssh_get_error(session))),
                         TransportErrorCategory::Configuration);
             ssh_disconnect(session);
@@ -703,7 +843,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         ssh_key_free(privkey);
         if (authResult != SSH_AUTH_SUCCESS) {
             reportError(tr("Public key authentication failed for %1@%2: %3")
-                            .arg(_config.username, _config.host,
+                            .arg(s.config.username, s.config.host,
                                  QString::fromUtf8(ssh_get_error(session))),
                         TransportErrorCategory::Authentication);
             ssh_disconnect(session);
@@ -711,18 +851,24 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
             return;
         }
     } else {
-        const QByteArray pass = _config.password.toUtf8();
+        const QByteArray pass = s.config.password.toUtf8();
         authResult =
             ssh_userauth_password(session, user.constData(), pass.constData());
         if (authResult != SSH_AUTH_SUCCESS) {
             reportError(tr("Password authentication failed for %1@%2: %3")
-                            .arg(_config.username, _config.host,
+                            .arg(s.config.username, s.config.host,
                                  QString::fromUtf8(ssh_get_error(session))),
                         TransportErrorCategory::Authentication);
             ssh_disconnect(session);
             ssh_free(session);
             return;
         }
+    }
+
+    if (!s.running.load(std::memory_order_acquire)) {
+        ssh_disconnect(session);
+        ssh_free(session);
+        return;
     }
 
     // ── 打开 channel：PTY + shell ────────────────────────
@@ -740,8 +886,8 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
 
     // 仅请求创建快照中明确携带的环境变量。服务器可拒绝 AcceptEnv；
     // 拒绝时 Shell 不会发布提示符标记，交互命令能力保持不可用。
-    for (auto it = _config.environment.cbegin();
-         it != _config.environment.cend(); ++it) {
+    for (auto it = s.config.environment.cbegin();
+         it != s.config.environment.cend(); ++it) {
         const QByteArray name = it.key().toUtf8();
         const QByteArray value = it.value().toUtf8();
         (void)ssh_channel_request_env(channel, name.constData(),
@@ -750,7 +896,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
 
     // 一次 load 取回成对的尺寸：此前对 _pendingCols 连 load 两次，守卫与
     // 取值可能来自不同的 resize。
-    const auto [pendingCols, pendingRows] = unpackPendingSize(_pendingSize.load());
+    const auto [pendingCols, pendingRows] = unpackPendingSize(s.pendingSize.load());
     const int startCols = pendingCols > 0 ? pendingCols : 80;
     const int startRows = pendingRows > 0 ? pendingRows : 24;
 
@@ -792,8 +938,22 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         return;
     }
 
-    _connected.store(true);
-    emitSignal(&SshTransport::connected);
+    {
+        QMutexLocker lock(&s.lifecycleMutex);
+        if (!s.running.load(std::memory_order_acquire)
+            || s.activeGeneration.load(std::memory_order_acquire) != generation) {
+            lock.unlock();
+            ssh_event_remove_fd(event, wakeup->descriptor());
+            ssh_event_free(event);
+            ssh_channel_close(channel);
+            ssh_channel_free(channel);
+            ssh_disconnect(session);
+            ssh_free(session);
+            return;
+        }
+        s.connected.store(true, std::memory_order_release);
+    }
+    s.emitSignal(&SshTransport::connected, generation);
 
     // 认证和主 Shell 建立完成后切换为非阻塞模式。此后所有可能返回
     // SSH_AGAIN 的 channel 操作由网络就绪或控制唤醒继续推进，避免辅助
@@ -822,7 +982,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
     commandCallbacks.channel_exit_status_function = commandExitStatusCallback;
     ssh_callbacks_init(&commandCallbacks);
 
-    const auto finishCommand = [this, &commandChannel, &commandRequestId,
+    const auto finishCommand = [&s, generation, &commandChannel, &commandRequestId,
                                 &commandOutput, &commandErrorOutput,
                                 &commandState, &commandText,
                                 &commandCompletion](QString errorMessage) {
@@ -834,13 +994,13 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         ssh_channel_close(commandChannel);
         ssh_channel_free(commandChannel);
         commandChannel = nullptr;
-        _commandActive.store(false, std::memory_order_release);
+        s.commandActive.store(false, std::memory_order_release);
         commandState = ExecState::Closed;
         commandText.clear();
         commandCompletion.reset();
-        emitCommandFinished(commandRequestId, std::move(commandOutput),
-                            std::move(commandErrorOutput),
-                            std::move(errorMessage));
+        s.emitCommandFinished(commandRequestId, std::move(commandOutput),
+                              std::move(commandErrorOutput),
+                              std::move(errorMessage), generation);
         commandRequestId = 0;
         commandOutput.clear();
         commandErrorOutput.clear();
@@ -878,23 +1038,23 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
     };
 
     const auto finishMonitorRequest =
-        [this, &monitorGeneration, &monitorRequestId](QByteArray payload,
-                                                      QString error) {
+        [&s, generation, &monitorGeneration, &monitorRequestId](QByteArray payload,
+                                                                QString error) {
         const quint64 completedId = monitorRequestId;
         bool deliver = false;
         {
-            QMutexLocker lock(&_monitorMutex);
-            if (_monitorEnabled
-                && _monitorGeneration == monitorGeneration
-                && _monitorRequestId == completedId) {
-                _monitorRequestId = 0;
+            QMutexLocker lock(&s.monitorMutex);
+            if (s.monitorEnabled
+                && s.monitorGeneration == monitorGeneration
+                && s.monitorRequestId == completedId) {
+                s.monitorRequestId = 0;
                 deliver = true;
             }
         }
         monitorRequestId = 0;
         if (deliver && completedId != 0) {
-            emitResourceSampleFinished(completedId, std::move(payload),
-                                       std::move(error));
+            s.emitResourceSampleFinished(completedId, std::move(payload),
+                                         std::move(error), generation);
         }
     };
 
@@ -941,15 +1101,15 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
     qsizetype shellWriteHead = 0;
     int pollTimeoutMs = 0;
 
-    while (_running.load(std::memory_order_acquire)
+    while (s.running.load(std::memory_order_acquire)
            && channel
            && ssh_is_connected(session)) {
         if (ssh_event_dopoll(event, pollTimeoutMs) == SSH_ERROR) {
             reportError(QStringLiteral("SSH event loop failed."),
                         TransportErrorCategory::Io, true);
-            _running.store(false);
+            s.running.store(false);
         }
-        if (!_running.load(std::memory_order_acquire))
+        if (!s.running.load(std::memory_order_acquire))
             break;
         pollTimeoutMs = -1;
         const auto deadline = [&pollTimeoutMs](qint64 remaining) {
@@ -958,33 +1118,33 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         };
 
         // drain 对端数据（暂停时仍轮询协议，避免 SSH 窗口/流控死锁）
-        if (!_readPaused.load(std::memory_order_acquire)) {
+        if (!s.readPaused.load(std::memory_order_acquire)) {
             QElapsedTimer readTimer;
             readTimer.start();
             qsizetype readBytes = 0;
             while (readBytes < ShellReadBudgetBytes && readTimer.elapsed() < ReadBudgetMs
-                   && _running.load(std::memory_order_acquire)) {
+                   && s.running.load(std::memory_order_acquire)) {
                 char buf[65536];
-                const qsizetype available = inboundCapacity();
-                if (available == 0 || _readPaused.load(std::memory_order_acquire))
+                const qsizetype available = s.inboundCapacity();
+                if (available == 0 || s.readPaused.load(std::memory_order_acquire))
                     break;
                 const int n =
                     ssh_channel_read_nonblocking(channel, buf,
                         static_cast<uint32_t>(std::min<qsizetype>(sizeof(buf), available)), 0);
                 if (n > 0) {
                     readBytes += n;
-                    emitReadyRead(QByteArray(buf, n));
+                    s.emitReadyReadForGeneration(QByteArray(buf, n), generation);
                 } else if (n == 0 || n == SSH_AGAIN) {
                     break;   // 当前无数据
                 } else if (ssh_channel_is_eof(channel)) {
-                    _running.store(false);
+                    s.running.store(false);
                     break;
                 } else {
                     reportError(tr("SSH channel read error: %1")
                                     .arg(QString::fromUtf8(
                                         ssh_get_error(session))),
-                    TransportErrorCategory::Io, true);
-                    _running.store(false);
+                                TransportErrorCategory::Io, true);
+                    s.running.store(false);
                     break;
                 }
             }
@@ -993,8 +1153,8 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         // 消费 GUI 线程提交的用户输入
         QByteArray toWrite;
         {
-            QMutexLocker lock(&_writeMutex);
-            toWrite.swap(_writeQueue);
+            QMutexLocker lock(&s.writeMutex);
+            toWrite.swap(s.writeQueue);
         }
         if (shellWriteHead > 0
             && shellPendingWrite.size() + toWrite.size() > MaxPendingWriteBytes) {
@@ -1014,18 +1174,16 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
                     shellPendingWrite.clear();
                     shellWriteHead = 0;
                 }
-                _pendingWriteBytes.fetch_sub(n, std::memory_order_release);
+                s.releaseWrittenBytesForGeneration(n, generation);
                 if (!shellPendingWrite.isEmpty())
                     deadline(0);
-                QMetaObject::invokeMethod(
-                    this, [this, n] { emit bytesWritten(n); },
-                    Qt::QueuedConnection);
+                s.emitBytesWritten(n, generation);
             } else if (n != SSH_AGAIN) {
-                    reportError(tr("SSH channel write failed: %1")
-                                    .arg(QString::fromUtf8(
-                                        ssh_get_error(session))),
-                    TransportErrorCategory::Io, true);
-                _running.store(false);
+                reportError(tr("SSH channel write failed: %1")
+                                .arg(QString::fromUtf8(
+                                    ssh_get_error(session))),
+                            TransportErrorCategory::Io, true);
+                s.running.store(false);
             }
         }
 
@@ -1035,26 +1193,26 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
             CommandRequest request;
             bool hasRequest = false;
             {
-                QMutexLocker lock(&_commandMutex);
-                if (!_commandQueue.isEmpty()) {
-                    request = _commandQueue.dequeue();
-                    _commandActive.store(true, std::memory_order_release);
+                QMutexLocker lock(&s.commandMutex);
+                if (!s.commandQueue.isEmpty()) {
+                    request = s.commandQueue.dequeue();
+                    s.commandActive.store(true, std::memory_order_release);
                     hasRequest = true;
                 }
             }
 
             if (hasRequest) {
                 commandChannel = ssh_channel_new(session);
-                _commandActive.store(true, std::memory_order_release);
+                s.commandActive.store(true, std::memory_order_release);
                 commandRequestId = request.requestId;
                 commandText = std::move(request.command);
                 commandCompletion.reset();
                 if (!commandChannel) {
                     const QString error = tr("Failed to execute remote command: %1")
                         .arg(QString::fromUtf8(ssh_get_error(session)));
-                    emitCommandFinished(commandRequestId, {}, {}, error);
+                    s.emitCommandFinished(commandRequestId, {}, {}, error, generation);
                     commandRequestId = 0;
-                    _commandActive.store(false, std::memory_order_release);
+                    s.commandActive.store(false, std::memory_order_release);
                 } else if (ssh_set_channel_callbacks(
                                commandChannel, &commandCallbacks) != SSH_OK) {
                     finishCommand(tr("Failed to monitor remote command completion: %1")
@@ -1094,7 +1252,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
                 QElapsedTimer readTimer;
                 readTimer.start();
                 while (readBytes < AuxiliaryReadBudgetBytes && readTimer.elapsed() < ReadBudgetMs
-                       && _running.load(std::memory_order_acquire)) {
+                       && s.running.load(std::memory_order_acquire)) {
                     char buffer[16 * 1024];
                     const qsizetype remaining = MaxCommandOutputBytes - destination.size();
                     const int count = ssh_channel_read_nonblocking(
@@ -1160,11 +1318,11 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         bool requestedFileSystems = false;
         quint64 requestedGeneration = 0;
         {
-            QMutexLocker lock(&_monitorMutex);
-            monitorEnabled = _monitorEnabled;
-            requestedMonitorId = _monitorRequestId;
-            requestedFileSystems = _monitorIncludeFileSystems;
-            requestedGeneration = _monitorGeneration;
+            QMutexLocker lock(&s.monitorMutex);
+            monitorEnabled = s.monitorEnabled;
+            requestedMonitorId = s.monitorRequestId;
+            requestedFileSystems = s.monitorIncludeFileSystems;
+            requestedGeneration = s.monitorGeneration;
         }
 
         if ((!monitorEnabled || (monitorChannel
@@ -1246,7 +1404,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
                 QElapsedTimer readTimer;
                 readTimer.start();
                 while (readBytes < AuxiliaryReadBudgetBytes && readTimer.elapsed() < ReadBudgetMs
-                       && _running.load(std::memory_order_acquire)) {
+                       && s.running.load(std::memory_order_acquire)) {
                     char buffer[16 * 1024];
                     const int count = ssh_channel_read_nonblocking(
                         monitorChannel, buffer, sizeof(buffer), stream);
@@ -1306,7 +1464,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
 
         // 应用窗口尺寸变更
         const auto [latestCols, latestRows] =
-            unpackPendingSize(_pendingSize.load());
+            unpackPendingSize(s.pendingSize.load());
         const int pc = latestCols;
         const int pr = latestRows;
         if (pc > 0 && pr > 0 && (pc != appliedCols || pr != appliedRows)) {
@@ -1319,7 +1477,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
             if (resizeResult != SSH_OK && resizeResult != SSH_AGAIN) {
                 reportError(tr("Failed to resize the remote PTY: %1")
                                 .arg(QString::fromUtf8(ssh_get_error(session))),
-                    TransportErrorCategory::Protocol);
+                            TransportErrorCategory::Protocol);
             }
             if (resizeResult == SSH_OK) {
                 appliedCols = pc;
@@ -1329,17 +1487,17 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         }
 
         // keepalive：发送 SSH_MSG_IGNORE 保活（0 表示禁用）
-        if (_keepAliveMs > 0 && keepaliveTimer.elapsed() >= _keepAliveMs) {
+        if (s.keepAliveMs > 0 && keepaliveTimer.elapsed() >= s.keepAliveMs) {
             ssh_send_ignore(session, "");
             keepaliveTimer.restart();
         }
 
         if ((ssh_channel_is_eof(channel) && ssh_channel_poll(channel, 0) <= 0)
             || !ssh_is_connected(session))
-            _running.store(false);
+            s.running.store(false);
 
-        if (_keepAliveMs > 0)
-            deadline(_keepAliveMs - keepaliveTimer.elapsed());
+        if (s.keepAliveMs > 0)
+            deadline(s.keepAliveMs - keepaliveTimer.elapsed());
         if (commandChannel)
             deadline(CommandTimeoutMs - commandTimer.elapsed());
         if (monitorEnabled && !monitorChannel)
@@ -1349,7 +1507,7 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         if (monitorChannel && monitorRequestId != 0)
             deadline(MonitorResponseTimeoutMs - monitorTimer.elapsed());
         // libssh 中可能已有未消费字节，不能只等待下一次 socket 可读。
-        if (!_readPaused.load(std::memory_order_acquire) && inboundCapacity() > 0
+        if (!s.readPaused.load(std::memory_order_acquire) && s.inboundCapacity() > 0
             && ssh_channel_poll(channel, 0) > 0)
             deadline(0);
         if (commandChannel && (ssh_channel_poll(commandChannel, 0) > 0
@@ -1361,7 +1519,12 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
     }
 
     // ── 关闭 ─────────────────────────────────────────────
-    const bool wasConnected = _connected.load();
+    bool wasConnected = false;
+    {
+        QMutexLocker lock(&s.lifecycleMutex);
+        wasConnected = s.activeGeneration.load(std::memory_order_acquire) == generation
+            && s.connected.load(std::memory_order_acquire);
+    }
 
     if (commandChannel)
         finishCommand(tr("SSH connection closed before the command completed."));
@@ -1380,9 +1543,6 @@ void SshTransport::workerMain(const std::shared_ptr<SshWorkerWakeup>& wakeup)
         ssh_disconnect(session);
     ssh_free(session);
 
-    if (wasConnected) {
-        QMutexLocker lock(&_inboundMutex);
-        _inboundClosed = true;
-        scheduleInboundLocked();
-    }
+    if (wasConnected)
+        s.closeInboundForGeneration(generation);
 }

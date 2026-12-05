@@ -12,8 +12,8 @@ class SshTransportTestAccess {
 public:
     static void connected(SshTransport& transport)
     {
-        transport._connected = true;
-        transport._serverHostKeyFingerprint = QString(64, QLatin1Char('a'));
+        transport._state->connected = true;
+        transport._state->serverHostKeyFingerprint = QString(64, QLatin1Char('a'));
     }
 };
 namespace {

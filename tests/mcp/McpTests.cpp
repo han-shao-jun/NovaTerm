@@ -106,16 +106,16 @@ class SshTransportTestAccess
 public:
     static void knownHosts(SshTransport& transport, const QString& path)
     {
-        transport._knownHostsPath = path;
-        transport._processUserConfiguration = false;
+        transport._state->knownHostsPath = path;
+        transport._state->processUserConfiguration = false;
     }
     static void connected(SshTransport& transport)
     {
-        transport._connected = true;
-        transport._serverHostKeyFingerprint = QString(64, QLatin1Char('a'));
+        transport._state->connected = true;
+        transport._state->serverHostKeyFingerprint = QString(64, QLatin1Char('a'));
     }
-    static int queued(SshTransport& transport) { return int(transport._commandQueue.size()); }
-    static void clearHostKey(SshTransport& transport) { transport._serverHostKeyFingerprint.clear(); }
+    static int queued(SshTransport& transport) { return int(transport._state->commandQueue.size()); }
+    static void clearHostKey(SshTransport& transport) { transport._state->serverHostKeyFingerprint.clear(); }
 };
 
 class LocalFake final : public ITransport

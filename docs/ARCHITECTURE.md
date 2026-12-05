@@ -567,7 +567,7 @@ Windows 驱动 RX 初始化与容量核验仍在 I/O 线程的每次打开中执
 | Search Worker | `nvterm-search` | `SearchEngine.cpp`（`Impl::run`） |
 | Reflow Worker | `nvterm-reflow` | `LineLayout.cpp`（`ReflowEngine::Impl::run`） |
 | Glyph Rasterization Worker | `nvterm-glyph` | `GlyphRasterizer.cpp`（`AsyncGlyphRasterizer::run`） |
-| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain`） |
+| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain`，仅持 `shared_ptr<WorkerState>` 与连接代际，超时放弃不触发 UAF 或提前 `ssh_finalize()`） |
 | 串口 I/O Worker | `nvterm-serial` | `SerialTransport.cpp`（`SerialIoThread::run`） |
 | SFTP 会话 Worker | `nvterm-sftp` | `SftpSession.cpp`（`workerMain`） |
 | ConPTY 生命周期线程 | `nvterm-conpty` | `ConPtySession.cpp`（`start`，运行在 `LocalShellTransport` 建的生命周期线程上） |
