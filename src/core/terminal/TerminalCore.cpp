@@ -512,6 +512,43 @@ public:
             Qt::QueuedConnection);
     }
 
+    // 把光标完整状态打包进单个 64 位原子字，供 GUI / 渲染层在 overlay-only 帧无锁读取，
+    // 避免与 worker 持锁解析抢占 modelMutex；同时保证坐标与形态/可见性/闪烁不会撕裂。
+    // 位布局：[0..23] row(有符号24位) | [24..47] col(有符号24位) | [48..55] shape | [56] visible | [57] blink
+    static constexpr uint64_t packCursorState(
+        const NovaTerm::CursorState& state) noexcept
+    {
+        const uint64_t row = uint64_t(uint32_t(state.position.row) & 0xFFFFFFu);
+        const uint64_t col = uint64_t(uint32_t(state.position.col) & 0xFFFFFFu);
+        const uint64_t shape = uint64_t(static_cast<uint8_t>(state.shape));
+        const uint64_t visible = state.visible ? 1ull : 0ull;
+        const uint64_t blink = state.blink ? 1ull : 0ull;
+        return row | (col << 24) | (shape << 48)
+             | (visible << 56) | (blink << 57);
+    }
+
+    static constexpr NovaTerm::CursorState unpackCursorState(
+        uint64_t packed) noexcept
+    {
+        const auto signExtend24 = [](uint32_t value) noexcept -> int {
+            return (value & 0x800000u) != 0
+                ? int(value | 0xFF000000u)
+                : int(value);
+        };
+        NovaTerm::CursorState state;
+        state.position.row = signExtend24(uint32_t(packed & 0xFFFFFFu));
+        state.position.col = signExtend24(uint32_t((packed >> 24) & 0xFFFFFFu));
+        state.shape = static_cast<NovaTerm::CursorShape>((packed >> 48) & 0xFFu);
+        state.visible = ((packed >> 56) & 1ull) != 0;
+        state.blink = ((packed >> 57) & 1ull) != 0;
+        return state;
+    }
+
+    void publishCursorState(const NovaTerm::CursorState& state) noexcept
+    {
+        publishedCursor.store(packCursorState(state), std::memory_order_release);
+    }
+
     // 把屏幕尺寸按「高 16 位列、低 16 位行」打包进单个原子字发布。
     void publishScreenSize()
     {
@@ -550,6 +587,7 @@ public:
         };
         observer.cursorChanged = [this](const NovaTerm::CursorState& value) {
             cursor = value;
+            publishCursorState(value);
             cursorChanged = true;
         };
         observer.titleChanged = [this](const std::string& value) {
@@ -616,6 +654,7 @@ public:
         adapter = std::make_unique<NovaTerm::VTAdapter>(
             screen.columns(), screen.rows(), screen, scrollback,
             std::move(observer));
+        publishCursorState(cursor);
     }
 
     // 从命令队列取出可执行命令并执行。可执行的判定条件是
@@ -1019,6 +1058,8 @@ public:
     // 由 worker 顺带发布一次即可。打包成单字见 SshTransport 的 _pendingSize：
     // 两个字段分别发布会被撕成「列来自本次、行来自下次」。
     std::atomic<uint32_t> screenSize{0};
+    // 光标状态的 GUI 可读无锁原子缓存（worker 写、GUI 读），见 packCursorState。
+    std::atomic<uint64_t> publishedCursor{packCursorState(NovaTerm::CursorState{})};
     // 是否应答 OSC 52 读取查询。默认关闭（剪贴板外泄防护），见
     // createAdapter 的 selectionQuery 注释。
     std::atomic<bool> clipboardQueryAnswerEnabled{false};
@@ -1751,8 +1792,8 @@ u64 TerminalCore::modelRevision() const
 
 NovaTerm::CursorState TerminalCore::cursorState() const
 {
-    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
-    return _runtime->cursor;
+    return Runtime::unpackCursorState(
+        _runtime->publishedCursor.load(std::memory_order_acquire));
 }
 
 void TerminalCore::flushDamage()
@@ -1911,26 +1952,22 @@ void TerminalCore::cancelScrollbackReflow(u64 generation)
 
 NovaTerm::Position TerminalCore::cursorPosition() const
 {
-    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
-    return _runtime->cursor.position;
+    return cursorState().position;
 }
 
 bool TerminalCore::cursorVisible() const
 {
-    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
-    return _runtime->cursor.visible;
+    return cursorState().visible;
 }
 
 NovaTerm::CursorShape TerminalCore::cursorShape() const
 {
-    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
-    return _runtime->cursor.shape;
+    return cursorState().shape;
 }
 
 bool TerminalCore::cursorBlink() const
 {
-    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
-    return _runtime->cursor.blink;
+    return cursorState().blink;
 }
 
 QString TerminalCore::title() const

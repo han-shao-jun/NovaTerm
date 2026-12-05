@@ -584,7 +584,8 @@ Windows release 构建下不可用，因此 QThread 站点也在 worker 入口�
 | ScreenBuffer | Parser Worker | Renderer、测试 | Snapshot |
 | Scrollback active chunk | Parser Worker | 无直接共享 | seal 后发布 |
 | Scrollback sealed chunks | 无写入者 | Renderer、Search | 引用计数只读快照 |
-| Cursor/Properties | Parser Worker | UI、Renderer | 批次事件/Snapshot |
+| Cursor | Parser Worker | UI、Renderer | Snapshot；`cursorState()` 等读取 64 位打包原子字（行/列/形态/可见/闪烁同一次发布，不取 modelMutex） |
+| Properties | Parser Worker | UI、Renderer | 批次事件/Snapshot |
 | RenderCommandBuffer | GUI/Render 侧 | QRhi 提交 | Renderer 内部 |
 | Selection | View/Renderer | Renderer | Overlay |
 | Profile | ProfileManager | Session factory、UI | 不可变解析结果 |
