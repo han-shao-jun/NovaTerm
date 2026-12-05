@@ -587,68 +587,134 @@ public:
     bool confirmUpload(const QString& key, const std::optional<UploadConfirmations::Intent>& intent,
         const QString& token, std::optional<bool> confirmed)
     {
-        if (!intent) { complete(key, error("SESSION_NOT_AVAILABLE")); return false; }
+        if (!intent) {
+            complete(key, error("SESSION_NOT_AVAILABLE"));
+            return false;
+        }
         const auto decision = uploadConfirmations->check(*intent, token, confirmed);
-        if (decision.allowed) return true;
+        if (decision.allowed)
+            return true;
         auto reply = decision.reply;
         if (reply.value("ok").toBool()) {
-            auto data = reply.value("data").toObject(); data.insert("instanceId", instance); reply.insert("data", data);
+            auto data = reply.value("data").toObject();
+            data.insert("instanceId", instance);
+            reply.insert("data", data);
         }
-        complete(key, std::move(reply)); return false;
+        complete(key, std::move(reply));
+        return false;
     }
+
+    void completeTransferResult(const QString& key, const Result<QJsonObject>& result)
+    {
+        if (const auto* failed = std::get_if<Error>(&result))
+            complete(key, ToolCodec::encodeFailure(*failed));
+        else
+            complete(key, success(std::get<QJsonObject>(result)));
+    }
+
+    void executeSerialFileTransfer(PendingRequest* pending, const QString& key,
+                                   const Connection& connection)
+    {
+        if (!admit(pending))
+            return;
+        const auto& request = *pending->get<SerialFileTransferRequest>();
+        if (const auto prior = serialFileTransfers->replay(
+                connection.client, access.identityVersion(connection.client), request)) {
+            completeTransferResult(key, *prior);
+            return;
+        }
+        if (const auto* upload = std::get_if<StartSerialFileUploadRequest>(&request)) {
+            const auto saved = *upload;
+            const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
+                saved.localPath, saved.remoteName, saved.operationId, true, false);
+            if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed))
+                return;
+            pending = findRequest(key);
+            if (!pending)
+                return;
+        }
+        const auto result = serialFileTransfers->call(
+            connection.client, access.identityVersion(connection.client),
+            pending->connection, *pending->get<SerialFileTransferRequest>());
+        completeTransferResult(key, result);
+    }
+
+    void executeFileTransfer(PendingRequest* pending, const QString& key,
+                             const Connection& connection)
+    {
+        if (!admit(pending))
+            return;
+        const auto& request = *pending->get<FileTransferRequest>();
+        if (const auto prior = fileTransfers->replay(
+                connection.client, access.identityVersion(connection.client), request)) {
+            completeTransferResult(key, *prior);
+            return;
+        }
+        if (const auto* upload = std::get_if<StartFileUploadRequest>(&request)) {
+            const auto saved = *upload;
+            const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
+                saved.localPath, saved.remotePath, saved.operationId, false, saved.overwrite);
+            if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed))
+                return;
+            pending = findRequest(key);
+            if (!pending)
+                return;
+        }
+        const auto result = fileTransfers->call(
+            connection.client, access.identityVersion(connection.client),
+            pending->connection, *pending->get<FileTransferRequest>());
+        completeTransferResult(key, result);
+    }
+
+    bool shouldUseObservation(const ToolRequest& request, const QString& client) const
+    {
+        if (std::holds_alternative<InteractTerminalRequest>(request)
+            || std::holds_alternative<RequestElevationRequest>(request)) {
+            return true;
+        }
+        if (const auto* read = std::get_if<ReadContextRequest>(&request)) {
+            return read->source != ContextSource::Log
+                && (read->projection.has_value()
+                    || read->wait.has_value()
+                    || read->waitFor.has_value()
+                    || read->expandToken.has_value()
+                    || terminal->ownsCursor(client, read->sinceToken.value_or(QString{})));
+        }
+        if (const auto* search = std::get_if<SearchContextRequest>(&request))
+            return terminal->ownsCapture(client, search->capture.str());
+        return false;
+    }
+
     void execute(PendingRequest* pending)
     {
         const auto key = requestKey(pending->connection, pending->id);
         cleanup();
         pending = findRequest(key);
-        if (!pending) return;
-        if (pending->deadline <= clock.elapsed()) { complete(key, error("DEADLINE_EXCEEDED")); return; }
+        if (!pending)
+            return;
+        if (pending->deadline <= clock.elapsed()) {
+            complete(key, error("DEADLINE_EXCEEDED"));
+            return;
+        }
         const auto connection = connections.value(pending->connection);
-        if (!access.enabled()) { complete(key, error("MCP_DISABLED")); return; }
+        if (!access.enabled()) {
+            complete(key, error("MCP_DISABLED"));
+            return;
+        }
         if (pending->get<SerialFileTransferRequest>()) {
-            if (!admit(pending)) return;
-            if (const auto prior = serialFileTransfers->replay(connection.client, access.identityVersion(connection.client), *pending->get<SerialFileTransferRequest>())) {
-                if (const auto* failed = std::get_if<Error>(&*prior)) complete(key, ToolCodec::encodeFailure(*failed));
-                else complete(key, success(std::get<QJsonObject>(*prior)));
-                return;
-            }
-            if (const auto* upload = std::get_if<StartSerialFileUploadRequest>(&*pending->get<SerialFileTransferRequest>())) {
-                const auto saved = *upload;
-                const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
-                    saved.localPath, saved.remoteName, saved.operationId, true, false);
-                if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed)) return;
-                pending = findRequest(key); if (!pending) return;
-            }
-            const auto result = serialFileTransfers->call(connection.client, access.identityVersion(connection.client),
-                pending->connection, *pending->get<SerialFileTransferRequest>());
-            if (const auto* failure = std::get_if<Error>(&result)) complete(key, ToolCodec::encodeFailure(*failure));
-            else complete(key, success(std::get<QJsonObject>(result)));
+            executeSerialFileTransfer(pending, key, connection);
             return;
         }
         if (pending->get<FileTransferRequest>()) {
-            if (!admit(pending)) return;
-            if (const auto prior = fileTransfers->replay(connection.client, access.identityVersion(connection.client), *pending->get<FileTransferRequest>())) {
-                if (const auto* failed = std::get_if<Error>(&*prior)) complete(key, ToolCodec::encodeFailure(*failed));
-                else complete(key, success(std::get<QJsonObject>(*prior)));
-                return;
-            }
-            if (const auto* upload = std::get_if<StartFileUploadRequest>(&*pending->get<FileTransferRequest>())) {
-                const auto saved = *upload;
-                const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
-                    saved.localPath, saved.remotePath, saved.operationId, false, saved.overwrite);
-                if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed)) return;
-                pending = findRequest(key); if (!pending) return;
-            }
-            const auto result = fileTransfers->call(connection.client, access.identityVersion(connection.client),
-                pending->connection, *pending->get<FileTransferRequest>());
-            if (const auto* failure = std::get_if<Error>(&result)) complete(key, ToolCodec::encodeFailure(*failure));
-            else complete(key, success(std::get<QJsonObject>(result)));
+            executeFileTransfer(pending, key, connection);
             return;
         }
         if (pending->get<HistoryToolRequest>()) {
             const QPointer<Service> guard(q);
-            history.call(*pending->get<HistoryToolRequest>(), *pending->invocation, pending->cancelled, [this, guard, key](QJsonObject result) {
-                if (guard) complete(key, std::move(result));
+            history.call(*pending->get<HistoryToolRequest>(), *pending->invocation,
+                         pending->cancelled, [this, guard, key](QJsonObject result) {
+                if (guard)
+                    complete(key, std::move(result));
             });
             return;
         }
@@ -657,11 +723,16 @@ public:
             listSessions(pending);
             return;
         }
+
         const auto reference = referenceOf(*pending);
-        if (!reference) { complete(key, error("INVALID_ARGUMENT")); return; }
+        if (!reference) {
+            complete(key, error("INVALID_ARGUMENT"));
+            return;
+        }
         const auto entry = sessions.find(reference->session.str());
         pending = findRequest(key);
-        if (!pending) return;
+        if (!pending)
+            return;
         const auto* terminalRequest = pending->get<ToolRequest>();
         const auto* readRequest = terminalRequest ? std::get_if<ReadContextRequest>(terminalRequest) : nullptr;
         const bool readsLog = readRequest && readRequest->source == ContextSource::Log;
@@ -674,6 +745,7 @@ public:
             complete(key, error("STALE_SESSION_EPOCH"));
             return;
         }
+
         const bool liveRead = readRequest && !readsLog && !readRequest->expandToken;
         if (liveRead) {
             const auto generation = entry->session->core()->cacheGeneration();
@@ -687,48 +759,55 @@ public:
             }
         }
         if (pending->get<WaitTextRequest>() || pending->get<TerminalTaskRequest>()) {
-            if (!admit(pending)) return;
+            if (!admit(pending))
+                return;
             const QPointer<Service> guard(q);
-            auto done = [this, guard, key](QJsonObject payload) { if (guard) complete(key, std::move(payload)); };
-            if (pending->get<WaitTextRequest>()) textWaits->call(connection.client, key, *pending->get<WaitTextRequest>(), std::move(done));
-            else {
-                terminalTasks->call(connection.client, key, *pending->get<TerminalTaskRequest>(), std::move(done), *pending->invocation, pending->receiptInputToken);
+            auto done = [this, guard, key](QJsonObject payload) {
+                if (guard)
+                    complete(key, std::move(payload));
+            };
+            if (pending->get<WaitTextRequest>()) {
+                textWaits->call(connection.client, key, *pending->get<WaitTextRequest>(),
+                                std::move(done));
+            } else {
+                terminalTasks->call(connection.client, key, *pending->get<TerminalTaskRequest>(),
+                                    std::move(done), *pending->invocation, pending->receiptInputToken);
             }
             return;
         }
         if (pending->get<ClearRequest>()) {
-            if (!admit(pending)) return;
+            if (!admit(pending))
+                return;
             const QPointer<Service> guard(q);
-            clears->call(connection.client, key, *pending->get<ClearRequest>(), [this, guard, key](QJsonObject payload) {
-                if (guard) complete(key, std::move(payload));
+            clears->call(connection.client, key, *pending->get<ClearRequest>(),
+                         [this, guard, key](QJsonObject payload) {
+                if (guard)
+                    complete(key, std::move(payload));
             });
             return;
         }
-        const bool mutatingInteraction = std::holds_alternative<InteractTerminalRequest>(pending->terminalRequest())
-            || std::holds_alternative<RequestElevationRequest>(pending->terminalRequest());
-        bool usesObservation = mutatingInteraction;
-        if (const auto* read = std::get_if<ReadContextRequest>(&pending->terminalRequest())) {
-            usesObservation = read->source != ContextSource::Log && (read->projection.has_value() || read->wait.has_value()
-                || read->waitFor.has_value() || read->expandToken.has_value()
-                || terminal->ownsCursor(connection.client,
-                    read->sinceToken.value_or(QString{})));
-        } else if (const auto* search = std::get_if<SearchContextRequest>(&pending->terminalRequest())) {
-            usesObservation = terminal->ownsCapture(connection.client, search->capture.str());
-        }
-        if (usesObservation) {
-            if (!pending->lease && !admit(pending)) return;
+
+        if (shouldUseObservation(pending->terminalRequest(), connection.client)) {
+            if (!pending->lease && !admit(pending))
+                return;
             const QPointer<Service> guard(q);
             const auto request = pending->terminalRequest();
             terminal->call(connection.client, key, request,
                 [this, guard, key, liveRead](QJsonObject value) {
-                    if (!guard) return;
-                    if (liveRead) completeObservationRead(key, std::move(value));
-                    else complete(key, std::move(value));
-                }, connection.key, *pending->invocation, InputReplayPolicy::Allow, {}, pending->receiptInputToken);
+                    if (!guard)
+                        return;
+                    if (liveRead)
+                        completeObservationRead(key, std::move(value));
+                    else
+                        complete(key, std::move(value));
+                }, connection.key, *pending->invocation, InputReplayPolicy::Allow, {},
+                pending->receiptInputToken);
             return;
         }
-        if (std::holds_alternative<ReadContextRequest>(pending->terminalRequest())) readContext(pending, *entry);
-        else search(pending, *entry);
+        if (std::holds_alternative<ReadContextRequest>(pending->terminalRequest()))
+            readContext(pending, *entry);
+        else
+            search(pending, *entry);
     }
 
     void listSessions(PendingRequest* pending)
@@ -739,16 +818,23 @@ public:
         const ReadUseCaseAdapter reads{{&access, &sessions, &observation, instance},
             capabilityDispatcher, *pending->invocation};
         const auto result = reads.listSessions(connection.key, request);
-        if (isError(result)) { complete(key, ToolCodec::encodeFailure(*errorIfAny(result))); return; }
+        if (isError(result)) {
+            complete(key, ToolCodec::encodeFailure(*errorIfAny(result)));
+            return;
+        }
         auto data = std::get<QJsonObject>(result);
         auto rows = data.value("sessions").toArray();
         for (qsizetype i = 0; i < rows.size(); ++i) {
-            auto row = rows[i].toObject(); auto availability = row.value("availability").toObject();
+            auto row = rows[i].toObject();
+            auto availability = row.value("availability").toObject();
             const bool connected = row.value("connected").toBool();
-            if (connected)
-                availability.insert("terminalTasks", terminalTasks->capabilities(connection.client, row.value("sessionId").toString()));
+            if (connected) {
+                availability.insert("terminalTasks",
+                    terminalTasks->capabilities(connection.client, row.value("sessionId").toString()));
+            }
             availability.insert("textWait", connected);
-            row.insert("availability", availability); rows[i] = row;
+            row.insert("availability", availability);
+            rows[i] = row;
         }
         data.insert("sessions", rows);
         complete(key, success(data));
@@ -760,17 +846,48 @@ public:
         const auto connection = connections.value(pending->connection);
         const auto request = std::get<ReadContextRequest>(pending->terminalRequest());
         if (request.source == ContextSource::Log) {
-            if (!admit(pending)) return;
-            const auto result = readLogContext(access, sessions, instance, connection.client, logCursorKey, request);
-            if (isError(result)) { complete(key, ToolCodec::encodeFailure(*errorIfAny(result))); return; }
+            if (!admit(pending))
+                return;
+            const auto result = readLogContext(
+                access, sessions, instance, connection.client, logCursorKey, request);
+            if (isError(result)) {
+                complete(key, ToolCodec::encodeFailure(*errorIfAny(result)));
+                return;
+            }
             complete(key, success(std::get<QJsonObject>(result)));
             return;
         }
         const ReadUseCaseAdapter reads{{&access, &sessions, &observation, instance},
             capabilityDispatcher, *pending->invocation};
         const auto result = reads.readContext(entry, pending->connection, connection.key, request);
-        if (isError(result)) { completeObservationRead(key, ToolCodec::encodeFailure(*errorIfAny(result))); return; }
+        if (isError(result)) {
+            completeObservationRead(key, ToolCodec::encodeFailure(*errorIfAny(result)));
+            return;
+        }
         complete(key, success(std::get<QJsonObject>(result)));
+    }
+
+    void deliverSearchResult(const QString& key, const CaptureId& capture,
+                             const CaptureRecord& record, const CaptureSearchResult& found)
+    {
+        auto* active = findRequest(key);
+        if (!active || !active->lease)
+            return;
+        if (const auto reason = active->lease->check()) {
+            complete(key, ToolCodec::encodeFailure(capabilityError(*reason)));
+            return;
+        }
+        const auto current = sessions.find(record.session);
+        if (!current || !current->session || current->epoch != record.epoch
+            || current->session->core()->cacheGeneration() != record.cacheGeneration) {
+            complete(key, error("CAPTURE_NOT_AVAILABLE"));
+            return;
+        }
+        if (found.interrupted) {
+            complete(key, ToolCodec::encodeFailure(Error{ErrorCode::DeadlineExceeded}));
+            return;
+        }
+        complete(key, success(encodeSearchContextPayload(capture, record, found)));
     }
 
     void search(PendingRequest* pending, const SessionDirectory::Entry& entry)
@@ -784,9 +901,8 @@ public:
             complete(key, error("CAPTURE_NOT_AVAILABLE"));
             return;
         }
-        if (!admit(pending)) {
+        if (!admit(pending))
             return;
-        }
         const auto* binding = std::get_if<Capabilities::SessionBinding>(&pending->lease->context().resource);
         if (!binding || binding->session.value() != typed.session.str()
             || binding->epoch.value() != typed.epoch.str()) {
@@ -814,38 +930,17 @@ public:
             const auto found = searchCapture(record, typed.query, typed.caseSensitive,
                 searchScopeName(typed.scope), typed.maxMatches,
                 [cancelled, &timer] { return *cancelled || timer.elapsed() > 100; });
-            if (*cancelled) {
+            if (*cancelled)
                 return;
-            }
             const std::lock_guard<std::mutex> lock(mailbox->mutex);
-            if (!mailbox->receiver || !mailbox->impl) {
+            if (!mailbox->receiver || !mailbox->impl)
                 return;
-            }
             auto* impl = mailbox->impl;
-            QMetaObject::invokeMethod(mailbox->receiver, [impl, cancelled, key, capture = typed.capture, record, found]() {
-                if (*cancelled) {
-                    return;
-                }
-                auto* active = impl->findRequest(key);
-                if (!active || !active->lease) {
-                    return;
-                }
-                if (const auto reason = active->lease->check()) {
-                    impl->complete(key, ToolCodec::encodeFailure(capabilityError(*reason)));
-                    return;
-                }
-                const auto current = impl->sessions.find(record.session);
-                if (!current || !current->session || current->epoch != record.epoch
-                    || current->session->core()->cacheGeneration() != record.cacheGeneration) {
-                    impl->complete(key, error("CAPTURE_NOT_AVAILABLE"));
-                    return;
-                }
-                if (found.interrupted) {
-                    impl->complete(key, ToolCodec::encodeFailure(Error{ErrorCode::DeadlineExceeded}));
-                    return;
-                }
-                impl->complete(key, success(encodeSearchContextPayload(capture, record, found)));
-            }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(mailbox->receiver,
+                [impl, cancelled, key, capture = typed.capture, record, found]() {
+                    if (!*cancelled)
+                        impl->deliverSearchResult(key, capture, record, found);
+                }, Qt::QueuedConnection);
         }));
     }
 
