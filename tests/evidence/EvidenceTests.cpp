@@ -205,6 +205,38 @@ private slots:
         const auto result = create(store, r); QCOMPARE(result.error, Error::None); QVERIFY(result.verifiable);
         QVERIFY(resolve(store, result.reference.evidenceId).verifiable);
     }
+    void importedFileReadRejectsInvalidFragmentsAndBudgets() {
+        // 覆盖工作线程分片校验的每个拒绝分支：越界、超预算一律 LimitExceeded 且不返回部分字节。
+        QTemporaryDir directory; QVERIFY(directory.isValid()); QFile file(directory.filePath("log.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write("abcdef"), qint64(6)); file.close();
+        ImportedResourceStore imports;
+        const auto shared = imports.shareLocalFile({file.fileName()}, "owner"); QCOMPARE(shared.error, Error::None);
+        const auto read = [&](const QVector<RawFragment>& fragments, qsizetype maximum) {
+            std::optional<SourceReadResult> result;
+            imports.reader()->readAsync(shared.binding, fragments, maximum,
+                [&](auto value) { result = std::move(value); });
+            if (!QTest::qWaitFor([&] { return result.has_value(); }, 5000))
+                qFatal("Imported read did not complete.");
+            return *result;
+        };
+        const auto rejected = [&](const QVector<RawFragment>& fragments, qsizetype maximum) {
+            const auto result = read(fragments, maximum);
+            return result.error == Error::LimitExceeded && result.bytes.isEmpty();
+        };
+        QVERIFY(rejected({{1, 0, 1}}, 1024));                        // 导入文件只有记录 0
+        QVERIFY(rejected({}, 1024));                                 // 空分片
+        QVERIFY(rejected(QVector<RawFragment>(129, {0, 0, 1}), 1024)); // 超过 128 个分片
+        QVERIFY(rejected({{0, 0, 1}}, -1));                          // 负预算
+        QVERIFY(rejected({{0, 0, 1}}, 64 * 1024 + 1));               // 超过存储上限
+        QVERIFY(rejected({{0, 7, 0}}, 1024));                        // 起点越过文件末尾
+        QVERIFY(rejected({{0, 4, 3}}, 1024));                        // 区间越过文件末尾
+        QVERIFY(rejected({{0, 0, 4}}, 3));                           // 单片超预算
+        QVERIFY(rejected({{0, 0, 2}, {0, 2, 2}}, 3));                // 累计超预算时丢弃已读部分
+        const auto accepted = read({{0, 0, 2}, {0, 4, 2}}, 4);
+        QCOMPARE(accepted.error, Error::None);
+        QCOMPARE(accepted.bytes, QByteArray("abef"));
+        QCOMPARE(accepted.sourceCompleteness, QString("complete"));
+    }
     void importedFileChangesDeletionAndRemovalExpire() {
         QTemporaryDir directory; QVERIFY(directory.isValid()); QFile file(directory.filePath("log.txt"));
         QVERIFY(file.open(QIODevice::WriteOnly)); QCOMPARE(file.write("abcdef"), qint64(6)); file.close();
