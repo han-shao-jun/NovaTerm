@@ -13,12 +13,11 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QResizeEvent>
-#include <QScrollBar>
 #include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
-
+#include <array>
 
 namespace {
 
@@ -143,6 +142,12 @@ ElaText* createText(const QString& text, QWidget* parent,
     return label;
 }
 
+void setTextIfChanged(ElaText* label, const QString& text)
+{
+    if (label && label->text() != text)
+        label->setText(text);
+}
+
 class InformationCard final : public ElaScrollPageArea
 {
 public:
@@ -155,7 +160,8 @@ public:
         auto* layout = new QVBoxLayout(this);
         layout->setContentsMargins(14, 12, 14, 12);
         layout->setSpacing(10);
-        layout->addWidget(createText(title, this, true, 14));
+        _titleLabel = createText(title, this, true, 14);
+        layout->addWidget(_titleLabel);
         _body = new QVBoxLayout;
         _body->setContentsMargins(0, 0, 0, 0);
         _body->setSpacing(6);
@@ -163,63 +169,129 @@ public:
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
     }
 
+    void setTitle(const QString& title) { setTextIfChanged(_titleLabel, title); }
     QVBoxLayout* body() const noexcept { return _body; }
 
 private:
+    ElaText* _titleLabel{nullptr};
     QVBoxLayout* _body{nullptr};
 };
 
-QWidget* createTable(const QStringList& headers, const Rows& rows,
-                     QWidget* parent, bool pending)
+struct TableSection
 {
-    auto* table = new QWidget(parent);
-    auto* grid = new QGridLayout(table);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(18);
-    grid->setVerticalSpacing(8);
-    for (qsizetype column = 0; column < headers.size(); ++column) {
-        grid->addWidget(createText(headers[column], table, true, 12),
-                        0, int(column));
-        grid->setColumnStretch(int(column), 1);
-    }
-    if (rows.isEmpty()) {
-        // 先展示卡片结构与占位值，已到的数据逐项填入。
-        grid->addWidget(createText(pending
-                             ? QStringLiteral("—")
-                             : SystemInformationDialog::tr("No data"), table),
-                        1, 0, 1, int(headers.size()));
-        return table;
-    }
-    for (qsizetype row = 0; row < rows.size(); ++row) {
-        for (qsizetype column = 0; column < headers.size(); ++column) {
-            const QString value = column < rows[row].size()
-                ? dashIfEmpty(rows[row][column]) : QStringLiteral("—");
-            grid->addWidget(createText(value, table),
-                            int(row + 1), int(column));
-        }
-    }
-    return table;
-}
+    InformationCard* card{nullptr};
+    QWidget* table{nullptr};
+    QGridLayout* grid{nullptr};
+    QList<ElaText*> headers;
+    ElaText* emptyLabel{nullptr};
+    bool emptyVisible{false};
+    QList<QList<ElaText*>> cells;
 
-void clearLayout(QLayout* layout)
-{
-    while (QLayoutItem* item = layout->takeAt(0)) {
-        if (QWidget* widget = item->widget()) {
-            // 先隐藏再延迟删除：面板每秒都会重推数据，deleteLater() 要等回到事件
-            // 循环才生效，不隐藏的话旧卡片会与新内容重叠一小段时间。
-            widget->hide();
-            widget->deleteLater();
+    void init(const QString& title, const QStringList& columnHeaders, QWidget* parent)
+    {
+        card = new InformationCard(title, parent);
+        table = new QWidget(card);
+        grid = new QGridLayout(table);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setHorizontalSpacing(18);
+        grid->setVerticalSpacing(8);
+        for (qsizetype column = 0; column < columnHeaders.size(); ++column) {
+            auto* header = createText(columnHeaders[column], table, true, 12);
+            headers.append(header);
+            grid->addWidget(header, 0, int(column));
+            grid->setColumnStretch(int(column), 1);
         }
-        delete item;
+        emptyLabel = createText(QStringLiteral("—"), table);
+        emptyLabel->hide();
+        card->body()->addWidget(table);
     }
-}
+
+    void retranslate(const QString& title, const QStringList& columnHeaders)
+    {
+        card->setTitle(title);
+        const qsizetype count = (std::min)(headers.size(), columnHeaders.size());
+        for (qsizetype column = 0; column < count; ++column)
+            setTextIfChanged(headers[column], columnHeaders[column]);
+    }
+
+    void updateRows(const Rows& rows, bool pending)
+    {
+        const int columnCount = int(headers.size());
+        if (rows.isEmpty()) {
+            trimRowsTo(0);
+            setTextIfChanged(emptyLabel, pending
+                ? QStringLiteral("—")
+                : SystemInformationDialog::tr("No data"));
+            if (!emptyVisible) {
+                grid->addWidget(emptyLabel, 1, 0, 1, columnCount);
+                emptyLabel->show();
+                emptyVisible = true;
+            }
+            return;
+        }
+        if (emptyVisible) {
+            grid->removeWidget(emptyLabel);
+            emptyLabel->hide();
+            emptyVisible = false;
+        }
+        while (cells.size() < rows.size()) {
+            const int rowIndex = int(cells.size());
+            QList<ElaText*> rowWidgets;
+            rowWidgets.reserve(columnCount);
+            for (int column = 0; column < columnCount; ++column) {
+                auto* cell = createText(QStringLiteral("—"), table);
+                grid->addWidget(cell, rowIndex + 1, column);
+                if (table->isVisible())
+                    cell->show();
+                rowWidgets.append(cell);
+            }
+            cells.append(std::move(rowWidgets));
+        }
+        trimRowsTo(rows.size());
+        for (qsizetype row = 0; row < rows.size(); ++row) {
+            for (qsizetype column = 0; column < headers.size(); ++column) {
+                const QString value = column < rows[row].size()
+                    ? dashIfEmpty(rows[row][column])
+                    : QStringLiteral("—");
+                setTextIfChanged(cells[row][column], value);
+            }
+        }
+    }
+
+    void trimRowsTo(qsizetype targetCount)
+    {
+        while (cells.size() > targetCount) {
+            const auto rowWidgets = cells.takeLast();
+            for (ElaText* cell : rowWidgets) {
+                grid->removeWidget(cell);
+                delete cell;
+            }
+        }
+    }
+};
 
 } // namespace
+
+struct SystemInformationDialog::Widgets
+{
+    InformationCard* overviewCard{nullptr};
+    std::array<ElaText*, 8> overviewKeys{};
+    std::array<ElaText*, 8> overviewValues{};
+    TableSection cpu;
+    TableSection gpu;
+    TableSection cpuUsage;
+    TableSection memory;
+    TableSection swap;
+    TableSection networks;
+    TableSection fileSystems;
+    std::array<InformationCard*, 8> allCards{};
+};
 
 SystemInformationDialog::SystemInformationDialog(
     const QString& sessionName, QWidget* parent)
     : ElaDialog(parent)
     , _sessionName(sessionName)
+    , _widgets(std::make_unique<Widgets>())
 {
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle(tr("System information — %1").arg(_sessionName));
@@ -243,22 +315,127 @@ SystemInformationDialog::SystemInformationDialog(
     _contentLayout->setSpacing(10);
     scroll->setWidget(content);
 
+    buildCards();
+
     connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
             this, [this](const QString&) {
-        setWindowTitle(tr("System information — %1").arg(_sessionName));
-        if (!_lastOutput.isEmpty())
-            populate(_lastOutput, _pending);
+        retranslateUi();
+        populate(_lastOutput, _pending);
     });
     connect(eTheme, &ElaTheme::themeModeChanged, this,
             [this](ElaThemeType::ThemeMode) {
-        for (QWidget* widget : findChildren<QWidget*>()) {
-            if (auto* card = dynamic_cast<InformationCard*>(widget))
+        for (InformationCard* card : _widgets->allCards) {
+            if (card)
                 card->update();
         }
         update();
     });
     populate({}, true);
+}
 
+SystemInformationDialog::~SystemInformationDialog() = default;
+
+void SystemInformationDialog::buildCards()
+{
+    auto& w = *_widgets;
+    QWidget* const content = _scroll->widget();
+    w.overviewCard = new InformationCard(tr("Overview"), content);
+    auto* overviewGrid = new QGridLayout;
+    overviewGrid->setHorizontalSpacing(18);
+    overviewGrid->setVerticalSpacing(8);
+    const QStringList labels{
+        tr("Operating system"), tr("Kernel version"),
+        tr("Host name"), tr("IP"),
+        tr("Load"), tr("Architecture"),
+        tr("Uptime"), tr("Connection")
+    };
+    for (int index = 0; index < int(w.overviewKeys.size()); ++index) {
+        const int row = index / 2;
+        const int pair = index % 2;
+        w.overviewKeys[std::size_t(index)] =
+            createText(labels[index], w.overviewCard, true, 12);
+        w.overviewValues[std::size_t(index)] =
+            createText(QStringLiteral("—"), w.overviewCard);
+        overviewGrid->addWidget(w.overviewKeys[std::size_t(index)], row, pair * 2);
+        overviewGrid->addWidget(w.overviewValues[std::size_t(index)], row, pair * 2 + 1);
+        overviewGrid->setColumnStretch(pair * 2 + 1, 1);
+    }
+    w.overviewCard->body()->addLayout(overviewGrid);
+    _contentLayout->addWidget(w.overviewCard);
+
+    w.cpu.init(tr("CPU"), {tr("Name"), tr("Cores"), tr("Frequency"),
+                           tr("Cache"), tr("Vendor / BogoMIPS")}, content);
+    _contentLayout->addWidget(w.cpu.card);
+
+    w.gpu.init(tr("GPU"), {tr("Name"), tr("Vendor"), tr("Driver"),
+                           tr("Memory")}, content);
+    _contentLayout->addWidget(w.gpu.card);
+
+    w.cpuUsage.init(tr("CPU usage"), {tr("User"), tr("System"), tr("Nice"),
+                                      tr("Idle"), tr("IO wait"),
+                                      tr("IRQ / SoftIRQ / Steal")}, content);
+    _contentLayout->addWidget(w.cpuUsage.card);
+
+    auto* memoryRow = new QWidget(content);
+    auto* memoryLayout = new QHBoxLayout(memoryRow);
+    memoryLayout->setContentsMargins(0, 0, 0, 0);
+    memoryLayout->setSpacing(10);
+    w.memory.init(tr("Memory"),
+                  {tr("Total"), tr("Used"), tr("Available"),
+                   tr("Usage"), tr("Cache")}, memoryRow);
+    w.swap.init(tr("Swap"),
+                {tr("Total"), tr("Used"), tr("Free"), tr("Usage")}, memoryRow);
+    memoryLayout->addWidget(w.memory.card, 1);
+    memoryLayout->addWidget(w.swap.card, 1);
+    _contentLayout->addWidget(memoryRow);
+
+    w.networks.init(tr("Network interfaces"),
+                    {tr("Name"), tr("Sent"), tr("Received"),
+                     tr("Send speed"), tr("Receive speed")}, content);
+    _contentLayout->addWidget(w.networks.card);
+
+    w.fileSystems.init(tr("Filesystems"),
+                       {tr("Name"), tr("Size"), tr("Used"),
+                        tr("Available"), tr("Mount point")}, content);
+    _contentLayout->addWidget(w.fileSystems.card);
+
+    _contentLayout->addStretch();
+    w.allCards = {{w.overviewCard, w.cpu.card, w.gpu.card, w.cpuUsage.card,
+                   w.memory.card, w.swap.card, w.networks.card, w.fileSystems.card}};
+}
+
+void SystemInformationDialog::retranslateUi()
+{
+    auto& w = *_widgets;
+    setWindowTitle(tr("System information — %1").arg(_sessionName));
+    w.overviewCard->setTitle(tr("Overview"));
+    const QStringList labels{
+        tr("Operating system"), tr("Kernel version"),
+        tr("Host name"), tr("IP"),
+        tr("Load"), tr("Architecture"),
+        tr("Uptime"), tr("Connection")
+    };
+    for (int index = 0; index < int(w.overviewKeys.size()); ++index)
+        setTextIfChanged(w.overviewKeys[std::size_t(index)], labels[index]);
+
+    w.cpu.retranslate(tr("CPU"), {tr("Name"), tr("Cores"), tr("Frequency"),
+                                  tr("Cache"), tr("Vendor / BogoMIPS")});
+    w.gpu.retranslate(tr("GPU"), {tr("Name"), tr("Vendor"), tr("Driver"),
+                                  tr("Memory")});
+    w.cpuUsage.retranslate(tr("CPU usage"), {tr("User"), tr("System"), tr("Nice"),
+                                             tr("Idle"), tr("IO wait"),
+                                             tr("IRQ / SoftIRQ / Steal")});
+    w.memory.retranslate(tr("Memory"),
+                         {tr("Total"), tr("Used"), tr("Available"),
+                          tr("Usage"), tr("Cache")});
+    w.swap.retranslate(tr("Swap"),
+                       {tr("Total"), tr("Used"), tr("Free"), tr("Usage")});
+    w.networks.retranslate(tr("Network interfaces"),
+                           {tr("Name"), tr("Sent"), tr("Received"),
+                            tr("Send speed"), tr("Receive speed")});
+    w.fileSystems.retranslate(tr("Filesystems"),
+                              {tr("Name"), tr("Size"), tr("Used"),
+                               tr("Available"), tr("Mount point")});
 }
 
 void SystemInformationDialog::populate(const QByteArray& output, bool pending)
@@ -266,72 +443,21 @@ void SystemInformationDialog::populate(const QByteArray& output, bool pending)
     _lastOutput = output;
     _pending = pending;
     const SystemInformation info = parseInformation(output);
-    // 面板每秒都会重推数据；重建期间保留滚动位置，避免用户正在查看时被弹回顶部。
-    const int previousScroll = _scroll && _scroll->verticalScrollBar()
-        ? _scroll->verticalScrollBar()->value() : 0;
-    clearLayout(_contentLayout);
-
-    auto* overview = new InformationCard(tr("Overview"), this);
-    auto* overviewGrid = new QGridLayout;
-    overviewGrid->setHorizontalSpacing(18);
-    overviewGrid->setVerticalSpacing(8);
-    const QStringList labels{tr("Operating system"), tr("Kernel version"),
-        tr("Host name"), tr("IP"), tr("Load"), tr("Architecture"),
-        tr("Uptime"), tr("Connection")};
-    for (int index = 0; index < labels.size(); ++index) {
-        const int row = index / 2;
-        const int pair = index % 2;
-        overviewGrid->addWidget(createText(labels[index], overview, true, 12),
-                                row, pair * 2);
-        overviewGrid->addWidget(createText(
-            index < info.overview.size() ? dashIfEmpty(info.overview[index])
-                                         : QStringLiteral("—"), overview),
-            row, pair * 2 + 1);
-        overviewGrid->setColumnStretch(pair * 2 + 1, 1);
+    auto& w = *_widgets;
+    for (int index = 0; index < int(w.overviewValues.size()); ++index) {
+        const QString value = index < info.overview.size()
+            ? dashIfEmpty(info.overview[index])
+            : QStringLiteral("—");
+        setTextIfChanged(w.overviewValues[std::size_t(index)], value);
     }
-    overview->body()->addLayout(overviewGrid);
-    _contentLayout->addWidget(overview);
-
-    auto addCard = [this](const QString& title, const QStringList& headers,
-                          const Rows& rows) {
-        auto* card = new InformationCard(title, this);
-        card->body()->addWidget(createTable(headers, rows, card, _pending));
-        _contentLayout->addWidget(card);
-    };
-    addCard(tr("CPU"), {tr("Name"), tr("Cores"), tr("Frequency"),
-                         tr("Cache"), tr("Vendor / BogoMIPS")}, info.cpu);
-    addCard(tr("GPU"), {tr("Name"), tr("Vendor"), tr("Driver"),
-                         tr("Memory")}, info.gpu);
-    addCard(tr("CPU usage"), {tr("User"), tr("System"), tr("Nice"),
-                               tr("Idle"), tr("IO wait"),
-                               tr("IRQ / SoftIRQ / Steal")}, info.cpuUsage);
-
-    auto* memoryRow = new QWidget(this);
-    auto* memoryLayout = new QHBoxLayout(memoryRow);
-    memoryLayout->setContentsMargins(0, 0, 0, 0);
-    memoryLayout->setSpacing(10);
-    auto* memory = new InformationCard(tr("Memory"), memoryRow);
-    memory->body()->addWidget(createTable(
-        {tr("Total"), tr("Used"), tr("Available"), tr("Usage"), tr("Cache")},
-        info.memory, memory, _pending));
-    auto* swap = new InformationCard(tr("Swap"), memoryRow);
-    swap->body()->addWidget(createTable(
-        {tr("Total"), tr("Used"), tr("Free"), tr("Usage")}, info.swap, swap,
-        _pending));
-    memoryLayout->addWidget(memory, 1);
-    memoryLayout->addWidget(swap, 1);
-    _contentLayout->addWidget(memoryRow);
-
-    addCard(tr("Network interfaces"),
-            {tr("Name"), tr("Sent"), tr("Received"),
-             tr("Send speed"), tr("Receive speed")}, info.networks);
-    addCard(tr("Filesystems"),
-            {tr("Name"), tr("Size"), tr("Used"),
-             tr("Available"), tr("Mount point")}, info.fileSystems);
-    _contentLayout->addStretch();
+    w.cpu.updateRows(info.cpu, _pending);
+    w.gpu.updateRows(info.gpu, _pending);
+    w.cpuUsage.updateRows(info.cpuUsage, _pending);
+    w.memory.updateRows(info.memory, _pending);
+    w.swap.updateRows(info.swap, _pending);
+    w.networks.updateRows(info.networks, _pending);
+    w.fileSystems.updateRows(info.fileSystems, _pending);
     updateContentHeight();
-    if (previousScroll > 0 && _scroll && _scroll->verticalScrollBar())
-        _scroll->verticalScrollBar()->setValue(previousScroll);
 }
 
 void SystemInformationDialog::resizeEvent(QResizeEvent* event)

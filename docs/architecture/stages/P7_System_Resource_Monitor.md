@@ -203,10 +203,9 @@ CPU 频率不在这里读 —— 它随详情批次 1 的 `cpuinfo` 一起取，
   transport）：切换标签不重启采集、已取到的分节继续复用；回连按
   `connectionGeneration()` 换代重来，不跨连接复用。
 
-对话框按"已有分节"渲染，未到的卡片显示「采集中」而非「No data」
-（`SystemInformationDialog::populate(output, pending)`，`pending` 取自
-`ResourcePrefetch::complete()` 与文件系统首查状态），因此首批到达即可展示，后续批次在面板下一次
-每秒刷新时补齐。
+对话框在构造期一次性创建 8 张固定卡片，每次 `SystemInformationDialog::populate(output, pending)`
+按"已有分节"就地更新文本与动态行而不重建控件树；未到的卡片在 `pending` 为真时显示占位值，
+后续批次在面板下一次每秒刷新时补齐（`pending` 取自 `ResourcePrefetch::complete()` 与文件系统首查状态）。
 
 ### 实机测量（2026-09-12，root@192.168.10.100）
 

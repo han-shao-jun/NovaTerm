@@ -9,6 +9,7 @@
  */
 #include "SessionFactory.h"
 
+#include "RuntimeConfigCodec.h"
 #include "TerminalSession.h"
 #include "core/terminal/TerminalCore.h"
 #include "credential/CredentialStore.h"
@@ -82,23 +83,8 @@ SessionFactory::create(const RuntimeConfig& runtime,
         return createLocal(config, runtime, history);
     }
     case TransportKind::Serial: {
-        SerialConfig config;
-        config.portName = values.value(QStringLiteral("portName")).toString();
-        config.baudRate = values.value(QStringLiteral("baudRate"), 115200).toInt();
-        config.dataBits = static_cast<QSerialPort::DataBits>(
-            values.value(QStringLiteral("dataBits"), QSerialPort::Data8).toInt());
-        config.parity = static_cast<QSerialPort::Parity>(
-            values.value(QStringLiteral("parity"), QSerialPort::NoParity).toInt());
-        config.stopBits = static_cast<QSerialPort::StopBits>(
-            values.value(QStringLiteral("stopBits"), QSerialPort::OneStop).toInt());
-        config.flowControl = static_cast<QSerialPort::FlowControl>(
-            values.value(QStringLiteral("flowControl"),
-                         QSerialPort::NoFlowControl).toInt());
-        config.reconnectSeconds = values.value(QStringLiteral("reconnectSeconds"), 0).toInt();
-        config.lfImpliesCr = values.value(QStringLiteral("lfImpliesCr"), false).toBool();
-        config.interactivePromptPattern = values.value(QStringLiteral("interactivePromptPattern")).toString();
-        config.interactiveLineEnding = values.value(QStringLiteral("interactiveLineEnding"), QStringLiteral("cr")).toString();
-        config.interactiveRemoteEcho = values.value(QStringLiteral("interactiveRemoteEcho"), true).toBool();
+        SerialConfig config = NovaTerm::RuntimeConfigCodec::toSerial(
+            runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
         config.label = runtime.title;
         if (!config.isValid()) {
             if (error)
@@ -108,23 +94,9 @@ SessionFactory::create(const RuntimeConfig& runtime,
         return createSerial(config, runtime, history);
     }
     case TransportKind::Ssh: {
-        SshConfig config;
-        config.host = values.value(QStringLiteral("host")).toString();
-        config.username = values.value(QStringLiteral("username")).toString();
-        config.port = static_cast<quint16>(values.value(
-            QStringLiteral("port"), 22).toUInt());
-        config.authMethod = values.value(
-            QStringLiteral("authMethod"), QStringLiteral("password")).toString();
-        config.privateKeyPath = values.value(
-            QStringLiteral("privateKeyPath")).toString();
-        config.terminalType = values.value(
-            QStringLiteral("terminalType"),
-            QStringLiteral("xterm-256color")).toString();
-        config.keepAliveSeconds = values.value(
-            QStringLiteral("keepAliveSeconds"), 30).toInt();
+        SshConfig config = NovaTerm::RuntimeConfigCodec::toSsh(
+            runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
         config.label = runtime.title;
-        config.interactiveShellKind = values.value(
-            QStringLiteral("interactiveShellKind")).toString();
         config.environment = ShellIntegration::startupEnvironmentFor(runtime);
         if (!runtime.credentialRef.isEmpty()) {
             if (!credentials) {
@@ -151,18 +123,8 @@ SessionFactory::create(const RuntimeConfig& runtime,
         return createSsh(config, runtime, history);
     }
     case TransportKind::Telnet: {
-        TelnetConfig config;
-        config.host = values.value(QStringLiteral("host")).toString();
-        config.port = static_cast<quint16>(values.value(
-            QStringLiteral("port"), 23).toUInt());
-        config.terminalType = values.value(
-            QStringLiteral("terminalType"),
-            QStringLiteral("xterm-256color")).toString();
-        config.naws = values.value(QStringLiteral("naws"), true).toBool();
-        config.binaryMode = values.value(
-            QStringLiteral("binaryMode"), false).toBool();
-        config.keepAliveSeconds = values.value(
-            QStringLiteral("keepAliveSeconds"), 0).toInt();
+        TelnetConfig config = NovaTerm::RuntimeConfigCodec::toTelnet(
+            runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
         config.label = runtime.title;
         if (!config.isValid()) {
             if (error)

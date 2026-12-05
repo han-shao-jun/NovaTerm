@@ -592,6 +592,75 @@ QByteArray samplePayload()
     return out;
 }
 
+int verifySystemInformationInPlaceUpdates()
+{
+    SystemInformationDialog dialog(QStringLiteral("inplace@test"), nullptr);
+    dialog.resize(1100, 760);
+    dialog.show();
+    QApplication::processEvents();
+
+    const auto initialCards = dialog.findChildren<ElaScrollPageArea*>();
+    if (initialCards.size() != 8) {
+        std::fprintf(stderr, "FAIL: expected 8 initial cards, found %lld\n",
+                     static_cast<long long>(initialCards.size()));
+        return 1;
+    }
+
+    const auto hasVisibleText = [&dialog](const QString& needle) {
+        for (const ElaText* label : dialog.findChildren<ElaText*>()) {
+            if (label->isVisible() && label->text() == needle)
+                return true;
+        }
+        return false;
+    };
+
+    // 1. 首次填充：8 张卡片指针不变，数据与网卡行可见。
+    dialog.populate(samplePayload(), /*pending=*/false);
+    QApplication::processEvents();
+    if (dialog.findChildren<ElaScrollPageArea*>() != initialCards
+        || !hasVisibleText(QStringLiteral("Ubuntu 22.04 LTS"))
+        || !hasVisibleText(QStringLiteral("eth0"))
+        || !hasVisibleText(QStringLiteral("sit0"))) {
+        std::fprintf(stderr, "FAIL: first populate rebuilt cards or missed values\n");
+        return 1;
+    }
+
+    // 2. 第二次填充：更新概览字段并增加 1 条动态网卡行，卡片指针不变且新行立即可见。
+    QByteArray expanded = samplePayload();
+    expanded.replace("0.10 0.08 0.05", "1.23 0.45 0.67");
+    expanded += "NET\twlan0\t2048\t4096\t1 KB/s\t2 KB/s\n";
+    dialog.populate(expanded, /*pending=*/false);
+    QApplication::processEvents();
+    if (dialog.findChildren<ElaScrollPageArea*>() != initialCards
+        || !hasVisibleText(QStringLiteral("1.23 0.45 0.67"))
+        || !hasVisibleText(QStringLiteral("wlan0"))) {
+        std::fprintf(stderr, "FAIL: expanded populate rebuilt cards or hid new row\n");
+        return 1;
+    }
+
+    // 3. 动态行缩减至空（pending=false）：旧行移除并显示 No data，卡片仍不重建。
+    dialog.populate({}, /*pending=*/false);
+    QApplication::processEvents();
+    if (dialog.findChildren<ElaScrollPageArea*>() != initialCards
+        || hasVisibleText(QStringLiteral("wlan0"))
+        || !hasVisibleText(SystemInformationDialog::tr("No data"))) {
+        std::fprintf(stderr, "FAIL: empty populate did not trim rows or show No data\n");
+        return 1;
+    }
+
+    // 4. 回到 pending=true 占位态：不再显示 No data，卡片仍不重建。
+    dialog.populate({}, /*pending=*/true);
+    QApplication::processEvents();
+    if (dialog.findChildren<ElaScrollPageArea*>() != initialCards
+        || hasVisibleText(SystemInformationDialog::tr("No data"))) {
+        std::fprintf(stderr, "FAIL: pending populate still showed No data or rebuilt cards\n");
+        return 1;
+    }
+
+    std::printf("in-place card reuse / dynamic row growth & shrink -> ok\n");
+    return 0;
+}
+
 } // namespace
 
 // 与主窗口一致：终端先继承样式表，再由 addTab 改挂到堆叠布局。
@@ -656,6 +725,7 @@ int main(int argc, char** argv)
     failures += verifyAppBarCloseButtonClosesDialogSafely();
     failures += verifyHostKeyDialogUsesElaWidgets();
     failures += verifyChangedHostTitleContainsEndpoint();
+    failures += verifySystemInformationInPlaceUpdates();
 
     SystemInformationDialog dialog(QStringLiteral("root@192.168.10.100"),
                                   nullptr);

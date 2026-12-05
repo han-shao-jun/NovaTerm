@@ -11,6 +11,7 @@
  */
 #include "ui/widgets/SessionPanel.h"
 #include "ui/pages/SessionPage.h"
+#include "session/RuntimeConfigCodec.h"
 
 #include "ElaTreeWidget.h"
 #include "ElaLineEdit.h"
@@ -47,6 +48,7 @@ private slots:
     void contextMenuOnGroupRowDoesNothing();
     void serialCommandSettingsRoundTripThroughFormAndHistory();
     void manualSshReconnectRestoresSavedConfiguration();
+    void runtimeConfigCodecRoundTripAndBounds();
 
 private:
     // 在树里造出 group -> leaf 的结构，并返回按顺序排列的叶子节点。
@@ -93,6 +95,116 @@ void SessionPanelTests::manualSshReconnectRestoresSavedConfiguration()
     QCOMPARE(actual.port, saved.port); QCOMPARE(actual.authMethod, saved.authMethod);
     QCOMPARE(actual.privateKeyPath, saved.privateKeyPath); QCOMPARE(actual.label, saved.label);
     QCOMPARE(actual.interactiveShellKind, saved.interactiveShellKind);
+}
+
+void SessionPanelTests::runtimeConfigCodecRoundTripAndBounds()
+{
+    namespace Codec = NovaTerm::RuntimeConfigCodec;
+
+    // 1. LocalShell 编码：裁剪首尾空白并保留 shellType。
+    const RuntimeConfig local = Codec::fromLocalShell(
+        2, QStringLiteral(" Ubuntu "), QStringLiteral(" Dev Shell "), QStringLiteral(" /tmp "));
+    QCOMPARE(local.transportKind, TransportKind::LocalShell);
+    QCOMPARE(local.title, QStringLiteral("Dev Shell"));
+    QCOMPARE(local.transport.value(QStringLiteral("shellType")).toInt(), 2);
+    QCOMPARE(local.transport.value(QStringLiteral("wslDistribution")).toString(),
+             QStringLiteral("Ubuntu"));
+    QCOMPARE(local.transport.value(QStringLiteral("workingDirectory")).toString(),
+             QStringLiteral("/tmp"));
+
+    // 2. SSH 编码绝不泄漏密码/私钥口令；sshSecretBytes 按 authMethod 区分。
+    SshConfig ssh;
+    ssh.host = QStringLiteral("10.0.0.10");
+    ssh.username = QStringLiteral("alice");
+    ssh.port = 2222;
+    ssh.authMethod = QStringLiteral("password");
+    ssh.password = QStringLiteral("top-secret-password");
+    ssh.keyPassphrase = QStringLiteral("top-secret-passphrase");
+    ssh.privateKeyPath = QStringLiteral("/home/alice/.ssh/id_ed25519");
+    ssh.terminalType = QStringLiteral("xterm-256color");
+    ssh.interactiveShellKind = QStringLiteral("posix");
+    ssh.keepAliveSeconds = 45;
+    ssh.label = QStringLiteral("Prod");
+
+    const RuntimeConfig sshRuntime = Codec::fromSsh(ssh);
+    QVERIFY(!sshRuntime.transport.contains(QStringLiteral("password")));
+    QVERIFY(!sshRuntime.transport.contains(QStringLiteral("keyPassphrase")));
+    QVERIFY(!sshRuntime.transport.contains(QStringLiteral("passphrase")));
+    QCOMPARE(Codec::sshSecretBytes(ssh), QByteArrayLiteral("top-secret-password"));
+    ssh.authMethod = QStringLiteral("publickey");
+    QCOMPARE(Codec::sshSecretBytes(ssh), QByteArrayLiteral("top-secret-passphrase"));
+
+    const SshConfig decodedSsh = Codec::toSsh(sshRuntime, Codec::DecodeMode::Strict);
+    QCOMPARE(decodedSsh.host, ssh.host);
+    QCOMPARE(decodedSsh.username, ssh.username);
+    QCOMPARE(decodedSsh.port, quint16{2222});
+    QCOMPARE(decodedSsh.authMethod, QStringLiteral("password"));
+    QCOMPARE(decodedSsh.keepAliveSeconds, 45);
+    QVERIFY(decodedSsh.password.isEmpty());
+    QVERIFY(decodedSsh.keyPassphrase.isEmpty());
+
+    // 3. Strict vs WithDefaults 缺省字段语义。
+    RuntimeConfig partialSsh;
+    partialSsh.transportKind = TransportKind::Ssh;
+    partialSsh.transport = {
+        {QStringLiteral("host"), QStringLiteral("10.0.0.11")},
+        {QStringLiteral("username"), QStringLiteral("bob")}
+    };
+    const SshConfig strictSsh = Codec::toSsh(partialSsh, Codec::DecodeMode::Strict);
+    QCOMPARE(strictSsh.port, quint16{0});
+    QVERIFY(strictSsh.authMethod.isEmpty());
+    QVERIFY(!strictSsh.isValid());
+    const SshConfig defaultSsh = Codec::toSsh(partialSsh, Codec::DecodeMode::WithDefaults);
+    QCOMPARE(defaultSsh.port, quint16{22});
+    QCOMPARE(defaultSsh.authMethod, QStringLiteral("password"));
+    QCOMPARE(defaultSsh.terminalType, QStringLiteral("xterm-256color"));
+    QCOMPARE(defaultSsh.keepAliveSeconds, 30);
+
+    // 4. 越界与非法端口不得截断回绕（例如 70000 绝不能静默变成 4464）。
+    for (const QVariant& badPort : {QVariant(0), QVariant(-1), QVariant(70000), QVariant(QStringLiteral("abc"))}) {
+        RuntimeConfig badSsh = partialSsh;
+        badSsh.transport.insert(QStringLiteral("port"), badPort);
+        QCOMPARE(Codec::toSsh(badSsh, Codec::DecodeMode::WithDefaults).port, quint16{0});
+        QCOMPARE(Codec::toSsh(badSsh, Codec::DecodeMode::Strict).port, quint16{0});
+
+        RuntimeConfig badTelnet;
+        badTelnet.transportKind = TransportKind::Telnet;
+        badTelnet.transport = {
+            {QStringLiteral("host"), QStringLiteral("10.0.0.12")},
+            {QStringLiteral("port"), badPort}
+        };
+        const TelnetConfig decodedBadTelnet = Codec::toTelnet(badTelnet);
+        QCOMPARE(decodedBadTelnet.port, quint16{0});
+        QVERIFY(!decodedBadTelnet.isValid());
+    }
+
+    // 5. Serial 与 Telnet 编解码往返及默认模式差异。
+    RuntimeConfig partialSerial;
+    partialSerial.transportKind = TransportKind::Serial;
+    partialSerial.transport = {{QStringLiteral("portName"), QStringLiteral("COM9")}};
+    QCOMPARE(Codec::toSerial(partialSerial, Codec::DecodeMode::Strict).baudRate, 0);
+    QVERIFY(!Codec::toSerial(partialSerial, Codec::DecodeMode::Strict).isValid());
+    const SerialConfig defaultSerial = Codec::toSerial(partialSerial, Codec::DecodeMode::WithDefaults);
+    QCOMPARE(defaultSerial.baudRate, 115200);
+    QCOMPARE(defaultSerial.dataBits, QSerialPort::Data8);
+    QVERIFY(defaultSerial.isValid());
+
+    TelnetConfig telnet;
+    telnet.host = QStringLiteral("10.0.0.13");
+    telnet.port = 2323;
+    telnet.terminalType = QStringLiteral("vt100");
+    telnet.naws = false;
+    telnet.binaryMode = true;
+    telnet.keepAliveSeconds = 60;
+    telnet.label = QStringLiteral("Switch");
+    const TelnetConfig roundTrippedTelnet = Codec::toTelnet(Codec::fromTelnet(telnet));
+    QCOMPARE(roundTrippedTelnet.host, telnet.host);
+    QCOMPARE(roundTrippedTelnet.port, telnet.port);
+    QCOMPARE(roundTrippedTelnet.terminalType, telnet.terminalType);
+    QCOMPARE(roundTrippedTelnet.naws, telnet.naws);
+    QCOMPARE(roundTrippedTelnet.binaryMode, telnet.binaryMode);
+    QCOMPARE(roundTrippedTelnet.keepAliveSeconds, telnet.keepAliveSeconds);
+    QCOMPARE(roundTrippedTelnet.label, telnet.label);
 }
 
 void SessionPanelTests::serialCommandSettingsRoundTripThroughFormAndHistory()

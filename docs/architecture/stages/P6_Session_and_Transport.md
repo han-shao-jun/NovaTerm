@@ -549,6 +549,7 @@ Reconnect 创建新的 Transport connection generation，但保持 SessionId；C
 | `src/session/TerminalSession.*` | 生命周期和信号编排 |
 | `src/session/SessionInputPump.*` | 分片、pending 和背压 |
 | `src/session/SessionFactory.*` | Profile/overrides/credentialRef 到 RuntimeConfig、Session/Transport；创建后交拥有的 View |
+| `src/session/RuntimeConfigCodec.h` | `RuntimeConfig` 与 Local/Serial/SSH/Telnet 配置快照的单一编解码与端口边界校验（供 SessionFactory、TerminalPage、SessionPanel、SessionPage 共用） |
 | `src/session/SessionStore.*` | Session restore metadata 持久化接口 |
 | `src/profile/ProfileStore.*` | Profile 模板持久化接口 |
 | `src/credential/CredentialStore.*` | 敏感凭据存取，Profile 仅保存引用；Windows Credential Manager / Linux Secret Service（QtDBus），无密钥环时内存回退 |

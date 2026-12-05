@@ -27,6 +27,7 @@
 #include <QPointer>
 #include <QVBoxLayout>
 
+#include "session/RuntimeConfigCodec.h"
 #include <utility>
 
 namespace {
@@ -36,9 +37,8 @@ RuntimeConfig localRuntime(TerminalView::LocalShellType type,
                            const QString& label,
                            const QString& workingDirectory)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::LocalShell;
-    runtime.title = label.trimmed();
+    RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromLocalShell(
+        static_cast<int>(type), wslDistribution, label, workingDirectory);
     QString interactiveShellKind;
 #ifdef Q_OS_WIN
     switch (type) {
@@ -58,11 +58,6 @@ RuntimeConfig localRuntime(TerminalView::LocalShellType type,
     Q_UNUSED(type);
     interactiveShellKind = QStringLiteral("posix");
 #endif
-    runtime.transport = {
-        {QStringLiteral("shellType"), static_cast<int>(type)},
-        {QStringLiteral("wslDistribution"), wslDistribution.trimmed()},
-        {QStringLiteral("workingDirectory"), workingDirectory.trimmed()},
-        {QStringLiteral("label"), label.trimmed()}};
     if (!interactiveShellKind.isEmpty())
         runtime.transport.insert(QStringLiteral("interactiveShellKind"),
                                  interactiveShellKind);
@@ -73,63 +68,22 @@ RuntimeConfig localRuntime(TerminalView::LocalShellType type,
 
 RuntimeConfig serialRuntime(const SerialConfig& config)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::Serial;
-    runtime.title = config.label.trimmed();
-    runtime.transport = {
-        {QStringLiteral("portName"), config.portName},
-        {QStringLiteral("baudRate"), config.baudRate},
-        {QStringLiteral("dataBits"), static_cast<int>(config.dataBits)},
-        {QStringLiteral("parity"), static_cast<int>(config.parity)},
-        {QStringLiteral("stopBits"), static_cast<int>(config.stopBits)},
-        {QStringLiteral("flowControl"), static_cast<int>(config.flowControl)},
-        {QStringLiteral("reconnectSeconds"), config.reconnectSeconds},
-        {QStringLiteral("lfImpliesCr"), config.lfImpliesCr},
-        {QStringLiteral("interactivePromptPattern"), config.interactivePromptPattern},
-        {QStringLiteral("interactiveLineEnding"), config.interactiveLineEnding},
-        {QStringLiteral("interactiveRemoteEcho"), config.interactiveRemoteEcho},
-        {QStringLiteral("label"), config.label}};
-    return runtime;
+    return NovaTerm::RuntimeConfigCodec::fromSerial(config);
 }
 
 RuntimeConfig sshRuntime(const SshConfig& config)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::Ssh;
-    runtime.title = config.label.trimmed();
-    runtime.transport = {
-        {QStringLiteral("host"), config.host},
-        {QStringLiteral("username"), config.username},
-        {QStringLiteral("port"), config.port},
-        {QStringLiteral("authMethod"), config.authMethod},
-        {QStringLiteral("privateKeyPath"), config.privateKeyPath},
-        {QStringLiteral("terminalType"), config.terminalType},
-        {QStringLiteral("interactiveShellKind"), config.interactiveShellKind},
-        {QStringLiteral("keepAliveSeconds"), config.keepAliveSeconds},
-        {QStringLiteral("label"), config.label}};
-    return runtime;
+    return NovaTerm::RuntimeConfigCodec::fromSsh(config);
 }
 
 RuntimeConfig telnetRuntime(const TelnetConfig& config)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::Telnet;
-    runtime.title = config.label.trimmed();
-    runtime.transport = {
-        {QStringLiteral("host"), config.host},
-        {QStringLiteral("port"), config.port},
-        {QStringLiteral("terminalType"), config.terminalType},
-        {QStringLiteral("naws"), config.naws},
-        {QStringLiteral("binaryMode"), config.binaryMode},
-        {QStringLiteral("keepAliveSeconds"), config.keepAliveSeconds},
-        {QStringLiteral("label"), config.label}};
-    return runtime;
+    return NovaTerm::RuntimeConfigCodec::fromTelnet(config);
 }
 
 QByteArray sshSecret(const SshConfig& config)
 {
-    return config.authMethod == QStringLiteral("password")
-        ? config.password.toUtf8() : config.keyPassphrase.toUtf8();
+    return NovaTerm::RuntimeConfigCodec::sshSecretBytes(config);
 }
 
 } // namespace

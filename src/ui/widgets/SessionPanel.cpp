@@ -6,6 +6,7 @@
  * 重连、编辑、删除，面板顶部提供新建会话入口。
  */
 #include "SessionPanel.h"
+#include "session/RuntimeConfigCodec.h"
 
 #include "ElaIconButton.h"
 #include "ElaLineEdit.h"
@@ -254,77 +255,36 @@ RuntimeConfig localRuntime(TerminalView::LocalShellType type,
                            const QString& label,
                            const QString& workingDirectory)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::LocalShell;
+    RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromLocalShell(
+        static_cast<int>(type), wslDistribution, label, workingDirectory);
     runtime.title = localSessionName(type, wslDistribution);
-    runtime.transport = {
-        {QStringLiteral("shellType"), static_cast<int>(type)},
-        // WSL 实例名独立持久化，保证编辑和重新连接仍指向同一发行版。
-        {QStringLiteral("wslDistribution"), wslDistribution.trimmed()},
-        {QStringLiteral("workingDirectory"), workingDirectory.trimmed()},
-        {QStringLiteral("label"), label.trimmed()}};
     return runtime;
 }
 
 RuntimeConfig serialRuntime(const SerialConfig& config)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::Serial;
-    runtime.transport = {
-        {QStringLiteral("portName"), config.portName},
-        {QStringLiteral("baudRate"), config.baudRate},
-        {QStringLiteral("dataBits"), static_cast<int>(config.dataBits)},
-        {QStringLiteral("parity"), static_cast<int>(config.parity)},
-        {QStringLiteral("stopBits"), static_cast<int>(config.stopBits)},
-        {QStringLiteral("flowControl"), static_cast<int>(config.flowControl)},
-        {QStringLiteral("reconnectSeconds"), config.reconnectSeconds},
-        {QStringLiteral("lfImpliesCr"), config.lfImpliesCr},
-        {QStringLiteral("interactivePromptPattern"), config.interactivePromptPattern},
-        {QStringLiteral("interactiveLineEnding"), config.interactiveLineEnding},
-        {QStringLiteral("interactiveRemoteEcho"), config.interactiveRemoteEcho},
-        {QStringLiteral("label"), config.label}};
+    RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSerial(config);
     runtime.title = sessionName(runtime);
     return runtime;
 }
 
 RuntimeConfig sshRuntime(const SshConfig& config)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::Ssh;
-    runtime.transport = {
-        {QStringLiteral("host"), config.host},
-        {QStringLiteral("username"), config.username},
-        {QStringLiteral("port"), config.port},
-        {QStringLiteral("authMethod"), config.authMethod},
-        {QStringLiteral("privateKeyPath"), config.privateKeyPath},
-        {QStringLiteral("terminalType"), config.terminalType},
-        {QStringLiteral("interactiveShellKind"), config.interactiveShellKind},
-        {QStringLiteral("keepAliveSeconds"), config.keepAliveSeconds},
-        {QStringLiteral("label"), config.label}};
+    RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSsh(config);
     runtime.title = sessionName(runtime);
     return runtime;
 }
 
 RuntimeConfig telnetRuntime(const TelnetConfig& config)
 {
-    RuntimeConfig runtime;
-    runtime.transportKind = TransportKind::Telnet;
-    runtime.transport = {
-        {QStringLiteral("host"), config.host},
-        {QStringLiteral("port"), config.port},
-        {QStringLiteral("terminalType"), config.terminalType},
-        {QStringLiteral("naws"), config.naws},
-        {QStringLiteral("binaryMode"), config.binaryMode},
-        {QStringLiteral("keepAliveSeconds"), config.keepAliveSeconds},
-        {QStringLiteral("label"), config.label}};
+    RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromTelnet(config);
     runtime.title = sessionName(runtime);
     return runtime;
 }
 
 QByteArray sshSecret(const SshConfig& config)
 {
-    return config.authMethod == QStringLiteral("password")
-        ? config.password.toUtf8() : config.keyPassphrase.toUtf8();
+    return NovaTerm::RuntimeConfigCodec::sshSecretBytes(config);
 }
 
 } // namespace
@@ -683,24 +643,7 @@ void SessionPanel::saveHistory()
 
 std::optional<SerialConfig> SessionPanel::restoreSerialConfig(const RuntimeConfig& runtime) const
 {
-    const auto& values = runtime.transport;
-    SerialConfig config;
-    config.portName = values.value(QStringLiteral("portName")).toString();
-    config.baudRate = values.value(QStringLiteral("baudRate")).toInt();
-    config.dataBits = static_cast<QSerialPort::DataBits>(
-        values.value(QStringLiteral("dataBits")).toInt());
-    config.parity = static_cast<QSerialPort::Parity>(
-        values.value(QStringLiteral("parity")).toInt());
-    config.stopBits = static_cast<QSerialPort::StopBits>(
-        values.value(QStringLiteral("stopBits")).toInt());
-    config.flowControl = static_cast<QSerialPort::FlowControl>(
-        values.value(QStringLiteral("flowControl")).toInt());
-    config.reconnectSeconds = values.value(QStringLiteral("reconnectSeconds"), 0).toInt();
-    config.lfImpliesCr = values.value(QStringLiteral("lfImpliesCr"), false).toBool();
-    config.interactivePromptPattern = values.value(QStringLiteral("interactivePromptPattern")).toString();
-    config.interactiveLineEnding = values.value(QStringLiteral("interactiveLineEnding"), QStringLiteral("cr")).toString();
-    config.interactiveRemoteEcho = values.value(QStringLiteral("interactiveRemoteEcho"), true).toBool();
-    config.label = values.value(QStringLiteral("label")).toString();
+    const SerialConfig config = NovaTerm::RuntimeConfigCodec::toSerial(runtime);
     if (!config.isValid()) {
         return std::nullopt;
     }
@@ -711,20 +654,7 @@ std::optional<SshConfig> SessionPanel::restoreSshConfig(const RuntimeConfig& run
     QString& reason) const
 {
     reason.clear();
-    const auto& values = runtime.transport;
-    SshConfig config;
-    config.host = values.value(QStringLiteral("host")).toString();
-    config.username = values.value(QStringLiteral("username")).toString();
-    config.port = static_cast<quint16>(
-        values.value(QStringLiteral("port")).toUInt());
-    config.authMethod = values.value(QStringLiteral("authMethod")).toString();
-    config.privateKeyPath = values.value(
-        QStringLiteral("privateKeyPath")).toString();
-    config.terminalType = values.value(QStringLiteral("terminalType")).toString();
-    config.keepAliveSeconds = values.value(
-        QStringLiteral("keepAliveSeconds")).toInt();
-    config.label = values.value(QStringLiteral("label")).toString();
-    config.interactiveShellKind = values.value(QStringLiteral("interactiveShellKind")).toString();
+    SshConfig config = NovaTerm::RuntimeConfigCodec::toSsh(runtime);
     if (!runtime.credentialRef.isEmpty()) {
         const auto secret = _credentials->get(runtime.credentialRef);
         if (secret) {
@@ -950,19 +880,7 @@ void SessionPanel::reconnectSession(const SessionId& id)
         return;
     }
     if (runtime.transportKind == TransportKind::Telnet) {
-        TelnetConfig config;
-        config.host = values.value(QStringLiteral("host")).toString();
-        config.port = static_cast<quint16>(
-            values.value(QStringLiteral("port"), 23).toUInt());
-        config.terminalType = values.value(
-            QStringLiteral("terminalType"),
-            QStringLiteral("xterm-256color")).toString();
-        config.naws = values.value(QStringLiteral("naws"), true).toBool();
-        config.binaryMode = values.value(
-            QStringLiteral("binaryMode"), false).toBool();
-        config.keepAliveSeconds = values.value(
-            QStringLiteral("keepAliveSeconds"), 0).toInt();
-        config.label = values.value(QStringLiteral("label")).toString();
+        const TelnetConfig config = NovaTerm::RuntimeConfigCodec::toTelnet(runtime);
         if (config.isValid())
             emit telnetReconnectRequested(config);
     }

@@ -1441,11 +1441,11 @@ NovaTerm 的核心思想：
 - **快照携带块指纹**：`RendererSnapshot::visibleRowBlockIdentities` 与整行
   identity 由 Core 同一次 Cell 遍历产出，Renderer 不再自行扫描 Cell 计算块
   哈希（`RowBlockDamageTracker` 只消费快照值）。
-- **UI 侧不再有常驻轮询定时器**：dock 分隔条高亮由应用级事件过滤器驱动，
-  `HistoryService` 完成投递改为队列事件合并唤醒，空闲窗口零定时器唤醒；
+- **两处 UI/服务热路径移除常驻轮询定时器**：dock 分隔条高亮由应用级事件过滤器驱动，
+  `HistoryService` 完成投递改为队列事件合并唤醒，这两条链路不再维护常驻定时轮询；
   需要"持续跟踪"的拖动场景用单次定时器续订。
 
-实现细节、逐项证据与未达标项见 `AGENTS.md` 的「P0/P1 性能优化实施记录」。
+实现细节、逐项证据与未达标项见 [P5 阶段文档](architecture/stages/P5_Glyph_and_GPU_Pipeline.md) 的「P0/P1 性能优化实施记录」。
 
 ## LZ4 历史压缩增量（2026-10-19）
 

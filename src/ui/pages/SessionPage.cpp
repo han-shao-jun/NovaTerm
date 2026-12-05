@@ -6,6 +6,7 @@
  * 从控件收集配置并通过信号上报。applyRuntimeConfig() 用于编辑已有会话时回填。
  */
 #include "SessionPage.h"
+#include "session/RuntimeConfigCodec.h"
 #include "ElaComboBox.h"
 #include "ElaPushButton.h"
 #include "ElaScrollArea.h"
@@ -284,13 +285,12 @@ void SessionPage::applyRuntimeConfig(const RuntimeConfig& runtime,
         break;
     }
     case TransportKind::Ssh: {
-        _sshIp->setText(values.value(QStringLiteral("host")).toString());
-        _sshPort->setValue(values.value(QStringLiteral("port"), 22).toInt());
-        _sshUserName->setText(
-            values.value(QStringLiteral("username")).toString());
-        const int authIndex = _sshAuthMethod->findData(
-            values.value(QStringLiteral("authMethod"),
-                         QStringLiteral("password")));
+        const SshConfig config = NovaTerm::RuntimeConfigCodec::toSsh(
+            runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
+        _sshIp->setText(config.host);
+        _sshPort->setValue(config.port);
+        _sshUserName->setText(config.username);
+        const int authIndex = _sshAuthMethod->findData(config.authMethod);
         _sshAuthMethod->setCurrentIndex(authIndex >= 0 ? authIndex : 0);
         _sshPassword->clear();
         _sshKeyPassphrase->clear();
@@ -300,19 +300,16 @@ void SessionPage::applyRuntimeConfig(const RuntimeConfig& runtime,
         } else {
             _sshKeyPassphrase->setText(QString::fromUtf8(secret));
         }
-        _sshPrivateKey->setText(
-            values.value(QStringLiteral("privateKeyPath")).toString());
-        _sshTerminalType->setCurrentText(
-            values.value(QStringLiteral("terminalType"),
-                         QStringLiteral("xterm-256color")).toString());
-        _sshKeepAlive->setValue(
-            values.value(QStringLiteral("keepAliveSeconds"), 30).toInt());
-        _sshLabel->setText(values.value(QStringLiteral("label")).toString());
+        _sshPrivateKey->setText(config.privateKeyPath);
+        _sshTerminalType->setCurrentText(config.terminalType);
+        _sshKeepAlive->setValue(config.keepAliveSeconds);
+        _sshLabel->setText(config.label);
         break;
     }
     case TransportKind::Serial: {
-        const QString portName =
-            values.value(QStringLiteral("portName")).toString();
+        const SerialConfig config = NovaTerm::RuntimeConfigCodec::toSerial(
+            runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
+        const QString& portName = config.portName;
         int portIndex = -1;
         for (int index = 0; index < _portCombo->count(); ++index) {
             if (_portCombo->itemText(index)
@@ -327,56 +324,36 @@ void SessionPage::applyRuntimeConfig(const RuntimeConfig& runtime,
         }
         _portCombo->setCurrentSelection(
             portIndex >= 0 ? QList<int>{portIndex} : QList<int>{});
-        _baudRateCombo->setCurrentText(
-            QString::number(values.value(QStringLiteral("baudRate"),
-                                         115200).toInt()));
+        _baudRateCombo->setCurrentText(QString::number(config.baudRate));
         const auto setCurrentData = [](QComboBox* combo, int value) {
             const int index = combo->findData(value);
             if (index >= 0)
                 combo->setCurrentIndex(index);
         };
-        setCurrentData(_dataBitsCombo,
-                       values.value(QStringLiteral("dataBits"),
-                                    QSerialPort::Data8).toInt());
-        setCurrentData(_parityCombo,
-                       values.value(QStringLiteral("parity"),
-                                    QSerialPort::NoParity).toInt());
-        setCurrentData(_stopBitsCombo,
-                       values.value(QStringLiteral("stopBits"),
-                                    QSerialPort::OneStop).toInt());
-        setCurrentData(_flowControlCombo,
-                       values.value(QStringLiteral("flowControl"),
-                                    QSerialPort::NoFlowControl).toInt());
-        _serialReconnectTime->setText(QString::number(
-            values.value(QStringLiteral("reconnectSeconds"), 0).toInt()));
-        _serialLfImpliesCr->setChecked(
-            values.value(QStringLiteral("lfImpliesCr"), false).toBool());
-        _serialPromptPattern->setText(
-            values.value(QStringLiteral("interactivePromptPattern")).toString());
-        const int endingIndex = _serialCommandLineEnding->findData(
-            values.value(QStringLiteral("interactiveLineEnding"), QStringLiteral("cr")));
+        setCurrentData(_dataBitsCombo, static_cast<int>(config.dataBits));
+        setCurrentData(_parityCombo, static_cast<int>(config.parity));
+        setCurrentData(_stopBitsCombo, static_cast<int>(config.stopBits));
+        setCurrentData(_flowControlCombo, static_cast<int>(config.flowControl));
+        _serialReconnectTime->setText(QString::number(config.reconnectSeconds));
+        _serialLfImpliesCr->setChecked(config.lfImpliesCr);
+        _serialPromptPattern->setText(config.interactivePromptPattern);
+        const int endingIndex = _serialCommandLineEnding->findData(config.interactiveLineEnding);
         _serialCommandLineEnding->setCurrentIndex(endingIndex >= 0 ? endingIndex : 0);
-        _serialRemoteEcho->setChecked(
-            values.value(QStringLiteral("interactiveRemoteEcho"), true).toBool());
-        _serialLabel->setText(
-            values.value(QStringLiteral("label")).toString());
+        _serialRemoteEcho->setChecked(config.interactiveRemoteEcho);
+        _serialLabel->setText(config.label);
         break;
     }
-    case TransportKind::Telnet:
-        _telnetIp->setText(values.value(QStringLiteral("host")).toString());
-        _telnetPort->setValue(values.value(QStringLiteral("port"), 23).toInt());
-        _telnetTerminalType->setCurrentText(
-            values.value(QStringLiteral("terminalType"),
-                         QStringLiteral("xterm-256color")).toString());
-        _telnetNaws->setChecked(
-            values.value(QStringLiteral("naws"), true).toBool());
-        _telnetBinaryMode->setChecked(
-            values.value(QStringLiteral("binaryMode"), false).toBool());
-        _telnetKeepAlive->setValue(
-            values.value(QStringLiteral("keepAliveSeconds"), 0).toInt());
-        _telnetLabel->setText(
-            values.value(QStringLiteral("label")).toString());
+    case TransportKind::Telnet: {
+        const TelnetConfig config = NovaTerm::RuntimeConfigCodec::toTelnet(runtime);
+        _telnetIp->setText(config.host);
+        _telnetPort->setValue(config.port);
+        _telnetTerminalType->setCurrentText(config.terminalType);
+        _telnetNaws->setChecked(config.naws);
+        _telnetBinaryMode->setChecked(config.binaryMode);
+        _telnetKeepAlive->setValue(config.keepAliveSeconds);
+        _telnetLabel->setText(config.label);
         break;
+    }
     case TransportKind::Custom:
         break;
     }
