@@ -420,18 +420,6 @@ void TerminalRenderer::setHighlightRules(
     QVector<NovaTerm::TerminalHighlightRule> rules)
 {
     _highlightRules = std::move(rules);
-    // 前置过滤表只随规则集变化，重建一次即可。行文本侧每帧只做
-    // O(字面量数) 的 contains 试探，跳过不可能命中的规则。
-    _highlightPrefilters.clear();
-    _highlightPrefilters.reserve(_highlightRules.size());
-    for (const NovaTerm::TerminalHighlightRule& rule : _highlightRules) {
-        HighlightPrefilter filter;
-        filter.caseInsensitive =
-            rule.pattern.patternOptions()
-            & QRegularExpression::CaseInsensitiveOption;
-        filter.literals = highlightRequiredLiterals(rule.pattern.pattern(), rule.pattern.patternOptions());
-        _highlightPrefilters.push_back(std::move(filter));
-    }
     requestFullFrame();
 }
 
@@ -3113,162 +3101,6 @@ QColor TerminalRenderer::highlightColor(
     return _scheme.foreground;
 }
 
-QVector<QString> TerminalRenderer::highlightRequiredLiterals(
-    const QString& pattern, QRegularExpression::PatternOptions options)
-{
-    if (options.testFlag(QRegularExpression::ExtendedPatternSyntaxOption)) return {};
-    // 目标：找出"任何命中都必定包含"的字面量集合，用于在跑 PCRE2 之前廉价
-    // 排除一行。只有一条硬约束：**绝不能排除任何一次真实命中**。因此每种
-    // 被接受的形态都必须证明其元素是强制的（后面不跟 `?` / `*` 这类可选
-    // 量词），否则一个空匹配就会绕过整个过滤。
-    //
-    // 认得的三种形态（其余一律返回空，调用方照旧执行正则）：
-    //  1. 顶层零宽断言 (?=…) (?!…) (?<=…) (?<!…)：不产生匹配子串，跳过；
-    //  2. 顶层字符组 [abc]（只含单字符、无区间与转义）且强制出现；
-    //  3. 顶层非捕获组 (?:L1|L2|…)（各分支都是纯字面量）且强制出现。
-    // 形如 \S*[>#$] 这类"中间夹着无法证明的结构"的模式拿不到过滤 —— 保守
-    // 放弃比写一个半个正则解析器更可靠。
-    QVector<QString> literals;
-    // 从 open 处的 '(' 起找到配对的 ')'，返回其后的下标；找不到返回 -1。
-    // 忽略普通字符类内的括号；转义与嵌套字符类无法证明时放弃过滤。
-    const auto groupEnd = [&pattern](int open) -> int {
-        int depth = 0;
-        int classStart = -1;
-        for (int scan = open; scan < pattern.size(); ++scan) {
-            const QChar unit = pattern.at(scan);
-            // 转义还可能引入 \Q...\E 等语法；无法证明时放弃预过滤。
-            if (unit == QLatin1Char('\\'))
-                return -1;
-            if (classStart >= 0) {
-                // 嵌套字符类（如 POSIX 类）交还完整正则引擎处理。
-                if (unit == QLatin1Char('['))
-                    return -1;
-                const int firstMember = classStart + 1
-                    + int(pattern.at(classStart + 1) == QLatin1Char('^'));
-                if (unit == QLatin1Char(']') && scan > firstMember)
-                    classStart = -1;
-                continue;
-            }
-            if (unit == QLatin1Char('[')) {
-                classStart = scan;
-                continue;
-            }
-            if (unit == QLatin1Char('(')) {
-                ++depth;
-            } else if (unit == QLatin1Char(')')) {
-                --depth;
-                if (depth == 0)
-                    return scan + 1;
-            }
-        }
-        return -1;
-    };
-    // 从 text 的 from 处取一段纯字面量；遇到元字符即停，end 返回停点。
-    // 必须显式收 text：分支字面量取自分组内部，不是原模式串的子串。
-    const auto literalRun = [](const QString& text, int from, int& end) {
-        static const QString metaCharacters =
-            QStringLiteral("\\^$.|?*+()[]{}");
-        int scan = from;
-        while (scan < text.size()
-               && !metaCharacters.contains(text.at(scan))) {
-            ++scan;
-        }
-        end = scan;
-        return text.mid(from, scan - from);
-    };
-    // 量词是否让紧邻的元素变成可选。`?` / `*` 一定可选；`{n,m}` 由下界
-    // 决定；`+` 与无量词都强制。无法解析的量词按可选处理（保守）。
-    const auto isMandatory = [&pattern](int after) {
-        if (after >= pattern.size())
-            return true;
-        const QChar unit = pattern.at(after);
-        if (unit == QLatin1Char('?') || unit == QLatin1Char('*'))
-            return false;
-        if (unit != QLatin1Char('{'))
-            return true;  // 无量词或 '+'
-        const int close = pattern.indexOf(QLatin1Char('}'), after);
-        if (close < 0)
-            return false;
-        const QString body = pattern.mid(after + 1, close - after - 1);
-        const int comma = body.indexOf(QLatin1Char(','));
-        const QString minimum = comma < 0 ? body : body.left(comma);
-        bool ok = false;
-        return minimum.toInt(&ok) > 0 && ok;
-    };
-
-    int index = 0;
-    while (index < pattern.size()) {
-        const QChar unit = pattern.at(index);
-        if (unit != QLatin1Char('(')) {
-            // 顶层字符组。
-            if (unit == QLatin1Char('[')) {
-                const int close = pattern.indexOf(QLatin1Char(']'),
-                                                  index + 1);
-                if (close < 0)
-                    return {};
-                for (int scan = index + 1; scan < close; ++scan) {
-                    const QChar member = pattern.at(scan);
-                    if (member == QLatin1Char('-')
-                        || member == QLatin1Char('^')
-                        || member == QLatin1Char('\\')) {
-                        return {};
-                    }
-                    literals.push_back(QString(member));
-                }
-                return isMandatory(close + 1) && !pattern.mid(close + 1).contains(QLatin1Char('|')) ? literals
-                                               : QVector<QString>{};
-            }
-            // 其余只接受"整段就是字面量"的形态：后面还跟着别的东西就放弃。
-            int end = index;
-            const QString literal = literalRun(pattern, index, end);
-            if (literal.isEmpty() || end != pattern.size())
-                return {};
-            literals = {literal};
-            return literals;
-        }
-
-        // 零宽断言：(?=…) (?!…) (?<=…) (?<!…)。不产生匹配子串，跳过。
-        if (index + 2 < pattern.size()
-            && pattern.at(index + 1) == QLatin1Char('?')) {
-            const QChar kind = pattern.at(index + 2);
-            const bool lookbehind =
-                kind == QLatin1Char('<')
-                && index + 3 < pattern.size()
-                && (pattern.at(index + 3) == QLatin1Char('=')
-                    || pattern.at(index + 3) == QLatin1Char('!'));
-            if (kind == QLatin1Char('=') || kind == QLatin1Char('!')
-                || lookbehind) {
-                const int end = groupEnd(index);
-                if (end < 0)
-                    return {};
-                index = end;
-                continue;
-            }
-            // 非捕获组 (?:…)，要求它内部是纯字面量的分支择一。
-            if (kind == QLatin1Char(':')) {
-                const int end = groupEnd(index);
-                if (end < 0)
-                    return {};
-                const QString body = pattern.mid(index + 3,
-                                                 end - 1 - (index + 3));
-                const QStringList branches = body.split(QLatin1Char('|'));
-                for (const QString& branch : branches) {
-                    int branchEnd = 0;
-                    const QString literal = literalRun(branch, 0, branchEnd);
-                    if (literal.isEmpty() || branchEnd != branch.size())
-                        return {};
-                    literals.push_back(literal);
-                }
-                return isMandatory(end) && !pattern.mid(end).contains(QLatin1Char('|'))
-                    ? literals : QVector<QString>{};
-            }
-        }
-        // 其它分组 / 无 (? 标记的分组：无法证明，放弃。
-        return {};
-    }
-    return literals;
-}
-
 QVector<int> TerminalRenderer::rowHighlightRoles(
     int widgetRow, const NovaTerm::RendererSnapshot& screen)
 {
@@ -3276,6 +3108,7 @@ QVector<int> TerminalRenderer::rowHighlightRoles(
         return {};
     QVector<int> roles(screen.columns, NovaTerm::NoHighlightRole);
     QString text;
+    text.reserve(screen.columns);
     QVector<int> offsets;
     offsets.reserve(screen.columns + 1);
     for (int column = 0; column < screen.columns; ++column) {
@@ -3289,21 +3122,7 @@ QVector<int> TerminalRenderer::rowHighlightRoles(
             appendCellChars(text, cell->chars.data(), NovaTerm::MaxCharsPerCell);
     }
     offsets.append(int(text.size()));
-    QVector<NovaTerm::TerminalHighlightRule> candidates;
-    candidates.reserve(_highlightRules.size());
-    for (qsizetype i = 0; i < _highlightRules.size(); ++i) {
-        const auto& filter = _highlightPrefilters[i];
-        bool possible = filter.literals.isEmpty();
-        for (const auto& literal : filter.literals) {
-            if (text.contains(literal, filter.caseInsensitive ? Qt::CaseInsensitive : Qt::CaseSensitive)) {
-                possible = true;
-                break;
-            }
-        }
-        if (possible)
-            candidates.append(_highlightRules[i]);
-    }
-    const auto spans = NovaTerm::terminalHighlightSpans(candidates, text);
+    const auto spans = NovaTerm::terminalHighlightSpans(_highlightRules, text);
     for (const auto& span : spans) {
         for (int column = 0; column < screen.columns; ++column) {
             if (offsets[column] < span.end && offsets[column + 1] > span.start)

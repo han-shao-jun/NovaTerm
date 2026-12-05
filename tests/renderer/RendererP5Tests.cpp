@@ -276,8 +276,33 @@ void RendererP5Tests::asyncRasterFailuresDoNotExhaustActiveCapacity()
 void RendererP5Tests::semanticHighlightRulesRespectPriorityAndCase()
 {
     const auto rules = NovaTerm::serialLogHighlightRules();
-    for (const auto& rule : rules)
+    for (const auto& rule : rules) {
         QVERIFY2(rule.pattern.isValid(), qPrintable(rule.pattern.errorString()));
+        QVERIFY2(!rule.prefilterLiterals.isEmpty(), qPrintable(rule.pattern.pattern()));
+    }
+
+    const QStringList prefilterCorpus = {
+        QStringLiteral("[ERR] [error] fatal critical exception fail failed"),
+        QStringLiteral("[warn] [warning] caution deprecated"),
+        QStringLiteral("[ok] ok success successful passed completed done"),
+        QStringLiteral("[info] [notice] [note] notice note"),
+        QStringLiteral("[debug] [trace] [verbose] debug trace verbose"),
+        QStringLiteral("http://a.test https://[::1]:8080/x www.example.com"),
+        QStringLiteral("192.168.1.1 ::1 fe80::1 aa:bb:cc:dd:ee:ff aa-bb-cc-dd-ee-ff"),
+        QStringLiteral("/var/log/syslog ~/work/out.txt \"/opt/app\" '/tmp/a'"),
+        QStringLiteral("ordinary serial output without keywords or punctuation")
+    };
+    int filteredSamples = 0;
+    for (const auto& rule : rules) {
+        for (const QString& sample : prefilterCorpus) {
+            const bool prefiltered = NovaTerm::ruleMatchesPrefilter(rule, sample);
+            if (rule.pattern.match(sample).hasMatch())
+                QVERIFY2(prefiltered, qPrintable(rule.pattern.pattern() + " / " + sample));
+            else if (!prefiltered)
+                ++filteredSamples;
+        }
+    }
+    QVERIFY(filteredSamples > 0);
 
     QVERIFY(!NovaTerm::matchTerminalHighlight(rules, QStringLiteral("panic")));
     QCOMPARE(NovaTerm::matchTerminalHighlight(rules, QStringLiteral("completed")),

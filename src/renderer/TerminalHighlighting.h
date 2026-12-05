@@ -29,12 +29,32 @@ enum class TerminalHighlightRole
     Path
 };
 
-// 单条高亮规则：正则 + 角色。
+// 单条高亮规则：正则 + 角色 + 可选字面量前置过滤。
+// prefilterLiterals 为空时直接运行正则；非空时仅当行文本包含其中任意一项
+// （沿用 pattern 的大小写敏感选项）才执行正则匹配。
 struct TerminalHighlightRule
 {
     QRegularExpression pattern;
     TerminalHighlightRole role{TerminalHighlightRole::Warning};
+    QVector<QString> prefilterLiterals;
 };
+
+[[nodiscard]] inline bool ruleMatchesPrefilter(
+    const TerminalHighlightRule& rule, const QString& text)
+{
+    if (rule.prefilterLiterals.isEmpty())
+        return true;
+    const Qt::CaseSensitivity sensitivity =
+        rule.pattern.patternOptions().testFlag(
+            QRegularExpression::CaseInsensitiveOption)
+            ? Qt::CaseInsensitive
+            : Qt::CaseSensitive;
+    for (const QString& literal : rule.prefilterLiterals) {
+        if (text.contains(literal, sensitivity))
+            return true;
+    }
+    return false;
+}
 
 struct TerminalHighlightSpan {
     qsizetype start;
@@ -48,6 +68,8 @@ inline QVector<TerminalHighlightSpan> terminalHighlightSpans(
 {
     QVector<TerminalHighlightSpan> spans;
     for (qsizetype i = 0; i < rules.size(); ++i) {
+        if (!ruleMatchesPrefilter(rules[i], text))
+            continue;
         auto matches = rules[i].pattern.globalMatch(text);
         while (matches.hasNext()) {
             const auto match = matches.next();
@@ -75,6 +97,8 @@ inline std::optional<TerminalHighlightRole> matchTerminalHighlight(
     const QString& text)
 {
     for (const TerminalHighlightRule& rule : rules) {
+        if (!ruleMatchesPrefilter(rule, text))
+            continue;
         if (rule.pattern.isValid() && rule.pattern.match(text).hasMatch())
             return rule.role;
     }

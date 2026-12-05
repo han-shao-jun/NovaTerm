@@ -203,21 +203,6 @@ private slots:
         QCOMPARE(TerminalRendererTestAccess::buffer(renderer), buffer);
         QVERIFY(TerminalRendererTestAccess::ensure(renderer, 2, 12).has_value());
     }
-    void highlightExtendedSyntaxDoesNotRequireComments() {
-        const auto options = QRegularExpression::ExtendedPatternSyntaxOption;
-        const QString pattern("ERROR # comment");
-        QVERIFY(QRegularExpression(pattern, options).match("ERROR").hasMatch());
-        QVERIFY(TerminalRenderer::highlightRequiredLiterals(pattern, options).isEmpty());
-    }
-    void highlightAlternationCannotBeFilteredOut() {
-        for (const QString& pattern : {QString("(?:ERROR)|WARN"), QString("[E]|WARN")}) {
-            QVERIFY(QRegularExpression(pattern).match("WARN").hasMatch());
-            const auto literals = TerminalRenderer::highlightRequiredLiterals(pattern);
-            bool possible = literals.isEmpty();
-            for (const auto& literal : literals) possible |= QString("WARN").contains(literal);
-            QVERIFY(possible);
-        }
-    }
     void colorSchemesParseWindowsTerminalFormat();
     void colorSchemesResolveReferencesAndOverrides();
     void colorSchemesRenameAndDeleteReferences();
@@ -242,8 +227,7 @@ private slots:
     void commandBufferValidatesAtlasGeneration();
     void commandBufferSwapOverlaysRetainsBothCapacities();
     void commandRowTracksHighlightRoleAcrossRebuild();
-    void highlightPrefilterExtractsMandatoryLiterals();
-    void highlightPrefilterNeverExcludesAMatch();
+    void highlightPrefilterHonorsLiteralsAndCaseSensitivity();
     void scrollbackAtLiveBottomDoesNotRequestFullFrame();
     void liveBottomMaintainsHistoryLayout();
     void historyLayoutMaintenanceIsCoalescedPerEventTurn();
@@ -1375,161 +1359,40 @@ void RendererP3Tests::commandBufferSwapOverlaysRetainsBothCapacities()
     QCOMPARE(scratch.capacity(), qsizetype(8));
 }
 
-// 高亮规则的字面量前置过滤必须满足的唯一硬约束：**不得排除任何一次真实
-// 命中**。对每条规则的完整形态逐个字符串验证："正则不命中 => 前置过滤也
-// 判定为不可能命中"。
-//
-// 这几条形态与串口日志规则（src/session/SerialHighlightRules.cpp）同型；
-// 本测试目标不链接该源文件，故在此复刻同样的模式串。
-namespace {
-
-struct HighlightRuleCase
+void RendererP3Tests::highlightPrefilterHonorsLiteralsAndCaseSensitivity()
 {
-    const char* pattern;
-    bool caseInsensitive;
-};
-
-QVector<HighlightRuleCase> serialShapedHighlightRules()
-{
-    return {
-        {"(?<![A-Za-z0-9])(?:error|failed|failure|fatal|panic|bad|invalid"
-         "|corrupt)(?![A-Za-z0-9])", true},
-        {"(?<![A-Za-z0-9])(?:warn|warning|caution)(?![A-Za-z0-9])", true},
-        {"(?:success|successful|passed|ready|done|ok)", false},
-        {"(?:^|\\s)\\S*[>#$]\\s*$", false},
-        {"device-ready", false},
-        {"\\d{2,3}ms", false},
-        {"foo.bar", false},
-        {"(a|b)+", false},
+    const NovaTerm::TerminalHighlightRule emptyPrefilter{
+        QRegularExpression(QStringLiteral("\\berror\\b")),
+        NovaTerm::TerminalHighlightRole::Error,
+        {}
     };
-}
+    QVERIFY(NovaTerm::ruleMatchesPrefilter(emptyPrefilter, QStringLiteral("anything")));
 
-QStringList highlightCorpus()
-{
-    return {
-        QStringLiteral("ERROR: sensor offline"),
-        QStringLiteral("Warning: voltage low"),
-        QStringLiteral("ordinary serial output"),
-        QStringLiteral("SUCCESSFUL_HANDOFF"),
-        QStringLiteral("Zynq> "),
-        QStringLiteral("root@board:~# "),
-        QStringLiteral("device-ready"),
-        QStringLiteral("DEVICE-READY"),
-        QStringLiteral("took 42ms"),
-        QStringLiteral("took 4ms"),
-        QStringLiteral("foo.bar"),
-        QStringLiteral("fooXbar"),
-        QStringLiteral("abab"),
-        QStringLiteral("a"),
-        QStringLiteral("   "),
-        QStringLiteral(""),
-        QStringLiteral("read error_count=0"),
-        QStringLiteral("no keyword here at all"),
-        QStringLiteral("aaa"),
-        QStringLiteral("bbb"),
+    const NovaTerm::TerminalHighlightRule caseSensitive{
+        QRegularExpression(QStringLiteral("ERROR|FATAL")),
+        NovaTerm::TerminalHighlightRole::Error,
+        {QStringLiteral("ERROR"), QStringLiteral("FATAL")}
     };
-}
+    QVERIFY(NovaTerm::ruleMatchesPrefilter(caseSensitive, QStringLiteral("fatal ERROR here")));
+    QVERIFY(!NovaTerm::ruleMatchesPrefilter(caseSensitive, QStringLiteral("error only")));
 
-} // namespace
+    const NovaTerm::TerminalHighlightRule caseInsensitive{
+        QRegularExpression(QStringLiteral("\\b(?:warn|caution)\\b"),
+                           QRegularExpression::CaseInsensitiveOption),
+        NovaTerm::TerminalHighlightRole::Warning,
+        {QStringLiteral("warn"), QStringLiteral("caution")}
+    };
+    QVERIFY(NovaTerm::ruleMatchesPrefilter(caseInsensitive, QStringLiteral("Warning: low voltage")));
+    QVERIFY(!NovaTerm::ruleMatchesPrefilter(caseInsensitive, QStringLiteral("ordinary serial output")));
 
-void RendererP3Tests::highlightPrefilterExtractsMandatoryLiterals()
-{
-    // 前后行断言被跳过，组内纯字面量的分支择一被提取。
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("(?<![A-Za-z0-9])(?:error|failed|panic)"
-                                "(?![A-Za-z0-9])")),
-             QVector<QString>({QStringLiteral("error"),
-                               QStringLiteral("failed"),
-                               QStringLiteral("panic")}));
-
-    // 顶层字符组：任何命中必含其中一个字符。
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("[>#$]\\s*$")),
-             QVector<QString>({QStringLiteral(">"), QStringLiteral("#"),
-                               QStringLiteral("$")}));
-
-    // 整段字面量（含连字符与空格 —— 它们不是 PCRE 元字符）。
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("device ready")),
-             QVector<QString>({QStringLiteral("device ready")}));
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("device-ready")),
-             QVector<QString>({QStringLiteral("device-ready")}));
-
-    // 断言组后跟字面量：断言跳过，字面量被提取。
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("(?<=x)token")),
-             QVector<QString>({QStringLiteral("token")}));
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("(?!x)token")),
-             QVector<QString>({QStringLiteral("token")}));
-
-    // 可选量词：元素可能一次都不匹配，空匹配就能绕过过滤，因此必须放弃。
-    // 这是前置过滤唯一的正确性红线。
-    for (const char* optional : {"[abc]?", "[abc]*", "[abc]{0,3}",
-                                 "(?:a|b)?", "[>]?"}) {
-        QVERIFY2(TerminalRenderer::highlightRequiredLiterals(
-                     QString::fromLatin1(optional)).isEmpty(),
-                 optional);
-    }
-    // 强制量词仍然可用。
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("[abc]+")).size(), 3);
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("[abc]{2,3}")).size(), 3);
-    QCOMPARE(TerminalRenderer::highlightRequiredLiterals(
-                 QStringLiteral("(?:a|b)+")).size(), 2);
-
-    // 无法证明的形态一律放弃（返回空 => 调用方照旧执行正则）。
-    for (const char* unanalysable : {
-             "\\d{2,3}ms", "foo.bar", "(a|b)+", "(?<=[a-z])x\\d*",
-             "[a-z]+", "(?:^|\\s)\\S*[>#$]\\s*$", "token(?:x|y)",
-             "\\S*[>#$]", ""}) {
-        QVERIFY2(TerminalRenderer::highlightRequiredLiterals(
-                     QString::fromLatin1(unanalysable)).isEmpty(),
-                 unanalysable);
-    }
-}
-
-void RendererP3Tests::highlightPrefilterNeverExcludesAMatch()
-{
-    const QVector<HighlightRuleCase> rules = serialShapedHighlightRules();
-    const QStringList corpus = highlightCorpus();
-    int filteredSamples = 0;
-    int totalSamples = 0;
-    for (const HighlightRuleCase& entry : rules) {
-        QRegularExpression pattern(
-            QString::fromLatin1(entry.pattern),
-            entry.caseInsensitive
-                ? QRegularExpression::CaseInsensitiveOption
-                : QRegularExpression::PatternOptions());
-        const QVector<QString> literals =
-            TerminalRenderer::highlightRequiredLiterals(pattern.pattern());
-        for (const QString& text : corpus) {
-            ++totalSamples;
-            const Qt::CaseSensitivity sensitivity = entry.caseInsensitive
-                ? Qt::CaseInsensitive : Qt::CaseSensitive;
-            bool maybe = literals.isEmpty();
-            for (const QString& literal : literals) {
-                if (text.contains(literal, sensitivity)) {
-                    maybe = true;
-                    break;
-                }
-            }
-            if (pattern.match(text).hasMatch()) {
-                QVERIFY2(maybe, qPrintable(pattern.pattern() + " / " + text));
-                continue;
-            }
-            if (!maybe) {
-                ++filteredSamples;
-                continue;
-            }
-            QVERIFY2(true, text.toUtf8().constData());
-        }
-    }
-    // 前置过滤必须真的拦下了一些样本，否则这条路径没有意义。
-    QVERIFY(filteredSamples > 0);
-    QVERIFY(totalSamples > 0);
+    const QVector<NovaTerm::TerminalHighlightRule> rules = {caseSensitive, caseInsensitive};
+    QCOMPARE(NovaTerm::matchTerminalHighlight(rules, QStringLiteral("CAUTION: hot")),
+             std::optional(NovaTerm::TerminalHighlightRole::Warning));
+    QVERIFY(!NovaTerm::matchTerminalHighlight(rules, QStringLiteral("error without uppercase")));
+    const auto spans = NovaTerm::terminalHighlightSpans(rules, QStringLiteral("ERROR then caution"));
+    QCOMPARE(spans.size(), 2);
+    QCOMPARE(spans[0].role, NovaTerm::TerminalHighlightRole::Error);
+    QCOMPARE(spans[1].role, NovaTerm::TerminalHighlightRole::Warning);
 }
 
 // 每列角色必须随行旋转，空行不能复用旧高亮。
