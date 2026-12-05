@@ -313,25 +313,6 @@ public:
                                               const void* data,
                                               qsizetype bytes);
 
-    /**
-     * @brief 从正则模式里提取"任何命中都必定包含"的字面量集合。
-     *
-     * 用于高亮规则的廉价前置过滤：集合为空表示无法证明（调用方必须照旧跑
-     * 正则），非空时只有行文本包含其中任意一项才可能命中。
-     *
-     * 识别的形态（其余一律返回空，保持保守）：
-     *  - 顶层零宽断言组（`(?<!…)` / `(?!…)` / `(?=…)` / `(?<=…)`）不产生
-     *    文本，跳过；
-     *  - 纯字面量段：取整段作为唯一必需字面量；
-     *  - 顶层 `(?:a|b|c)` 且各分支均为纯字面量：取各分支；
-     *  - 顶层字符组 `[abc]`（只含单字符，无区间/转义）：取各字符。
-     *
-     * @param pattern 正则模式串。
-     * @return 必需字面量；无法证明时为空。
-     */
-    [[nodiscard]] static QVector<QString> highlightRequiredLiterals(
-        const QString& pattern, QRegularExpression::PatternOptions options = {});
-
 private:
     friend class TerminalRendererTestAccess;
     /** @brief 统一处理隐藏、最小化与恢复时的调度和缓存失效。 */
@@ -484,21 +465,6 @@ private:
     TerminalCore* _core;
     TerminalColorScheme _scheme;
     QVector<NovaTerm::TerminalHighlightRule> _highlightRules;
-    /**
-     * @brief 与 _highlightRules 一一对应的字面量前置过滤表。
-     *
-     * `literals` 为空表示该规则无法前置过滤，必须照旧跑正则。
-     * 由 setHighlightRules() 一次性建好，行文本侧每帧只做 O(1) 的
-     * `contains` 试探，不再让每条规则对整行跑一次 PCRE2。
-     */
-    struct HighlightPrefilter
-    {
-        QVector<QString> literals;
-        bool caseInsensitive{false};
-    };
-    QVector<HighlightPrefilter> _highlightPrefilters;
-    /// 行文本复用缓冲（逐 Cell 追加）与它的小写副本（仅大小写不敏感规则用）。
-    /// 是否存在需要小写副本的规则，避免为纯大小写敏感规则集做无用功。
 
     QFont _font;
     QFontMetricsF* _fm{nullptr};

@@ -303,6 +303,31 @@ void RendererP5Tests::semanticHighlightRulesRespectPriorityAndCase()
     QCOMPARE(spans[1].role, NovaTerm::TerminalHighlightRole::Success);
     QCOMPARE(spans[2].role, NovaTerm::TerminalHighlightRole::Network);
     QCOMPARE(spans[3].role, NovaTerm::TerminalHighlightRole::Path);
+
+    // 验证全部串口高亮规则的数据驱动 prefilterLiterals 绝不漏判任何真实匹配，并能有效跳过普通行。
+    const QStringList corpus{
+        QStringLiteral("[ERR] fatal exception"),
+        QStringLiteral("[WARN] deprecated option"),
+        QStringLiteral("[OK] task completed"),
+        QStringLiteral("[INFO] notice ready"),
+        QStringLiteral("[DEBUG] verbose trace"),
+        QStringLiteral("https://example.com/status www.example.org"),
+        QStringLiteral("192.168.10.100 fe80::1 aa:bb:cc:dd:ee:ff AA-BB-CC-DD-EE-FF"),
+        QStringLiteral("/var/log/syslog ~/config.json"),
+        QStringLiteral("ordinary serial output without keywords"),
+    };
+    int skipped = 0;
+    for (const auto& rule : rules) {
+        QVERIFY(!rule.prefilterLiterals.isEmpty());
+        for (const QString& sample : corpus) {
+            const bool mayMatch = NovaTerm::highlightRuleMayMatch(rule, sample);
+            if (rule.pattern.match(sample).hasMatch())
+                QVERIFY2(mayMatch, qPrintable(rule.pattern.pattern() + " / " + sample));
+            else if (!mayMatch)
+                ++skipped;
+        }
+    }
+    QVERIFY(skipped > 0);
     const QString addresses = QStringLiteral("https://example.com/a, ::1 aa:bb:cc:dd:ee:ff");
     const auto addressSpans = NovaTerm::terminalHighlightSpans(rules, addresses);
     QCOMPARE(addressSpans.size(), 3);
