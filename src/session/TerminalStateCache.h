@@ -22,7 +22,12 @@ public:
         if (_seen.find(text) != _seen.end()) { ++_duplicates; return; }
         _entries.push_back({revision, text});
         // deque 追加不会移动已有元素；索引只借用本缓存自有字符串，不再复制正文。
-        _seen.insert(_entries.back().text);
+        try {
+            _seen.insert(_entries.back().text);
+        } catch (...) {
+            _entries.pop_back();
+            throw;
+        }
         _bytes += text.size();
         while (_entries.size() > MaxLines || _bytes > MaxBytes) {
             _floor = std::max(_floor, _entries.front().revision);
