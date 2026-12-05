@@ -27,6 +27,7 @@
 
 #include <memory>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <limits>
 #include <chrono>
@@ -366,9 +367,9 @@ bool isHardLinkFromLongName(const sftp_attributes attributes)
     }
 
     // SFTP v3 没有标准硬链接计数字段；仅接受严格的 OpenSSH ls -l 格式。
+    static const QRegularExpression whitespace(QStringLiteral("\\s+"));
     const QStringList fields = QString::fromUtf8(attributes->longname)
-        .split(QRegularExpression(QStringLiteral("\\s+")),
-               Qt::SkipEmptyParts);
+        .split(whitespace, Qt::SkipEmptyParts);
     if (fields.size() < 2 || fields.constFirst().size() < 10
         || !fields.constFirst().startsWith(QLatin1Char('-'))) {
         return false;
@@ -376,6 +377,108 @@ bool isHardLinkFromLongName(const sftp_attributes attributes)
     bool valid = false;
     const uint linkCount = fields.at(1).toUInt(&valid);
     return valid && linkCount > 1;
+}
+
+struct OpenedSftpConnection
+{
+    SshSessionPtr session{nullptr, &ssh_free};
+    SftpSessionPtr sftp{nullptr, &sftp_free};
+    QString homePath;
+};
+
+std::optional<OpenedSftpConnection> openSftpConnection(
+    const SshConfig& config,
+    const QString& expectedHostKeyFingerprint,
+    const QString& trustedKnownHostsPath,
+    int connectTimeoutSeconds,
+    QString& error)
+{
+    SshSessionPtr session{ssh_new(), &ssh_free};
+    if (!session) {
+        error = SftpSession::tr("Failed to create the SFTP SSH session.");
+        return std::nullopt;
+    }
+
+    const QByteArray host = config.host.trimmed().toUtf8();
+    const QByteArray user = config.username.trimmed().toUtf8();
+    const QString knownHostsFile = trustedKnownHostsPath.isEmpty()
+        ? knownHostsPath() : trustedKnownHostsPath;
+    const QByteArray knownHosts =
+        QDir::toNativeSeparators(knownHostsFile).toUtf8();
+    int port = static_cast<int>(config.port);
+    long timeout = connectTimeoutSeconds;
+    const char* hostKeyAlgorithms =
+        "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256,ssh-rsa";
+
+    ssh_options_set(session.get(), SSH_OPTIONS_HOST, host.constData());
+    ssh_options_set(session.get(), SSH_OPTIONS_PORT, &port);
+    ssh_options_set(session.get(), SSH_OPTIONS_USER, user.constData());
+    ssh_options_set(session.get(), SSH_OPTIONS_KNOWNHOSTS,
+                    knownHosts.constData());
+    ssh_options_set(session.get(), SSH_OPTIONS_TIMEOUT, &timeout);
+    ssh_options_set(session.get(), SSH_OPTIONS_HOSTKEYS, hostKeyAlgorithms);
+
+    if (ssh_connect(session.get()) != SSH_OK) {
+        error = sessionError(session.get(),
+            SftpSession::tr("SFTP SSH connection failed"));
+        return std::nullopt;
+    }
+
+    // SFTP 只在对应终端已完成主机密钥确认后启动；独立连接必须得到相同结果。
+    // 若密钥发生变化、本机记录冲突或无法读取记录，一律拒绝，绝不在后台
+    // 静默信任。
+    //
+    // 终端已确认但 known_hosts 可能写不进去（只读、被占用或目录 ACL 受限），
+    // 此时本机记录仍是“未知”。这种情况只有在本连接服务端密钥与活动终端
+    // 已确认的指纹完全一致时才放行；没有指纹可核对时仍按未知处理。
+    const enum ssh_known_hosts_e knownState =
+        ssh_session_is_known_server(session.get());
+    const bool recorded = knownState == SSH_KNOWN_HOSTS_OK;
+    const bool unrecorded = knownState == SSH_KNOWN_HOSTS_UNKNOWN
+        || knownState == SSH_KNOWN_HOSTS_NOT_FOUND;
+    const QString fingerprint = serverFingerprint(session.get());
+    const bool pinned = !expectedHostKeyFingerprint.isEmpty()
+        && !fingerprint.isEmpty() && fingerprint == expectedHostKeyFingerprint;
+    if (!expectedHostKeyFingerprint.isEmpty() && !pinned) {
+        error = SftpSession::tr(
+            "The SFTP host key does not match the active SSH session.");
+        ssh_disconnect(session.get());
+        return std::nullopt;
+    }
+    if (!recorded && !(unrecorded && pinned)) {
+        error = SftpSession::tr(
+            "The SFTP host key is not trusted or has changed. "
+            "Reconnect the SSH terminal and verify the host key.");
+        ssh_disconnect(session.get());
+        return std::nullopt;
+    }
+
+    if (!authenticate(session.get(), config, error)) {
+        ssh_disconnect(session.get());
+        return std::nullopt;
+    }
+
+    SftpSessionPtr sftp{sftp_new(session.get()), &sftp_free};
+    if (!sftp || sftp_init(sftp.get()) != SSH_OK) {
+        error = sessionError(session.get(),
+            SftpSession::tr("Failed to initialize SFTP"));
+        // ssh_disconnect frees its channels; release SFTP while its channel is valid.
+        sftp.reset();
+        ssh_disconnect(session.get());
+        return std::nullopt;
+    }
+
+    char* canonicalHome = sftp_canonicalize_path(sftp.get(), ".");
+    const QString homePath = canonicalHome
+        ? QString::fromUtf8(canonicalHome) : QStringLiteral(".");
+    if (canonicalHome)
+        ssh_string_free_char(canonicalHome);
+
+    OpenedSftpConnection opened;
+    opened.session = std::move(session);
+    opened.sftp = std::move(sftp);
+    opened.homePath = homePath;
+    return opened;
 }
 
 using TransferProgressCallback =
@@ -410,7 +513,8 @@ bool ensureRemoteDirectory(sftp_session sftp, ssh_session session,
 bool uploadRegularFile(sftp_session sftp, ssh_session session,
                        const QString& localPath, const QString& remotePath,
                        const std::atomic<bool>& running,
-                       quint64& transferred, quint64 total,
+                       quint64& transferred,
+                       std::optional<quint64> totalOverride,
                        quint64& lastReported,
                        const TransferProgressCallback& reportProgress,
                        QString& error)
@@ -422,8 +526,12 @@ bool uploadRegularFile(sftp_session sftp, ssh_session session,
         return false;
     }
 
+    const quint64 total = totalOverride.value_or(
+        static_cast<quint64>(localFile.size()));
     const QString temporaryPath = temporaryRemotePath(remotePath);
     const QByteArray encodedPath = temporaryPath.toUtf8();
+    // sftp_open() 的 accesstype 是本机 POSIX O_* 标志，libssh 会在内部
+    // 转换为 SSH_FXF_*；直接传协议常量在 Windows 上会产生错误访问模式。
     SftpFilePtr remoteFile{
         sftp_open(sftp, encodedPath.constData(),
                   O_WRONLY | O_CREAT | O_EXCL, 0644),
@@ -438,9 +546,8 @@ bool uploadRegularFile(sftp_session sftp, ssh_session session,
     // QByteArray，整文件上传就是 N 次分配 + 丢弃。
     QByteArray chunkBuffer(TransferChunkBytes, Qt::Uninitialized);
     while (running.load(std::memory_order_acquire)) {
-        chunkBuffer.resize(TransferChunkBytes);
         const qsizetype chunk = localFile.read(chunkBuffer.data(),
-                                              TransferChunkBytes);
+                                               TransferChunkBytes);
         if (chunk <= 0) {
             if (localFile.error() != QFileDevice::NoError) {
                 error = SftpSession::tr("Failed to read local file %1: %2")
@@ -466,6 +573,7 @@ bool uploadRegularFile(sftp_session sftp, ssh_session session,
             }
             offset += static_cast<qsizetype>(written);
             transferred += static_cast<quint64>(written);
+            // 限制进度事件频率，避免高速传输用大量 queued event 淹没 GUI。
             if (transferred - lastReported >= ProgressIntervalBytes
                 || transferred == total) {
                 lastReported = transferred;
@@ -592,7 +700,8 @@ bool collectRemoteDirectory(sftp_session sftp, ssh_session session,
 bool downloadRegularFile(sftp_session sftp, ssh_session session,
                          const QString& remotePath, const QString& localPath,
                          const std::atomic<bool>& running,
-                         quint64& transferred, quint64 total,
+                         quint64& transferred,
+                         std::optional<quint64> totalOverride,
                          quint64& lastReported,
                          const TransferProgressCallback& reportProgress,
                          QString& error)
@@ -604,6 +713,14 @@ bool downloadRegularFile(sftp_session sftp, ssh_session session,
         error = sftpError(sftp, session,
             SftpSession::tr("Cannot open remote file %1").arg(remotePath));
         return false;
+    }
+    quint64 total = 0;
+    if (totalOverride.has_value()) {
+        total = *totalOverride;
+    } else {
+        SftpAttributesPtr attributes{
+            sftp_fstat(remoteFile.get()), &sftp_attributes_free};
+        total = attributes ? attributes->size : 0;
     }
     QSaveFile localFile(localPath);
     if (!localFile.open(QIODevice::WriteOnly)) {
@@ -1130,88 +1247,18 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
         finishWorker(control, generation);
     });
 
-    SshSessionPtr session{ssh_new(), &ssh_free};
-    if (!session) {
-        postError(control, generation, tr("Failed to create the SFTP SSH session."));
+    QString connectError;
+    auto connection = openSftpConnection(
+        config, expectedHostKeyFingerprint, trustedKnownHostsPath,
+        ConnectTimeoutSeconds, connectError);
+    if (!connection) {
+        postError(control, generation, connectError);
         return;
     }
 
-    const QByteArray host = config.host.trimmed().toUtf8();
-    const QByteArray user = config.username.trimmed().toUtf8();
-    const QString knownHostsFile = trustedKnownHostsPath.isEmpty()
-        ? knownHostsPath() : trustedKnownHostsPath;
-    const QByteArray knownHosts =
-        QDir::toNativeSeparators(knownHostsFile).toUtf8();
-    int port = static_cast<int>(config.port);
-    long timeout = ConnectTimeoutSeconds;
-    const char* hostKeyAlgorithms =
-        "ssh-ed25519,ecdsa-sha2-nistp256,rsa-sha2-512,rsa-sha2-256,ssh-rsa";
-
-    ssh_options_set(session.get(), SSH_OPTIONS_HOST, host.constData());
-    ssh_options_set(session.get(), SSH_OPTIONS_PORT, &port);
-    ssh_options_set(session.get(), SSH_OPTIONS_USER, user.constData());
-    ssh_options_set(session.get(), SSH_OPTIONS_KNOWNHOSTS,
-                    knownHosts.constData());
-    ssh_options_set(session.get(), SSH_OPTIONS_TIMEOUT, &timeout);
-    ssh_options_set(session.get(), SSH_OPTIONS_HOSTKEYS, hostKeyAlgorithms);
-
-    if (ssh_connect(session.get()) != SSH_OK) {
-        postError(control, generation, sessionError(session.get(),
-            tr("SFTP SSH connection failed")));
-        return;
-    }
-
-    // SFTP 只在对应终端已完成主机密钥确认后启动；独立连接必须得到相同结果。
-    // 若密钥发生变化、本机记录冲突或无法读取记录，一律拒绝，绝不在后台
-    // 静默信任。
-    //
-    // 终端已确认但 known_hosts 可能写不进去（只读、被占用或目录 ACL 受限），
-    // 此时本机记录仍是“未知”。这种情况只有在本连接服务端密钥与活动终端
-    // 已确认的指纹完全一致时才放行；没有指纹可核对时仍按未知处理。
-    const enum ssh_known_hosts_e knownState =
-        ssh_session_is_known_server(session.get());
-    const bool recorded = knownState == SSH_KNOWN_HOSTS_OK;
-    const bool unrecorded = knownState == SSH_KNOWN_HOSTS_UNKNOWN
-        || knownState == SSH_KNOWN_HOSTS_NOT_FOUND;
-    const QString fingerprint = serverFingerprint(session.get());
-    const bool pinned = !expectedHostKeyFingerprint.isEmpty()
-        && !fingerprint.isEmpty() && fingerprint == expectedHostKeyFingerprint;
-    if (!expectedHostKeyFingerprint.isEmpty() && !pinned) {
-        postError(control, generation,
-            tr("The SFTP host key does not match the active SSH session."));
-        ssh_disconnect(session.get());
-        return;
-    }
-    if (!recorded && !(unrecorded && pinned)) {
-        postError(control, generation,
-            tr("The SFTP host key is not trusted or has changed. "
-               "Reconnect the SSH terminal and verify the host key."));
-        ssh_disconnect(session.get());
-        return;
-    }
-
-    QString authenticationError;
-    if (!authenticate(session.get(), config, authenticationError)) {
-        postError(control, generation, authenticationError);
-        ssh_disconnect(session.get());
-        return;
-    }
-
-    SftpSessionPtr sftp{sftp_new(session.get()), &sftp_free};
-    if (!sftp || sftp_init(sftp.get()) != SSH_OK) {
-        postError(control, generation, sessionError(session.get(),
-            tr("Failed to initialize SFTP")));
-        // ssh_disconnect frees its channels; release SFTP while its channel is valid.
-        sftp.reset();
-        ssh_disconnect(session.get());
-        return;
-    }
-
-    char* canonicalHome = sftp_canonicalize_path(sftp.get(), ".");
-    const QString homePath = canonicalHome
-        ? QString::fromUtf8(canonicalHome) : QStringLiteral(".");
-    if (canonicalHome)
-        ssh_string_free_char(canonicalHome);
+    ssh_session session = connection->session.get();
+    sftp_session sftp = connection->sftp.get();
+    const QString homePath = connection->homePath;
 
     control->connected.store(true, std::memory_order_release);
     postNotification(control, generation,
@@ -1224,7 +1271,7 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
     const qint64 keepaliveMs = config.keepAliveSeconds > 0
         ? qint64(config.keepAliveSeconds) * 1000 : 0;
     while (control->running.load(std::memory_order_acquire)
-           && ssh_is_connected(session.get())
+           && ssh_is_connected(session)
            && !ssh_channel_is_closed(sftp->channel)
            && !ssh_channel_is_eof(sftp->channel)) {
         Command command;
@@ -1235,7 +1282,7 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
                 control->queueReady.wait(&control->queueMutex, 200);
             }
             if (!control->running.load(std::memory_order_acquire)
-                || !ssh_is_connected(session.get())
+                || !ssh_is_connected(session)
                 || ssh_channel_is_closed(sftp->channel)
                 || ssh_channel_is_eof(sftp->channel)) {
                 break;
@@ -1243,7 +1290,7 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
             if (control->commands.isEmpty()) {
                 lock.unlock();
                 if (keepaliveMs > 0 && keepaliveTimer.elapsed() >= keepaliveMs) {
-                    if (ssh_send_ignore(session.get(), "") != SSH_OK)
+                    if (ssh_send_ignore(session, "") != SSH_OK)
                         break;
                     keepaliveTimer.restart();
                 }
@@ -1255,608 +1302,571 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
                 control->activeFileUpload = command.fileUpload.control;
         }
 
-        const auto commandFinished = qScopeGuard([control, directoryRequest = command.type == CommandType::List ? command.requestId : 0] {
-            QMutexLocker lock(&control->queueMutex);
-            control->commandActive = false;
-            control->activeFileUpload.reset();
-            control->directoryRequests.remove(directoryRequest);
-            control->cancelledDirectoryRequests.remove(directoryRequest);
-        });
-
-        if (command.type == CommandType::List) {
-            const bool browser = command.requestId != 0;
-            const auto cancelled = [&] {
+        const auto commandFinished = qScopeGuard(
+            [control, directoryRequest = command.type == CommandType::List ? command.requestId : 0] {
                 QMutexLocker lock(&control->queueMutex);
-                return !control->running || control->generation != generation
-                    || control->cancelledDirectoryRequests.contains(command.requestId);
-            };
-            const auto reportError = [&](const QString& error) {
-                if (browser) postDirectoryResult(control, generation, command.requestId, {command.source, {}, error, false});
-                else postError(control, generation, error);
-            };
-            if (cancelled()) {
-                reportError(tr("Directory browsing was cancelled.")); continue;
-            }
-            const QByteArray requested = command.source.toUtf8();
-            char* canonical =
-                sftp_canonicalize_path(sftp.get(), requested.constData());
-            if (!canonical) {
-                reportError(sftpError(sftp.get(), session.get(),
-                    tr("Cannot resolve the remote directory")));
-                continue;
-            }
-            const QString directoryPath = QString::fromUtf8(canonical);
-            ssh_string_free_char(canonical);
-            const QByteArray encodedPath = directoryPath.toUtf8();
-            SftpDirectoryPtr directory{
-                sftp_opendir(sftp.get(), encodedPath.constData()),
-                &sftp_closedir};
-            if (!directory) {
-                reportError(sftpError(sftp.get(), session.get(),
-                    tr("Cannot open remote directory %1").arg(directoryPath)));
-                continue;
-            }
-
-            QVector<SftpFileInfo> entries;
-            bool truncated = false;
-            bool interrupted = false;
-            qsizetype scanned = 0;
-            QElapsedTimer browseClock; browseClock.start();
-            DirectoryScanBudget budget;
-            QString scanError;
-            for (;;) {
-                if (cancelled() || (browser && browseClock.elapsed() >= 10000)) {
-                    interrupted = true; break;
-                }
-                if (budget.expired()) { scanError = directoryScanLimitError(); break; }
-                if (browser && (entries.size() >= 1024 || scanned >= 8192)) {
-                    truncated = true; break;
-                }
-                SftpAttributesPtr attributes{
-                    sftp_readdir(sftp.get(), directory.get()),
-                    &sftp_attributes_free};
-                if (cancelled()) { interrupted = true; break; }
-                if (budget.expired()) { scanError = directoryScanLimitError(); break; }
-                if (!attributes)
-                    break;
-                ++scanned;
-                const QByteArray rawName = attributes->name ? attributes->name : "";
-                const QString name = QString::fromUtf8(rawName);
-                if (!budget.take(remotePathJoin(directoryPath, name))) {
-                    scanError = directoryScanLimitError(); break;
-                }
-                if (name == QStringLiteral(".")
-                    || name == QStringLiteral("..")) {
-                    continue;
-                }
-                if (!isSafeSftpEntryName(name) || name.toUtf8() != rawName) {
-                    scanError = tr("Unsafe remote entry name in %1").arg(directoryPath);
-                    break;
-                }
-
-                SftpFileInfo info;
-                info.name = name;
-                info.path = remotePathJoin(directoryPath, name);
-                info.size = attributes->size;
-                info.modifiedSeconds = static_cast<qint64>(
-                    attributes->mtime64 != 0
-                        ? attributes->mtime64 : attributes->mtime);
-                info.permissions = attributes->permissions;
-                info.directory =
-                    attributes->type == SSH_FILEXFER_TYPE_DIRECTORY;
-                info.symbolicLink =
-                    attributes->type == SSH_FILEXFER_TYPE_SYMLINK;
-                info.hardLink = isHardLinkFromLongName(attributes.get());
-                if (info.symbolicLink) {
-                    const QByteArray encodedLinkPath = info.path.toUtf8();
-                    char* rawTarget = sftp_readlink(
-                        sftp.get(), encodedLinkPath.constData());
-                    if (rawTarget) {
-                        info.linkTarget = resolveRemoteLinkTarget(
-                            directoryPath, QString::fromUtf8(rawTarget));
-                        ssh_string_free_char(rawTarget);
-                        const QByteArray encodedTarget =
-                            info.linkTarget.toUtf8();
-                        SftpAttributesPtr targetAttributes{
-                            sftp_stat(sftp.get(), encodedTarget.constData()),
-                            &sftp_attributes_free};
-                        if (targetAttributes) {
-                            info.linkTargetDirectory =
-                                targetAttributes->type
-                                == SSH_FILEXFER_TYPE_DIRECTORY;
-                        } else {
-                            info.brokenSymbolicLink = true;
-                        }
-                    } else {
-                        info.brokenSymbolicLink = true;
-                    }
-                }
-                if (!budget.addBytes(info.name.toUtf8().size() + info.linkTarget.toUtf8().size())) {
-                    scanError = directoryScanLimitError(); break;
-                }
-                if (!browser || info.directory || info.linkTargetDirectory)
-                    entries.push_back(std::move(info));
-            }
-            if (!scanError.isEmpty()) { reportError(scanError); continue; }
-            if (interrupted) {
-                reportError(tr("Directory browsing was cancelled or timed out.")); continue;
-            }
-            if (!truncated && !sftp_dir_eof(directory.get())) {
-                reportError(sftpError(sftp.get(), session.get(),
-                    tr("Failed while reading remote directory %1")
-                        .arg(directoryPath)));
-                continue;
-            }
-
-            if (browser) {
-                postDirectoryResult(control, generation, command.requestId,
-                    {directoryPath, std::move(entries), {}, truncated});
-                continue;
-            }
-            postNotification(control, generation,
-                [directoryPath, entries = std::move(entries)](SftpSession& receiver) {
-                    emit receiver.directoryListed(directoryPath, entries);
-                });
-            continue;
-        }
-
-        if (command.type == CommandType::UploadDirectory) {
-            const QFileInfo rootInfo(command.source);
-            if (!rootInfo.exists() || !rootInfo.isDir()
-                || rootInfo.isSymLink()) {
-                postError(control, generation,
-                    tr("Local path is not a directory: %1")
-                        .arg(command.source));
-                continue;
-            }
-
-            const QDir rootDirectory(rootInfo.absoluteFilePath());
-            const QDir::Filters filters = QDir::AllEntries
-                | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
-            quint64 total = 0;
-            QDirIterator sizeIterator(
-                rootInfo.absoluteFilePath(), filters,
-                QDirIterator::Subdirectories);
-            while (sizeIterator.hasNext()) {
-                sizeIterator.next();
-                const QFileInfo info = sizeIterator.fileInfo();
-                if (!info.isSymLink() && info.isFile())
-                    total += static_cast<quint64>(info.size());
-            }
-
-            QString error;
-            bool succeeded = ensureRemoteDirectory(
-                sftp.get(), session.get(), command.target, error);
-            QSet<QString> createdDirectories{command.target};
-            quint64 transferred = 0;
-            quint64 lastReported = 0;
-            const auto reportProgress =
-                [control, generation, path = command.target](
-                    quint64 current, quint64 totalBytes) {
-                postNotification(control, generation,
-                    [path, current, totalBytes](SftpSession& receiver) {
-                        emit receiver.transferProgress(
-                            path, current, totalBytes);
-                    });
-            };
-
-            QDirIterator iterator(rootInfo.absoluteFilePath(), filters,
-                                  QDirIterator::Subdirectories);
-            while (succeeded && iterator.hasNext()
-                   && control->running.load(std::memory_order_acquire)) {
-                iterator.next();
-                const QFileInfo info = iterator.fileInfo();
-                // 上传目录时不跟随本地软链接，避免形成递归环。
-                if (info.isSymLink())
-                    continue;
-                QString relativePath = rootDirectory.relativeFilePath(
-                    info.absoluteFilePath());
-                relativePath.replace(QLatin1Char('\\'), QLatin1Char('/'));
-                const QStringList parts = relativePath.split(
-                    QLatin1Char('/'), Qt::SkipEmptyParts);
-                if (parts.isEmpty())
-                    continue;
-
-                QString parentPath = command.target;
-                for (qsizetype index = 0;
-                     index + 1 < parts.size(); ++index) {
-                    parentPath = remotePathJoin(
-                        parentPath, parts.at(index));
-                    if (!createdDirectories.contains(parentPath)) {
-                        succeeded = ensureRemoteDirectory(
-                            sftp.get(), session.get(), parentPath, error);
-                        if (!succeeded)
-                            break;
-                        createdDirectories.insert(parentPath);
-                    }
-                }
-                if (!succeeded)
-                    break;
-
-                const QString remotePath = remotePathJoin(
-                    parentPath, parts.constLast());
-                if (info.isDir()) {
-                    succeeded = ensureRemoteDirectory(
-                        sftp.get(), session.get(), remotePath, error);
-                    if (succeeded)
-                        createdDirectories.insert(remotePath);
-                } else if (info.isFile()) {
-                    succeeded = uploadRegularFile(
-                        sftp.get(), session.get(), info.absoluteFilePath(),
-                        remotePath, control->running, transferred, total,
-                        lastReported, reportProgress, error);
-                }
-            }
-            if (!succeeded) {
-                if (control->running.load(std::memory_order_acquire))
-                    postError(control, generation, error);
-                continue;
-            }
-            if (control->running.load(std::memory_order_acquire)) {
-                postNotification(control, generation,
-                    [path = command.target](SftpSession& receiver) {
-                        emit receiver.operationFinished(
-                            QStringLiteral("upload"), path);
-                    });
-            }
-            continue;
-        }
-
-        if (command.type == CommandType::UploadAuthorizedFile) {
-            const auto requestId = command.fileUpload.requestId;
-            const auto transfer = command.fileUpload.direction == SftpFileTransferDirection::Download
-                ? &downloadAuthorizedFileWorker : &uploadAuthorizedFileWorker;
-            const auto result = transfer(sftp.get(), session.get(),
-                command.fileUpload, [control] { return !control->running.load(std::memory_order_acquire); },
-                [control, generation, requestId](quint64 transferred, quint64 total) {
-                    postNotification(control, generation,
-                        [requestId, transferred, total](SftpSession& receiver) {
-                            emit receiver.authorizedFileProgress(requestId, transferred, total);
-                        });
-                }, [control, generation, requestId] {
-                    postNotification(control, generation, [requestId](SftpSession& receiver) {
-                        emit receiver.authorizedFilePublicationReady(requestId);
-                    });
-                });
-            // Results retain original publication facts even after disconnect.
-            postFileUploadResult(control, result);
-            if (command.fileUpload.control->ioInterrupted.load(std::memory_order_acquire)) {
-                postError(control, generation, tr("SFTP connection interrupted during transfer; reconnect to continue."));
-                break;
-            }
-            continue;
-        }
-
-        if (command.type == CommandType::Upload) {
-            QFile localFile(command.source);
-            if (!localFile.open(QIODevice::ReadOnly)) {
-                postError(control, generation,
-                    tr("Cannot open local file %1: %2")
-                        .arg(command.source, localFile.errorString()));
-                continue;
-            }
-            const QByteArray remotePath = command.target.toUtf8();
-            // 先写同目录下的临时文件，成功后再 rename 就位。直接以 O_TRUNC 打开
-            // 最终路径会在中途失败或被取消时，把远端原有文件留成「只到了一半」
-            // 的截断文件，且没有任何补救；更糟的是源文件在 offset 0 变得不可读
-            // 时（网络盘掉线、权限变更），远端文件**已经被清零**。
-            // 与目录上传中的 uploadRegularFile() 使用相同的临时文件发布约定。
-            const QByteArray temporaryPath =
-                temporaryRemotePath(command.target).toUtf8();
-            // sftp_open() 的 accesstype 是本机 POSIX O_* 标志，libssh 会在内部
-            // 转换为 SSH_FXF_*；直接传协议常量在 Windows 上会产生错误访问模式。
-            SftpFilePtr remoteFile{
-                sftp_open(sftp.get(), temporaryPath.constData(),
-                          O_WRONLY | O_CREAT | O_EXCL, 0644),
-                &sftp_close};
-            if (!remoteFile) {
-                postError(control, generation, sftpError(sftp.get(), session.get(),
-                    tr("Cannot open remote file %1").arg(command.target)));
-                continue;
-            }
-            // 无论从哪个分支退出，临时文件都必须被清掉；rename 成功后除外。
-            const auto discardTemporary = [sftp = sftp.get(), &temporaryPath]() {
-                sftp_unlink(sftp, temporaryPath.constData());
-            };
-
-            const quint64 total = static_cast<quint64>(localFile.size());
-            quint64 transferred = 0;
-            quint64 lastReported = 0;
-            bool failed = false;
-            // 与下载路径一致：缓冲区提到循环外复用。此前每轮都新建一个
-            // 256 KiB 的 QByteArray，1 GiB 上传就是 4096 次分配 + 丢弃，
-            // 且 256 KiB 超过 glibc 的 mmap 阈值，早期迭代还会逐块 mmap/munmap。
-            QByteArray chunkBuffer(TransferChunkBytes, Qt::Uninitialized);
-            while (control->running.load(std::memory_order_acquire)) {
-                chunkBuffer.resize(TransferChunkBytes);
-                const qsizetype chunk = localFile.read(chunkBuffer.data(),
-                                                      TransferChunkBytes);
-                if (chunk <= 0) {
-                    if (localFile.error() != QFileDevice::NoError) {
-                        postError(control, generation, tr("Failed to read local file %1: %2")
-                            .arg(command.source, localFile.errorString()));
-                        failed = true;
-                    }
-                    break;
-                }
-                qsizetype offset = 0;
-                while (offset < chunk
-                       && control->running.load(std::memory_order_acquire)) {
-                    const auto written = sftp_write(
-                        remoteFile.get(), chunkBuffer.constData() + offset,
-                        static_cast<size_t>(chunk - offset));
-                    if (written <= 0) {
-                        postError(control, generation, sftpError(sftp.get(), session.get(),
-                            tr("Failed to upload %1").arg(command.target)));
-                        failed = true;
-                        break;
-                    }
-                    offset += static_cast<qsizetype>(written);
-                    transferred += static_cast<quint64>(written);
-                    // 限制进度事件频率，避免高速传输用大量 queued event 淹没 GUI。
-                    if (transferred - lastReported >= ProgressIntervalBytes
-                        || transferred == total) {
-                        lastReported = transferred;
-                        postNotification(control, generation,
-                            [path = command.target, transferred, total](SftpSession& receiver) {
-                                emit receiver.transferProgress(path, transferred, total);
-                            });
-                    }
-                }
-                if (failed)
-                    break;
-            }
-            if (!failed && control->running.load(std::memory_order_acquire)
-                && sftp_close(remoteFile.release()) != SSH_OK) {
-                postError(control, generation, sftpError(sftp.get(), session.get(),
-                    tr("Failed to finalize remote file %1")
-                        .arg(command.target)));
-                failed = true;
-            }
-            if (failed || !control->running.load(std::memory_order_acquire)) {
-                // 失败或被取消：远端不能留下截断的临时文件。
-                discardTemporary();
-                continue;
-            }
-            if (sftp_rename(sftp.get(), temporaryPath.constData(),
-                            remotePath.constData()) != SSH_OK) {
-                const auto error = sftpError(sftp.get(), session.get(),
-                    tr("Failed to replace remote file %1").arg(command.target));
-                discardTemporary();
-                postError(control, generation, error);
-                continue;
-            }
-            {
-                postNotification(control, generation,
-                    [path = command.target](SftpSession& receiver) {
-                        emit receiver.operationFinished(QStringLiteral("upload"), path);
-                    });
-            }
-            continue;
-        }
-
-        if (command.type == CommandType::DownloadDirectory) {
-            QVector<RemoteDownloadEntry> entries;
-            quint64 total = 0;
-            QString error;
-            bool succeeded = collectRemoteDirectory(
-                sftp.get(), session.get(), command.source,
-                entries, total, control->running, error);
-            if (succeeded && !QDir().mkpath(command.target)) {
-                error = tr("Cannot create local directory %1")
-                            .arg(command.target);
-                succeeded = false;
-            }
-
-            quint64 transferred = 0;
-            quint64 lastReported = 0;
-            const auto reportProgress =
-                [control, generation, path = command.source](
-                    quint64 current, quint64 totalBytes) {
-                postNotification(control, generation,
-                    [path, current, totalBytes](SftpSession& receiver) {
-                        emit receiver.transferProgress(
-                            path, current, totalBytes);
-                    });
-            };
-            const QDir localRoot(command.target);
-            for (const RemoteDownloadEntry& entry : entries) {
-                if (!succeeded
-                    || !control->running.load(std::memory_order_acquire)) {
-                    break;
-                }
-                const auto checkedPath = sftpDownloadChildPath(localRoot.absolutePath(), entry.relativePath);
-                if (!checkedPath) {
-                    error = tr("Unsafe remote entry name in %1").arg(command.source);
-                    succeeded = false;
-                    break;
-                }
-                const QString localPath = *checkedPath;
-                if (entry.directory) {
-                    if (!QDir().mkpath(localPath)) {
-                        error = tr("Cannot create local directory %1")
-                                    .arg(localPath);
-                        succeeded = false;
-                    }
-                    continue;
-                }
-                if (!QDir().mkpath(QFileInfo(localPath).absolutePath())) {
-                    error = tr("Cannot create local directory %1")
-                                .arg(QFileInfo(localPath).absolutePath());
-                    succeeded = false;
-                    break;
-                }
-                succeeded = downloadRegularFile(
-                    sftp.get(), session.get(), entry.remotePath, localPath,
-                    control->running, transferred, total, lastReported,
-                    reportProgress, error);
-            }
-            if (!succeeded) {
-                if (control->running.load(std::memory_order_acquire))
-                    postError(control, generation, error);
-                continue;
-            }
-            if (control->running.load(std::memory_order_acquire)) {
-                postNotification(control, generation,
-                    [path = command.source](SftpSession& receiver) {
-                        emit receiver.operationFinished(
-                            QStringLiteral("download"), path);
-                    });
-            }
-            continue;
-        }
-
-        if (command.type == CommandType::Download) {
-            const QByteArray remotePath = command.source.toUtf8();
-            SftpFilePtr remoteFile{
-                sftp_open(sftp.get(), remotePath.constData(), O_RDONLY, 0),
-                &sftp_close};
-            if (!remoteFile) {
-                postError(control, generation, sftpError(sftp.get(), session.get(),
-                    tr("Cannot open remote file %1").arg(command.source)));
-                continue;
-            }
-            SftpAttributesPtr attributes{
-                sftp_fstat(remoteFile.get()), &sftp_attributes_free};
-            const quint64 total = attributes ? attributes->size : 0;
-            QSaveFile localFile(command.target);
-            if (!localFile.open(QIODevice::WriteOnly)) {
-                postError(control, generation,
-                    tr("Cannot create local file %1: %2")
-                        .arg(command.target, localFile.errorString()));
-                continue;
-            }
-
-            QByteArray buffer(TransferChunkBytes, Qt::Uninitialized);
-            quint64 transferred = 0;
-            quint64 lastReported = 0;
-            bool failed = false;
-            while (control->running.load(std::memory_order_acquire)) {
-                const auto bytesRead = sftp_read(
-                    remoteFile.get(), buffer.data(),
-                    static_cast<size_t>(buffer.size()));
-                if (bytesRead == 0)
-                    break;
-                if (bytesRead < 0) {
-                    postError(control, generation, sftpError(sftp.get(), session.get(),
-                        tr("Failed to download %1").arg(command.source)));
-                    failed = true;
-                    break;
-                }
-                if (localFile.write(buffer.constData(), bytesRead) != bytesRead) {
-                    postError(control, generation,
-                        tr("Failed to write local file %1: %2")
-                            .arg(command.target, localFile.errorString()));
-                    failed = true;
-                    break;
-                }
-                transferred += static_cast<quint64>(bytesRead);
-                if (transferred - lastReported >= ProgressIntervalBytes
-                    || transferred == total) {
-                    lastReported = transferred;
-                    postNotification(control, generation,
-                        [path = command.source, transferred, total](SftpSession& receiver) {
-                            emit receiver.transferProgress(path, transferred, total);
-                        });
-                }
-            }
-            if (!failed && control->running.load(std::memory_order_acquire)
-                && localFile.commit()) {
-                postNotification(control, generation,
-                    [path = command.source](SftpSession& receiver) {
-                        emit receiver.operationFinished(QStringLiteral("download"), path);
-                    });
-            } else if (!failed && control->running.load(std::memory_order_acquire)) {
-                postError(control, generation,
-                    tr("Failed to finalize local file %1: %2")
-                        .arg(command.target, localFile.errorString()));
-            }
-            continue;
-        }
-
-        const QByteArray source = command.source.toUtf8();
-
-        if (command.type == CommandType::DeleteRemoteDirectory) {
-            QString error;
-            if (!removeRemoteDirectoryRecursively(
-                    sftp.get(), session.get(), command.source,
-                    control->running, error,
-                    [control, generation, path = command.source](quint64 done, quint64 total, bool removing) {
-                        postNotification(control, generation,
-                            [path, done, total, removing](SftpSession& receiver) {
-                                emit receiver.directoryRemovalProgress(path, done, total, removing);
-                            });
-                    })) {
-                if (control->running.load(std::memory_order_acquire))
-                    postError(control, generation, error);
-                continue;
-            }
-            postNotification(control, generation,
-                [path = command.source](SftpSession& receiver) {
-                    emit receiver.operationFinished(
-                        QStringLiteral("remove"), path);
-                });
-            continue;
-        }
-
-        if (command.type == CommandType::CreateRemoteFile) {
-            // O_EXCL 防止误覆盖远端同名文件，新建文件默认使用常见的 0644 权限。
-            SftpFilePtr remoteFile{
-                sftp_open(sftp.get(), source.constData(),
-                          O_WRONLY | O_CREAT | O_EXCL, 0644),
-                &sftp_close};
-            if (!remoteFile) {
-                postError(control, generation, sftpError(sftp.get(), session.get(),
-                    tr("Cannot create remote file %1").arg(command.source)));
-                continue;
-            }
-            if (sftp_close(remoteFile.release()) != SSH_OK) {
-                postError(control, generation, sftpError(sftp.get(), session.get(),
-                    tr("Failed to finalize remote file %1")
-                        .arg(command.source)));
-                continue;
-            }
-            postNotification(control, generation,
-                [path = command.source](SftpSession& receiver) {
-                    emit receiver.operationFinished(
-                        QStringLiteral("create-file"), path);
-                });
-            continue;
-        }
-
-        bool succeeded = false;
-        QString operation;
-        if (command.type == CommandType::MakeRemoteDirectory) {
-            operation = QStringLiteral("mkdir");
-            succeeded = sftp_mkdir(sftp.get(), source.constData(), 0755) == SSH_OK;
-        } else if (command.type == CommandType::ChangePermissions) {
-            operation = QStringLiteral("chmod");
-            succeeded = sftp_chmod(sftp.get(), source.constData(),
-                                   command.permissions) == SSH_OK;
-        } else if (command.type == CommandType::RemoveFile) {
-            operation = QStringLiteral("remove");
-            succeeded = sftp_unlink(sftp.get(), source.constData()) == SSH_OK;
-        } else if (command.type == CommandType::Rename) {
-            operation = QStringLiteral("rename");
-            const QByteArray target = command.target.toUtf8();
-            succeeded = sftp_rename(sftp.get(), source.constData(),
-                                    target.constData()) == SSH_OK;
-        }
-
-        if (!succeeded) {
-            postError(control, generation, sftpError(sftp.get(), session.get(),
-                tr("Remote operation failed for %1").arg(command.source)));
-            continue;
-        }
-        postNotification(control, generation,
-            [operation, path = command.source](SftpSession& receiver) {
-                emit receiver.operationFinished(operation, path);
+                control->commandActive = false;
+                control->activeFileUpload.reset();
+                control->directoryRequests.remove(directoryRequest);
+                control->cancelledDirectoryRequests.remove(directoryRequest);
             });
+
+        if (!dispatchWorkerCommand(sftp, session, control, generation, command))
+            break;
     }
 
     // SFTP channel 必须先于底层 SSH session 关闭。
-    sftp.reset();
-    ssh_disconnect(session.get());
+    connection->sftp.reset();
+    ssh_disconnect(session);
+}
+
+bool SftpSession::dispatchWorkerCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    switch (command.type) {
+    case CommandType::List:
+        executeListCommand(sftp, session, control, generation, command);
+        return true;
+    case CommandType::Upload:
+        executeUploadFileCommand(sftp, session, control, generation, command);
+        return true;
+    case CommandType::UploadDirectory:
+        executeUploadDirectoryCommand(sftp, session, control, generation, command);
+        return true;
+    case CommandType::UploadAuthorizedFile:
+        return !executeAuthorizedTransferCommand(
+            sftp, session, control, generation, command);
+    case CommandType::Download:
+        executeDownloadFileCommand(sftp, session, control, generation, command);
+        return true;
+    case CommandType::DownloadDirectory:
+        executeDownloadDirectoryCommand(sftp, session, control, generation, command);
+        return true;
+    case CommandType::DeleteRemoteDirectory:
+        executeDeleteRemoteDirectoryCommand(
+            sftp, session, control, generation, command);
+        return true;
+    case CommandType::CreateRemoteFile:
+        executeCreateRemoteFileCommand(sftp, session, control, generation, command);
+        return true;
+    case CommandType::MakeRemoteDirectory:
+    case CommandType::ChangePermissions:
+    case CommandType::RemoveFile:
+    case CommandType::Rename:
+        executeSimpleRemoteCommand(sftp, session, control, generation, command);
+        return true;
+    }
+    return true;
+}
+
+void SftpSession::executeListCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    const bool browser = command.requestId != 0;
+    const auto cancelled = [&] {
+        QMutexLocker lock(&control->queueMutex);
+        return !control->running || control->generation != generation
+            || control->cancelledDirectoryRequests.contains(command.requestId);
+    };
+    const auto reportError = [&](const QString& error) {
+        if (browser) {
+            postDirectoryResult(control, generation, command.requestId,
+                                {command.source, {}, error, false});
+        } else {
+            postError(control, generation, error);
+        }
+    };
+    if (cancelled()) {
+        reportError(tr("Directory browsing was cancelled."));
+        return;
+    }
+
+    const QByteArray requested = command.source.toUtf8();
+    char* canonical = sftp_canonicalize_path(sftp, requested.constData());
+    if (!canonical) {
+        reportError(sftpError(sftp, session,
+            tr("Cannot resolve the remote directory")));
+        return;
+    }
+    const QString directoryPath = QString::fromUtf8(canonical);
+    ssh_string_free_char(canonical);
+
+    const QByteArray encodedPath = directoryPath.toUtf8();
+    SftpDirectoryPtr directory{
+        sftp_opendir(sftp, encodedPath.constData()), &sftp_closedir};
+    if (!directory) {
+        reportError(sftpError(sftp, session,
+            tr("Cannot open remote directory %1").arg(directoryPath)));
+        return;
+    }
+
+    QVector<SftpFileInfo> entries;
+    bool truncated = false;
+    bool interrupted = false;
+    qsizetype scanned = 0;
+    QElapsedTimer browseClock;
+    browseClock.start();
+    DirectoryScanBudget budget;
+    QString scanError;
+    for (;;) {
+        if (cancelled() || (browser && browseClock.elapsed() >= 10000)) {
+            interrupted = true;
+            break;
+        }
+        if (budget.expired()) {
+            scanError = directoryScanLimitError();
+            break;
+        }
+        if (browser && (entries.size() >= 1024 || scanned >= 8192)) {
+            truncated = true;
+            break;
+        }
+        SftpAttributesPtr attributes{
+            sftp_readdir(sftp, directory.get()), &sftp_attributes_free};
+        if (cancelled()) {
+            interrupted = true;
+            break;
+        }
+        if (budget.expired()) {
+            scanError = directoryScanLimitError();
+            break;
+        }
+        if (!attributes)
+            break;
+        ++scanned;
+
+        const QByteArray rawName = attributes->name ? attributes->name : "";
+        const QString name = QString::fromUtf8(rawName);
+        if (!budget.take(remotePathJoin(directoryPath, name))) {
+            scanError = directoryScanLimitError();
+            break;
+        }
+        if (name == QStringLiteral(".") || name == QStringLiteral(".."))
+            continue;
+        if (!isSafeSftpEntryName(name) || name.toUtf8() != rawName) {
+            scanError = tr("Unsafe remote entry name in %1").arg(directoryPath);
+            break;
+        }
+
+        SftpFileInfo info;
+        info.name = name;
+        info.path = remotePathJoin(directoryPath, name);
+        info.size = attributes->size;
+        info.modifiedSeconds = static_cast<qint64>(
+            attributes->mtime64 != 0 ? attributes->mtime64 : attributes->mtime);
+        info.permissions = attributes->permissions;
+        info.directory = attributes->type == SSH_FILEXFER_TYPE_DIRECTORY;
+        info.symbolicLink = attributes->type == SSH_FILEXFER_TYPE_SYMLINK;
+        info.hardLink = isHardLinkFromLongName(attributes.get());
+        if (info.symbolicLink) {
+            const QByteArray encodedLinkPath = info.path.toUtf8();
+            char* rawTarget = sftp_readlink(sftp, encodedLinkPath.constData());
+            if (rawTarget) {
+                info.linkTarget = resolveRemoteLinkTarget(
+                    directoryPath, QString::fromUtf8(rawTarget));
+                ssh_string_free_char(rawTarget);
+                const QByteArray encodedTarget = info.linkTarget.toUtf8();
+                SftpAttributesPtr targetAttributes{
+                    sftp_stat(sftp, encodedTarget.constData()),
+                    &sftp_attributes_free};
+                if (targetAttributes) {
+                    info.linkTargetDirectory =
+                        targetAttributes->type == SSH_FILEXFER_TYPE_DIRECTORY;
+                } else {
+                    info.brokenSymbolicLink = true;
+                }
+            } else {
+                info.brokenSymbolicLink = true;
+            }
+        }
+        if (!budget.addBytes(info.name.toUtf8().size() + info.linkTarget.toUtf8().size())) {
+            scanError = directoryScanLimitError();
+            break;
+        }
+        if (!browser || info.directory || info.linkTargetDirectory)
+            entries.push_back(std::move(info));
+    }
+
+    if (!scanError.isEmpty()) {
+        reportError(scanError);
+        return;
+    }
+    if (interrupted) {
+        reportError(tr("Directory browsing was cancelled or timed out."));
+        return;
+    }
+    if (!truncated && !sftp_dir_eof(directory.get())) {
+        reportError(sftpError(sftp, session,
+            tr("Failed while reading remote directory %1").arg(directoryPath)));
+        return;
+    }
+
+    if (browser) {
+        postDirectoryResult(control, generation, command.requestId,
+                            {directoryPath, std::move(entries), {}, truncated});
+        return;
+    }
+    postNotification(control, generation,
+        [directoryPath, entries = std::move(entries)](SftpSession& receiver) {
+            emit receiver.directoryListed(directoryPath, entries);
+        });
+}
+
+void SftpSession::executeUploadFileCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    quint64 transferred = 0;
+    quint64 lastReported = 0;
+    QString error;
+    const auto reportProgress =
+        [control, generation, path = command.target](
+            quint64 current, quint64 totalBytes) {
+            postNotification(control, generation,
+                [path, current, totalBytes](SftpSession& receiver) {
+                    emit receiver.transferProgress(path, current, totalBytes);
+                });
+        };
+    if (!uploadRegularFile(sftp, session, command.source, command.target,
+                           control->running, transferred, std::nullopt,
+                           lastReported, reportProgress, error)) {
+        if (!error.isEmpty() && control->running.load(std::memory_order_acquire))
+            postError(control, generation, error);
+        return;
+    }
+    postNotification(control, generation,
+        [path = command.target](SftpSession& receiver) {
+            emit receiver.operationFinished(QStringLiteral("upload"), path);
+        });
+}
+
+void SftpSession::executeUploadDirectoryCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    const QFileInfo rootInfo(command.source);
+    if (!rootInfo.exists() || !rootInfo.isDir() || rootInfo.isSymLink()) {
+        postError(control, generation,
+            tr("Local path is not a directory: %1").arg(command.source));
+        return;
+    }
+
+    const QDir rootDirectory(rootInfo.absoluteFilePath());
+    const QDir::Filters filters = QDir::AllEntries
+        | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System;
+    quint64 total = 0;
+    QDirIterator sizeIterator(
+        rootInfo.absoluteFilePath(), filters, QDirIterator::Subdirectories);
+    while (sizeIterator.hasNext()) {
+        sizeIterator.next();
+        const QFileInfo info = sizeIterator.fileInfo();
+        if (!info.isSymLink() && info.isFile())
+            total += static_cast<quint64>(info.size());
+    }
+
+    QString error;
+    bool succeeded = ensureRemoteDirectory(sftp, session, command.target, error);
+    QSet<QString> createdDirectories{command.target};
+    quint64 transferred = 0;
+    quint64 lastReported = 0;
+    const auto reportProgress =
+        [control, generation, path = command.target](
+            quint64 current, quint64 totalBytes) {
+            postNotification(control, generation,
+                [path, current, totalBytes](SftpSession& receiver) {
+                    emit receiver.transferProgress(path, current, totalBytes);
+                });
+        };
+
+    QDirIterator iterator(
+        rootInfo.absoluteFilePath(), filters, QDirIterator::Subdirectories);
+    while (succeeded && iterator.hasNext()
+           && control->running.load(std::memory_order_acquire)) {
+        iterator.next();
+        const QFileInfo info = iterator.fileInfo();
+        // 上传目录时不跟随本地软链接，避免形成递归环。
+        if (info.isSymLink())
+            continue;
+        QString relativePath = rootDirectory.relativeFilePath(
+            info.absoluteFilePath());
+        relativePath.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const QStringList parts = relativePath.split(
+            QLatin1Char('/'), Qt::SkipEmptyParts);
+        if (parts.isEmpty())
+            continue;
+
+        QString parentPath = command.target;
+        for (qsizetype index = 0; index + 1 < parts.size(); ++index) {
+            parentPath = remotePathJoin(parentPath, parts.at(index));
+            if (!createdDirectories.contains(parentPath)) {
+                succeeded = ensureRemoteDirectory(sftp, session, parentPath, error);
+                if (!succeeded)
+                    break;
+                createdDirectories.insert(parentPath);
+            }
+        }
+        if (!succeeded)
+            break;
+
+        const QString remotePath = remotePathJoin(parentPath, parts.constLast());
+        if (info.isDir()) {
+            succeeded = ensureRemoteDirectory(sftp, session, remotePath, error);
+            if (succeeded)
+                createdDirectories.insert(remotePath);
+        } else if (info.isFile()) {
+            succeeded = uploadRegularFile(
+                sftp, session, info.absoluteFilePath(), remotePath,
+                control->running, transferred, total, lastReported,
+                reportProgress, error);
+        }
+    }
+    if (!succeeded) {
+        if (control->running.load(std::memory_order_acquire))
+            postError(control, generation, error);
+        return;
+    }
+    if (control->running.load(std::memory_order_acquire)) {
+        postNotification(control, generation,
+            [path = command.target](SftpSession& receiver) {
+                emit receiver.operationFinished(QStringLiteral("upload"), path);
+            });
+    }
+}
+
+bool SftpSession::executeAuthorizedTransferCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    const auto requestId = command.fileUpload.requestId;
+    const auto transfer =
+        command.fileUpload.direction == SftpFileTransferDirection::Download
+        ? &downloadAuthorizedFileWorker : &uploadAuthorizedFileWorker;
+    const auto result = transfer(
+        sftp, session, command.fileUpload,
+        [control] { return !control->running.load(std::memory_order_acquire); },
+        [control, generation, requestId](quint64 transferred, quint64 total) {
+            postNotification(control, generation,
+                [requestId, transferred, total](SftpSession& receiver) {
+                    emit receiver.authorizedFileProgress(
+                        requestId, transferred, total);
+                });
+        },
+        [control, generation, requestId] {
+            postNotification(control, generation,
+                [requestId](SftpSession& receiver) {
+                    emit receiver.authorizedFilePublicationReady(requestId);
+                });
+        });
+    // Results retain original publication facts even after disconnect.
+    postFileUploadResult(control, result);
+    if (command.fileUpload.control->ioInterrupted.load(std::memory_order_acquire)) {
+        postError(control, generation,
+            tr("SFTP connection interrupted during transfer; reconnect to continue."));
+        return true;
+    }
+    return false;
+}
+
+void SftpSession::executeDownloadFileCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    quint64 transferred = 0;
+    quint64 lastReported = 0;
+    QString error;
+    const auto reportProgress =
+        [control, generation, path = command.source](
+            quint64 current, quint64 totalBytes) {
+            postNotification(control, generation,
+                [path, current, totalBytes](SftpSession& receiver) {
+                    emit receiver.transferProgress(path, current, totalBytes);
+                });
+        };
+    if (!downloadRegularFile(sftp, session, command.source, command.target,
+                             control->running, transferred, std::nullopt,
+                             lastReported, reportProgress, error)) {
+        if (!error.isEmpty() && control->running.load(std::memory_order_acquire))
+            postError(control, generation, error);
+        return;
+    }
+    postNotification(control, generation,
+        [path = command.source](SftpSession& receiver) {
+            emit receiver.operationFinished(QStringLiteral("download"), path);
+        });
+}
+
+void SftpSession::executeDownloadDirectoryCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    QVector<RemoteDownloadEntry> entries;
+    quint64 total = 0;
+    QString error;
+    bool succeeded = collectRemoteDirectory(
+        sftp, session, command.source, entries, total, control->running, error);
+    if (succeeded && !QDir().mkpath(command.target)) {
+        error = tr("Cannot create local directory %1").arg(command.target);
+        succeeded = false;
+    }
+
+    quint64 transferred = 0;
+    quint64 lastReported = 0;
+    const auto reportProgress =
+        [control, generation, path = command.source](
+            quint64 current, quint64 totalBytes) {
+            postNotification(control, generation,
+                [path, current, totalBytes](SftpSession& receiver) {
+                    emit receiver.transferProgress(path, current, totalBytes);
+                });
+        };
+    const QDir localRoot(command.target);
+    for (const RemoteDownloadEntry& entry : entries) {
+        if (!succeeded || !control->running.load(std::memory_order_acquire))
+            break;
+        const auto checkedPath =
+            sftpDownloadChildPath(localRoot.absolutePath(), entry.relativePath);
+        if (!checkedPath) {
+            error = tr("Unsafe remote entry name in %1").arg(command.source);
+            succeeded = false;
+            break;
+        }
+        const QString localPath = *checkedPath;
+        if (entry.directory) {
+            if (!QDir().mkpath(localPath)) {
+                error = tr("Cannot create local directory %1").arg(localPath);
+                succeeded = false;
+            }
+            continue;
+        }
+        if (!QDir().mkpath(QFileInfo(localPath).absolutePath())) {
+            error = tr("Cannot create local directory %1")
+                        .arg(QFileInfo(localPath).absolutePath());
+            succeeded = false;
+            break;
+        }
+        succeeded = downloadRegularFile(
+            sftp, session, entry.remotePath, localPath, control->running,
+            transferred, total, lastReported, reportProgress, error);
+    }
+    if (!succeeded) {
+        if (control->running.load(std::memory_order_acquire))
+            postError(control, generation, error);
+        return;
+    }
+    if (control->running.load(std::memory_order_acquire)) {
+        postNotification(control, generation,
+            [path = command.source](SftpSession& receiver) {
+                emit receiver.operationFinished(QStringLiteral("download"), path);
+            });
+    }
+}
+
+void SftpSession::executeDeleteRemoteDirectoryCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    QString error;
+    const auto reportProgress =
+        [control, generation, path = command.source](
+            quint64 done, quint64 total, bool removing) {
+            postNotification(control, generation,
+                [path, done, total, removing](SftpSession& receiver) {
+                    emit receiver.directoryRemovalProgress(
+                        path, done, total, removing);
+                });
+        };
+    if (!removeRemoteDirectoryRecursively(
+            sftp, session, command.source, control->running, error,
+            reportProgress)) {
+        if (control->running.load(std::memory_order_acquire))
+            postError(control, generation, error);
+        return;
+    }
+    postNotification(control, generation,
+        [path = command.source](SftpSession& receiver) {
+            emit receiver.operationFinished(QStringLiteral("remove"), path);
+        });
+}
+
+void SftpSession::executeCreateRemoteFileCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    const QByteArray source = command.source.toUtf8();
+    // O_EXCL 防止误覆盖远端同名文件，新建文件默认使用常见的 0644 权限。
+    SftpFilePtr remoteFile{
+        sftp_open(sftp, source.constData(), O_WRONLY | O_CREAT | O_EXCL, 0644),
+        &sftp_close};
+    if (!remoteFile) {
+        postError(control, generation, sftpError(sftp, session,
+            tr("Cannot create remote file %1").arg(command.source)));
+        return;
+    }
+    if (sftp_close(remoteFile.release()) != SSH_OK) {
+        postError(control, generation, sftpError(sftp, session,
+            tr("Failed to finalize remote file %1").arg(command.source)));
+        return;
+    }
+    postNotification(control, generation,
+        [path = command.source](SftpSession& receiver) {
+            emit receiver.operationFinished(
+                QStringLiteral("create-file"), path);
+        });
+}
+
+void SftpSession::executeSimpleRemoteCommand(
+    sftp_session_struct* sftp, ssh_session_struct* session,
+    const std::shared_ptr<WorkerControl>& control, quint64 generation,
+    const Command& command)
+{
+    const QByteArray source = command.source.toUtf8();
+    bool succeeded = false;
+    QString operation;
+    switch (command.type) {
+    case CommandType::MakeRemoteDirectory:
+        operation = QStringLiteral("mkdir");
+        succeeded = sftp_mkdir(sftp, source.constData(), 0755) == SSH_OK;
+        break;
+    case CommandType::ChangePermissions:
+        operation = QStringLiteral("chmod");
+        succeeded = sftp_chmod(sftp, source.constData(),
+                               command.permissions) == SSH_OK;
+        break;
+    case CommandType::RemoveFile:
+        operation = QStringLiteral("remove");
+        succeeded = sftp_unlink(sftp, source.constData()) == SSH_OK;
+        break;
+    case CommandType::Rename: {
+        operation = QStringLiteral("rename");
+        const QByteArray target = command.target.toUtf8();
+        succeeded = sftp_rename(sftp, source.constData(),
+                                target.constData()) == SSH_OK;
+        break;
+    }
+    default:
+        return;
+    }
+
+    if (!succeeded) {
+        postError(control, generation, sftpError(sftp, session,
+            tr("Remote operation failed for %1").arg(command.source)));
+        return;
+    }
+    postNotification(control, generation,
+        [operation, path = command.source](SftpSession& receiver) {
+            emit receiver.operationFinished(operation, path);
+        });
 }
 
 bool SftpSession::authorizedUploadOwners(const QVector<quint32>& owners)
@@ -2269,11 +2279,13 @@ SftpFileUploadResult SftpSession::copyAuthorizedDownload(
     };
     if (!allowed()) return fail(blockedCode);
     progress(0, totalBytes);
+    QByteArray bytes;
+    bytes.reserve(Budget::LocalTransferChunkBytes);
     while (result.transferredBytes < totalBytes) {
         if (!allowed()) return fail(blockedCode);
         const auto count = qsizetype(std::min<quint64>(Budget::LocalTransferChunkBytes,
             totalBytes - result.transferredBytes));
-        QByteArray bytes(count, Qt::Uninitialized);
+        bytes.resize(count);
         const auto received = read(bytes.data(), count);
         if (!allowed()) return fail(blockedCode);
         if (received < 0 || received > count) return fail(QStringLiteral("TRANSFER_REMOTE_READ_FAILED"));

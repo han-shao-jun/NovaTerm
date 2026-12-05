@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QQueue>
 #include <QStringList>
+#include <QVector>
 #include <QWidget>
 #include <functional>
 #include "session/SftpFileUpload.h"
@@ -25,6 +26,7 @@ class QKeyEvent;
 class QPaintEvent;
 class QTimer;
 class QTreeWidgetItem;
+struct SftpFileInfo;
 class SftpSession;
 class SshTransport;
 
@@ -101,6 +103,19 @@ private:
         quint64 size{0};
         bool directory{false};
     };
+
+    void buildUi();
+    void connectToolbarActions();
+    void connectSftpSessionSignals();
+    void handleRefreshClicked();
+    void handleSessionConnected(const QString& homePath);
+    void handleDirectoryListed(const QString& path,
+                               const QVector<SftpFileInfo>& entries);
+    void handleTransferProgress(quint64 transferred, quint64 total);
+    void handleOperationFinished(const QString& operation);
+    void handleSessionError(const QString& message);
+    void handleSessionDisconnected();
+    void copySelectedPaths(const QList<QTreeWidgetItem*>& selected);
 
     void retranslateUi();
     /**
