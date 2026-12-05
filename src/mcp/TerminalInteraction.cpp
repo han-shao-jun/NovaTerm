@@ -248,6 +248,13 @@ public:
     void call(const QString& client, const QString& request, const ToolRequest& incoming,
               Completion done, const QByteArray& legacyCursorKey, const Capabilities::InvocationContext& context,
               InputReplayPolicy replayPolicy, Submitted submitted, const QString& receiptInputToken) {
+        // 本入口只处理 read/interact/elevation；search 与 list 由 McpService 自行路由。
+        if (std::holds_alternative<SearchContextRequest>(incoming)
+            || std::holds_alternative<ListSessionsRequest>(incoming)) {
+            done(ToolCodec::encodeFailure(Error{ErrorCode::InvalidArgument,
+                QStringLiteral("Terminal interaction does not handle this tool.")}));
+            return;
+        }
         ToolRequest typed = incoming;
         const auto reference = sessionReference(typed);
         if (!reference) { done(failure("SESSION_NOT_AVAILABLE", "Session is not shared.")); return; }
@@ -341,7 +348,7 @@ public:
             auto lease = std::move(std::get<Capabilities::InvocationLease>(admitted));
             const SessionReference ref{elevation->session, elevation->epoch};
             if (!matchesSession(lease, ref)) {
-                done(ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
+                finishFailure(lease, capabilityError(Capabilities::Rejection::ResourceMismatch), done);
                 return;
             }
             const ClientId principal{lease.context().principal.value()};
@@ -379,14 +386,14 @@ public:
         auto lease = std::move(std::get<Capabilities::InvocationLease>(admitted));
         if (!matchesSession(lease, job.session)
             || terminalCapability(job.typed) != lease.capability()) {
-            done(ToolCodec::encodeFailure(capabilityError(Capabilities::Rejection::ResourceMismatch)));
+            finishFailure(lease, capabilityError(Capabilities::Rejection::ResourceMismatch), done);
             return;
         }
 
         if (!readRequest) {
             const auto facts = controlFacts(client, *entry, true);
             if (facts.unavailable) {
-                done(ToolCodec::encodeFailure(Error{*facts.unavailable}));
+                finishFailure(lease, Error{*facts.unavailable}, done);
                 return;
             }
             const auto& input = std::get<InteractTerminalRequest>(typed);
@@ -396,7 +403,7 @@ public:
             if (!guard)
                 return;
             if (const auto* error = errorIfAny(prepared)) {
-                done(ToolCodec::encodeFailure(*error));
+                finishFailure(lease, *error, done);
                 return;
             }
             if (std::get<InputAdmission>(prepared) == InputAdmission::Replay) {
@@ -435,6 +442,21 @@ public:
         if (!guard) return;
         ctrl->touch(client);
         updatePolling(); scheduleFlush();
+    }
+
+    /**
+     * @brief 准入后的失败统一先结束租约再回复。
+     *
+     * 租约已取消、过期或授权已变化时，以租约拒绝原因（如 AUTHORIZATION_CHANGED）
+     * 覆盖领域错误，与等待完成路径语义一致。
+     */
+    static void finishFailure(Capabilities::InvocationLease& lease, const Error& error,
+                              const Completion& done)
+    {
+        if (const auto reason = lease.complete())
+            done(ToolCodec::encodeFailure(capabilityError(*reason)));
+        else
+            done(ToolCodec::encodeFailure(error));
     }
 
     static bool matchesSession(const Capabilities::InvocationLease& lease,
@@ -532,6 +554,13 @@ public:
     {
         if (wait.request.isEmpty() || activeWaits.count(wait.request.str())) {
             done(Capabilities::Rejection::DuplicateOperation);
+            return;
+        }
+        // onCancel 对已取消/已停止的租约会立即回调，而此时等待尚未登记，
+        // 取消落空会留下永不完成的等待；故登记前先拒绝。
+        if (const auto reason = lease.check()) {
+            lease.complete();
+            done(*reason);
             return;
         }
         wait.client = ClientId{lease.context().principal.value()};

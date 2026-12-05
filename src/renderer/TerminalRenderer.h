@@ -124,6 +124,8 @@ public:
     // ── 外观 ───────────────────────────────────────────────────
     void setColorScheme(const TerminalColorScheme& scheme);
     const TerminalColorScheme& colorScheme() const { return _scheme; }
+    /// 设置输出高亮规则。预筛完全依赖各规则的 prefilterLiterals，
+    /// 本类不做推导；未填写的规则每帧对每个可见行执行正则。
     void setHighlightRules(
         QVector<NovaTerm::TerminalHighlightRule> rules);
 

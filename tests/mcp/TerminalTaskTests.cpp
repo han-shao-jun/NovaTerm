@@ -394,6 +394,18 @@ private slots:
         QTest::qWait(20);
         QVERIFY(f.transport.written.isEmpty());
     }
+    void nonTerminalRequestsAreRejectedExplicitly() {
+        Fixture f; const auto entry = f.entry();
+        SearchContextRequest search;
+        search.session = NovaTerm::Mcp::SessionId{entry.id}; search.epoch = Epoch{entry.epoch};
+        const auto active = f.dispatcher.activeCount();
+        for (const ToolRequest& request : {ToolRequest{search}, ToolRequest{ListSessionsRequest{}}}) {
+            QJsonObject response;
+            f.interaction.call(f.client, newId(), request, [&](auto value) { response = std::move(value); }, {}, f.context(newId()));
+            QCOMPARE(response.value("error").toObject().value("code").toString(), QString("INVALID_ARGUMENT"));
+        }
+        QCOMPARE(f.dispatcher.activeCount(), active);
+    }
     void olderInputIdCannotBeResubmitted_data() {
         QTest::addColumn<bool>("firstAsTask");
         QTest::addColumn<bool>("asTask");
