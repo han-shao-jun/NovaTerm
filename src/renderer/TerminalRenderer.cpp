@@ -3107,26 +3107,29 @@ QVector<int> TerminalRenderer::rowHighlightRoles(
     if (_highlightRules.isEmpty())
         return {};
     QVector<int> roles(screen.columns, NovaTerm::NoHighlightRole);
-    QString text;
-    text.reserve(screen.columns);
-    QVector<int> offsets;
-    offsets.reserve(screen.columns + 1);
+    // QString::clear() 会置空并释放缓冲；resize(0) 保留容量供下一行复用。
+    _highlightRowTextScratch.resize(0);
+    _highlightRowTextScratch.reserve(screen.columns);
+    _highlightRowOffsetsScratch.clear();
+    _highlightRowOffsetsScratch.reserve(screen.columns + 1);
     for (int column = 0; column < screen.columns; ++column) {
-        offsets.append(int(text.size()));
+        _highlightRowOffsetsScratch.append(int(_highlightRowTextScratch.size()));
         const auto* cell = screen.cellAt(widgetRow, column);
         if (!cell || cell->isWideContinuation())
             continue;
         if (!cell->chars[0])
-            text.append(QLatin1Char(' '));
+            _highlightRowTextScratch.append(QLatin1Char(' '));
         else
-            appendCellChars(text, cell->chars.data(), NovaTerm::MaxCharsPerCell);
+            appendCellChars(_highlightRowTextScratch, cell->chars.data(), NovaTerm::MaxCharsPerCell);
     }
-    offsets.append(int(text.size()));
-    const auto spans = NovaTerm::terminalHighlightSpans(_highlightRules, text);
+    _highlightRowOffsetsScratch.append(int(_highlightRowTextScratch.size()));
+    const auto spans = NovaTerm::terminalHighlightSpans(_highlightRules, _highlightRowTextScratch);
     for (const auto& span : spans) {
         for (int column = 0; column < screen.columns; ++column) {
-            if (offsets[column] < span.end && offsets[column + 1] > span.start)
+            if (_highlightRowOffsetsScratch[column] < span.end
+                && _highlightRowOffsetsScratch[column + 1] > span.start) {
                 roles[column] = int(span.role);
+            }
         }
     }
     return roles;

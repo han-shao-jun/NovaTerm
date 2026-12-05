@@ -594,6 +594,9 @@ private:
     QVector<NovaTerm::RenderCommand> _overlayScratch;
     /// uploadAllRows 时复用的"整行宽"列区间，免去每行一个一元素 QVector。
     QVector<NovaTerm::DirtyColumnSpan> _fullRowSpanScratch;
+    /// rowHighlightRoles() 复用的行文本与列偏移暂存缓冲，免去逐行堆分配。
+    QString _highlightRowTextScratch;
+    QVector<int> _highlightRowOffsetsScratch;
     /**
      * @brief 本帧是否向栅格化队列入队过任务。
      *
