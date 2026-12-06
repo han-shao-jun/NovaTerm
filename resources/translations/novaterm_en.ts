@@ -645,6 +645,12 @@ Built with:
         <translation>Sessions</translation>
     </message>
     <message>
+        <location filename="../../src/ui/app/MainWindow.cpp" line="564"/>
+        <location filename="../../src/ui/app/MainWindow.cpp" line="565"/>
+        <source>Serial file transfer</source>
+        <translation>Serial file transfer</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/app/MainWindow.cpp" line="568"/>
         <location filename="../../src/ui/app/MainWindow.cpp" line="708"/>
         <source>SFTP transfer</source>
@@ -1441,118 +1447,136 @@ Built with:
     <name>SerialFileTransferDialog</name>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="238"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="247"/>
         <source>Transfer completed.</source>
         <translation>Transfer completed.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="239"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="248"/>
         <source>Transfer stopped: %1</source>
         <translation>Transfer stopped: %1</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="298"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="362"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="288"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="358"/>
         <source>Choose files to send</source>
         <translation>Choose files to send</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="299"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="359"/>
         <source>Full path of the new file</source>
         <translation>Full path of the new file</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="299"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="368"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="296"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="360"/>
         <source>Choose a receiving folder</source>
         <translation>Choose a receiving folder</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="303"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="367"/>
         <source>On the device, start its receiving program with the same protocol, then click Start.</source>
         <translation>On the device, start its receiving program with the same protocol, then click Start.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="304"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="369"/>
         <source>On the device, start its sending program with the same protocol, then click Start.</source>
         <translation>On the device, start its sending program with the same protocol, then click Start.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="305"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="371"/>
         <source>Existing files will not be overwritten. Cancelling sends a protocol cancel sequence and keeps the serial port connected.</source>
         <translation>Existing files will not be overwritten. Cancelling sends a protocol cancel sequence and keeps the serial port connected.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="307"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="374"/>
         <source>For XMODEM, enter the exact size to remove padding. Leave it blank to keep padding bytes.</source>
         <translation>For XMODEM, enter the exact size to remove padding. Leave it blank to keep padding bytes.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="358"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="283"/>
         <source>Choose a file to send</source>
         <translation>Choose a file to send</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="365"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="292"/>
         <source>Choose a new receiving file</source>
         <translation>Choose a new receiving file</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="387"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="319"/>
         <source>Cannot start transfer</source>
         <translation>Cannot start transfer</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="442"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="74"/>
         <source>Choose at least one file to send.</source>
         <translation>Choose at least one file to send.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="446"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="77"/>
         <source>XMODEM sends one file at a time. Choose a single file.</source>
         <translation>XMODEM sends one file at a time. Choose a single file.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="450"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="80"/>
         <source>Choose no more than %1 files.</source>
         <translation>Choose no more than %1 files.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="457"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="86"/>
         <source>Choose where to save the received files.</source>
         <translation>Choose where to save the received files.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="463"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="91"/>
         <source>The receiving file already exists. Choose a new file name.</source>
         <translation>The receiving file already exists. Choose a new file name.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="471"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="98"/>
         <source>Enter a file size from 0 to 4294967295 bytes, or leave it blank.</source>
         <translation>Enter a file size from 0 to 4294967295 bytes, or leave it blank.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="477"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="103"/>
         <source>Choose an existing receiving folder.</source>
         <translation>Choose an existing receiving folder.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="407"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="341"/>
         <source>The session is no longer available.</source>
         <translation>The session is no longer available.</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="413"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="440"/>
         <source>Preparing transfer…</source>
         <translation>Preparing transfer…</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="414"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="442"/>
         <source>Transferring…</source>
         <translation>Transferring…</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="414"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="417"/>
         <source>Ready</source>
         <translation>Ready</translation>
     </message>
@@ -1563,6 +1587,7 @@ Built with:
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="446"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="458"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -1592,42 +1617,45 @@ Built with:
         <translation>Transfer progress</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="544"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="32"/>
         <source>XMODEM (Checksum)</source>
         <translation>XMODEM (Checksum)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="545"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="34"/>
         <source>XMODEM (CRC)</source>
         <translation>XMODEM (CRC)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="546"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="36"/>
         <source>XMODEM-1K</source>
         <translation>XMODEM-1K</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="547"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="38"/>
         <source>YMODEM</source>
         <translation>YMODEM</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="548"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="42"/>
         <source>ZMODEM</source>
         <translation>ZMODEM</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="471"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="484"/>
         <source>Send</source>
         <translation>Send</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="472"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="485"/>
         <source>Receive</source>
         <translation>Receive</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="475"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="489"/>
         <source>Optional, 0–4294967295</source>
         <translation>Optional, 0–4294967295</translation>
     </message>
@@ -1638,11 +1666,13 @@ Built with:
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="477"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="490"/>
         <source>Start</source>
         <translation>Start</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="478"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="491"/>
         <source>Cancel Transfer</source>
         <translation>Cancel Transfer</translation>
     </message>
@@ -1653,41 +1683,61 @@ Built with:
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="295"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="353"/>
         <source>Files</source>
         <translation>Files</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="296"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="354"/>
         <source>Save as</source>
         <translation>Save as</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="296"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="355"/>
         <source>Folder</source>
         <translation>Folder</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="464"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="465"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="478"/>
         <source>Protocol</source>
         <translation>Protocol</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="469"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="470"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="483"/>
         <source>Direction</source>
         <translation>Direction</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="473"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="474"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="486"/>
         <source>Exact size (bytes)</source>
         <translation>Exact size (bytes)</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="310"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="380"/>
         <source>XMODEM sends one file at a time. %1 files are selected; choose a single file or switch to YMODEM/ZMODEM.</source>
         <translation>XMODEM sends one file at a time. %1 files are selected; choose a single file or switch to YMODEM/ZMODEM.</translation>
+    </message>
+</context>
+<context>
+    <name>SerialTransferPanel</name>
+    <message>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="409"/>
+        <source>Connect the serial port with 8 data bits to send or receive files over XMODEM, YMODEM or ZMODEM.</source>
+        <translation>Connect the serial port with 8 data bits to send or receive files over XMODEM, YMODEM or ZMODEM.</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="492"/>
+        <source>Open in transfer window</source>
+        <translation>Open in transfer window</translation>
     </message>
 </context>
 <context>

@@ -644,6 +644,12 @@ Built with:
         <translation>会话</translation>
     </message>
     <message>
+        <location filename="../../src/ui/app/MainWindow.cpp" line="564"/>
+        <location filename="../../src/ui/app/MainWindow.cpp" line="565"/>
+        <source>Serial file transfer</source>
+        <translation>串口文件传输</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/app/MainWindow.cpp" line="568"/>
         <location filename="../../src/ui/app/MainWindow.cpp" line="708"/>
         <source>SFTP transfer</source>
@@ -1440,118 +1446,136 @@ Built with:
     <name>SerialFileTransferDialog</name>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="238"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="247"/>
         <source>Transfer completed.</source>
         <translation>传输已完成。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="239"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="248"/>
         <source>Transfer stopped: %1</source>
         <translation>传输已停止：%1</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="298"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="362"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="288"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="358"/>
         <source>Choose files to send</source>
         <translation>选择要发送的文件</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="299"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="359"/>
         <source>Full path of the new file</source>
         <translation>新文件的完整路径</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="299"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="368"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="296"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="360"/>
         <source>Choose a receiving folder</source>
         <translation>选择接收文件夹</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="303"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="367"/>
         <source>On the device, start its receiving program with the same protocol, then click Start.</source>
         <translation>请先在设备上启动使用相同协议的接收程序，然后点击“开始”。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="304"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="369"/>
         <source>On the device, start its sending program with the same protocol, then click Start.</source>
         <translation>请先在设备上启动使用相同协议的发送程序，然后点击“开始”。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="305"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="371"/>
         <source>Existing files will not be overwritten. Cancelling sends a protocol cancel sequence and keeps the serial port connected.</source>
         <translation>不会覆盖已有文件。取消时发送协议取消序列，并保持串口连接。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="307"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="374"/>
         <source>For XMODEM, enter the exact size to remove padding. Leave it blank to keep padding bytes.</source>
         <translation>XMODEM 接收时，填写精确大小可移除填充字节；留空则保留填充字节。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="358"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="283"/>
         <source>Choose a file to send</source>
         <translation>选择要发送的文件</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="365"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="292"/>
         <source>Choose a new receiving file</source>
         <translation>选择新的接收文件</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="387"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="319"/>
         <source>Cannot start transfer</source>
         <translation>无法开始传输</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="442"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="74"/>
         <source>Choose at least one file to send.</source>
         <translation>请至少选择一个要发送的文件。</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="446"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="77"/>
         <source>XMODEM sends one file at a time. Choose a single file.</source>
         <translation>XMODEM 每次只能发送一个文件，请重新选择单个文件。</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="450"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="80"/>
         <source>Choose no more than %1 files.</source>
         <translation>最多可选择 %1 个文件。</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="457"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="86"/>
         <source>Choose where to save the received files.</source>
         <translation>请选择接收文件的保存位置。</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="463"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="91"/>
         <source>The receiving file already exists. Choose a new file name.</source>
         <translation>接收文件已存在，请选择新的文件名。</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="471"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="98"/>
         <source>Enter a file size from 0 to 4294967295 bytes, or leave it blank.</source>
         <translation>请填写 0 到 4294967295 字节的文件大小，或留空。</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="477"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="103"/>
         <source>Choose an existing receiving folder.</source>
         <translation>请选择已有的接收文件夹。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="407"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="341"/>
         <source>The session is no longer available.</source>
         <translation>会话已不可用。</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="413"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="440"/>
         <source>Preparing transfer…</source>
         <translation>正在准备传输…</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="414"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="442"/>
         <source>Transferring…</source>
         <translation>正在传输…</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="414"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="417"/>
         <source>Ready</source>
         <translation>就绪</translation>
     </message>
@@ -1562,6 +1586,7 @@ Built with:
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="446"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="458"/>
         <source>%1 / %2</source>
         <translation>%1 / %2</translation>
     </message>
@@ -1591,42 +1616,45 @@ Built with:
         <translation>传输进度</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="544"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="32"/>
         <source>XMODEM (Checksum)</source>
         <translation>XMODEM（校验和）</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="545"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="34"/>
         <source>XMODEM (CRC)</source>
         <translation>XMODEM（CRC）</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="546"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="36"/>
         <source>XMODEM-1K</source>
         <translation>XMODEM-1K</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="547"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="38"/>
         <source>YMODEM</source>
         <translation>YMODEM</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="548"/>
+        <location filename="../../src/ui/widgets/SerialTransferForm.h" line="42"/>
         <source>ZMODEM</source>
         <translation>ZMODEM</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="471"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="484"/>
         <source>Send</source>
         <translation>发送</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="472"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="485"/>
         <source>Receive</source>
         <translation>接收</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="475"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="489"/>
         <source>Optional, 0–4294967295</source>
         <translation>可选，0–4294967295</translation>
     </message>
@@ -1637,11 +1665,13 @@ Built with:
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="477"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="490"/>
         <source>Start</source>
         <translation>开始</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="478"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="491"/>
         <source>Cancel Transfer</source>
         <translation>取消传输</translation>
     </message>
@@ -1652,41 +1682,61 @@ Built with:
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="295"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="353"/>
         <source>Files</source>
         <translation>文件</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="296"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="354"/>
         <source>Save as</source>
         <translation>另存为</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="296"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="355"/>
         <source>Folder</source>
         <translation>文件夹</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="464"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="465"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="478"/>
         <source>Protocol</source>
         <translation>协议</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="469"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="470"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="483"/>
         <source>Direction</source>
         <translation>方向</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="473"/>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="474"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="486"/>
         <source>Exact size (bytes)</source>
         <translation>精确大小（字节）</translation>
     </message>
     <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="310"/>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="380"/>
         <source>XMODEM sends one file at a time. %1 files are selected; choose a single file or switch to YMODEM/ZMODEM.</source>
         <translation>XMODEM 每次只能发送一个文件，当前已选 %1 个文件；请重新选择单个文件，或改用 YMODEM/ZMODEM。</translation>
+    </message>
+</context>
+<context>
+    <name>SerialTransferPanel</name>
+    <message>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="409"/>
+        <source>Connect the serial port with 8 data bits to send or receive files over XMODEM, YMODEM or ZMODEM.</source>
+        <translation>串口以 8 位数据位连接后，可通过 XMODEM、YMODEM 或 ZMODEM 收发文件。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="492"/>
+        <source>Open in transfer window</source>
+        <translation>在窗口中打开</translation>
     </message>
 </context>
 <context>

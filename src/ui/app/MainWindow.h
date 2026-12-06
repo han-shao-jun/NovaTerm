@@ -26,7 +26,9 @@ class QDockWidget;
 class QHBoxLayout;
 class QLabel;
 class QShowEvent;
+class QStackedWidget;
 class SessionPanel;
+class SerialTransferPanel;
 class SftpPanel;
 class SystemMonitorPanel;
 template<class Panel> class SshPanelStack;
@@ -114,6 +116,9 @@ private:
     TerminalPage* _terminalPage{nullptr};
     SessionPanel* _sessionPanel{nullptr};
     SshPanelStack<SftpPanel>* _sftpPanels{nullptr};
+    // SFTP 停靠区按当前标签在 SFTP 面板与串口文件传输面板之间切换。
+    QStackedWidget* _fileTransferStack{nullptr};
+    SerialTransferPanel* _serialTransferPanel{nullptr};
     SshPanelStack<SystemMonitorPanel>* _systemMonitorPanels{nullptr};
     QDockWidget* _sessionDock{nullptr};
     QDockWidget* _sftpDock{nullptr};

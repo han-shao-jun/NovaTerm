@@ -15,6 +15,7 @@
 #include <QWidget>
 #include <functional>
 
+class SerialFileTransferController;
 class SshTransport;
 class TerminalTabWidget;
 
@@ -72,6 +73,8 @@ public:
     void synchronizeCurrentSshTerminalPath(const QString& path);
     /** 请求用当前 SSH 终端目录切换 SFTP 面板路径。 */
     void requestCurrentSshTerminalPath();
+    /** 为当前串口标签打开文件传输窗口；当前标签不是串口时忽略。 */
+    void openSerialFileTransfer(NovaTerm::FileTransfer::Direction direction);
 
 signals:
     void localSessionConnected(TerminalView::LocalShellType type);
@@ -84,6 +87,13 @@ signals:
     /** 当前已连接 SSH 传输，专供 SFTP 面板建立辅助文件通道。 */
     void currentSftpContextChanged(const QString& label,
                                    SshTransport* transport);
+    /**
+     * 当前标签的串口文件传输上下文，在 currentSftpContextChanged 之后发出。
+     * @param serialSession 当前标签是否串口会话（未连接也为 true）。
+     * @param controller    可传输时的会话控制器，否则为 nullptr；由 Session 持有。
+     */
+    void currentSerialTransferContextChanged(bool serialSession, const QString& label,
+                                             SerialFileTransferController* controller);
     /** 工作目录查询终态绑定请求时的 SSH 传输，不取决于当前标签。 */
     void sshTerminalPathResolved(SshTransport* source, const QString& path);
     void sshTerminalPathLookupFailed(SshTransport* source);

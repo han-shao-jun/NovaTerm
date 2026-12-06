@@ -75,6 +75,13 @@ public:
     explicit TerminalView(TerminalSession* session, QWidget* parent = nullptr, std::shared_ptr<NovaTerm::HistoryCompressionService> history = {});
     ~TerminalView() override;
 
+    /**
+     * @brief 打开串口文件传输窗口；空闲时按给定方向预选，活动传输时仅显示窗口。
+     *
+     * 会话不可传输（非串口、未连接或非 8 数据位）时不做任何事。
+     */
+    void openSerialFileTransfer(NovaTerm::FileTransfer::Direction direction);
+
     // ── 本地终端：通过 LocalShellTransport 驱动真实 shell ──
     /**
      * @brief 启动本地 shell（按类型选择 cmd+Clink、PowerShell 或 WSL）。

@@ -28,6 +28,7 @@
 #include "ui/widgets/DraggableDockWidget.h"
 #include "ui/widgets/MessagePrompts.h"
 #include "ui/widgets/SessionPanel.h"
+#include "ui/widgets/SerialTransferPanel.h"
 #include "ui/widgets/SftpPanel.h"
 #include "session/SftpSession.h"
 #include "ui/widgets/SshPanelStack.h"
@@ -37,6 +38,7 @@
 #include "mcp/McpService.h"
 #include "service/LanguageManager.h"
 #include "service/ConfigManager.h"
+#include <QStackedWidget>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCursor>
@@ -318,6 +320,10 @@ MainWindow::~MainWindow()
                this, &MainWindow::updateSftpDockTitle);
     disconnect(_systemMonitorPanels, &QWidget::windowTitleChanged,
                this, &MainWindow::updateSystemMonitorDockTitle);
+    // 终端页析构时关闭标签仍可能发出串口上下文；同样在主窗口完整时解除。
+    if (_terminalPage)
+        disconnect(_terminalPage, &TerminalPage::currentSerialTransferContextChanged,
+                   this, nullptr);
 }
 
 void MainWindow::saveWindowLayout()
@@ -551,6 +557,14 @@ void MainWindow::updateSftpDockTitle()
 {
     if (!_sftpDock || !_sftpPanels)
         return;
+    if (_fileTransferStack && _serialTransferPanel
+        && _fileTransferStack->currentWidget() == _serialTransferPanel) {
+        const QString label = _serialTransferPanel->windowTitle();
+        _sftpDock->setWindowTitle(label.isEmpty()
+            ? tr("Serial file transfer")
+            : tr("Serial file transfer") + QStringLiteral(" — ") + label);
+        return;
+    }
     _sftpDock->setWindowTitle(tr("SFTP transfer") + QStringLiteral(" — ")
                              + _sftpPanels->windowTitle());
 }
@@ -696,7 +710,10 @@ void MainWindow::setupDocks()
     _sftpDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     _sftpDock->setFeatures(QDockWidget::DockWidgetClosable
                            | QDockWidget::DockWidgetMovable);
-    _sftpPanels = new SshPanelStack<SftpPanel>(_sftpDock, [this](SftpPanel* panel) {
+    // 停靠区内容：0 页为每个 SSH 连接的 SFTP 面板栈，1 页为当前串口标签的文件传输入口。
+    _fileTransferStack = new QStackedWidget(_sftpDock);
+    _fileTransferStack->setFrameShape(QFrame::NoFrame);
+    _sftpPanels = new SshPanelStack<SftpPanel>(_fileTransferStack, [this](SftpPanel* panel) {
         connect(panel, &SftpPanel::pastePathToTerminalRequested,
                 _terminalPage, &TerminalPage::pastePathToCurrentSshTerminal);
         connect(panel, &SftpPanel::synchronizeTerminalPathRequested,
@@ -708,7 +725,13 @@ void MainWindow::setupDocks()
         connect(_terminalPage, &TerminalPage::sshTerminalPathLookupFailed,
                 panel, &SftpPanel::terminalPathLookupFailed);
     });
-    _sftpDock->setWidget(_sftpPanels);
+    _serialTransferPanel = new SerialTransferPanel(_fileTransferStack);
+    connect(_serialTransferPanel, &SerialTransferPanel::transferRequested,
+            _terminalPage, &TerminalPage::openSerialFileTransfer);
+    _fileTransferStack->addWidget(_sftpPanels);
+    _fileTransferStack->addWidget(_serialTransferPanel);
+    _fileTransferStack->setCurrentWidget(_sftpPanels);
+    _sftpDock->setWidget(_fileTransferStack);
     static_cast<DraggableDockWidget*>(_sftpDock)->setFitTitleWidth(true);
     connect(_sftpPanels, &QWidget::windowTitleChanged,
             this, &MainWindow::updateSftpDockTitle);
@@ -783,6 +806,19 @@ void MainWindow::connectSessionAndPanelSignals()
             [this](const QString& label, SshTransport* transport) {
         _sftpPanels->setSessionContext(label, transport);
         _systemMonitorPanels->setSessionContext(label, transport);
+    });
+    // 串口标签上 SFTP 无意义，停靠区换成串口文件传输入口；其余标签回到 SFTP 面板。
+    connect(_terminalPage, &TerminalPage::currentSerialTransferContextChanged, this,
+            [this](bool serialSession, const QString& label,
+                   SerialFileTransferController* controller) {
+        if (!_fileTransferStack || !_serialTransferPanel)
+            return;
+        _serialTransferPanel->setSessionContext(serialSession ? label : QString{},
+                                                serialSession ? controller : nullptr);
+        _fileTransferStack->setCurrentWidget(serialSession
+            ? static_cast<QWidget*>(_serialTransferPanel)
+            : static_cast<QWidget*>(_sftpPanels));
+        updateSftpDockTitle();
     });
 }
 

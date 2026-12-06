@@ -2,6 +2,7 @@
 #include "SerialFileTransferDialog.h"
 #include "DialogThemeHelper.h"
 #include "MessagePrompts.h"
+#include "SerialTransferForm.h"
 #include "session/transfer/SerialFileTransferController.h"
 #include "service/LanguageManager.h"
 #include "ElaComboBox.h"
@@ -21,39 +22,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
-namespace {
-
-/** @brief 格式化字节数为人类易读的容量字符串。 */
-QString formatByteCount(quint64 bytes, const QLocale& locale)
-{
-    constexpr double KiB = 1024.0;
-    constexpr double MiB = KiB * 1024.0;
-    constexpr double GiB = MiB * 1024.0;
-    if (bytes >= static_cast<quint64>(GiB))
-        return QStringLiteral("%1 GiB").arg(locale.toString(bytes / GiB, 'f', 2));
-    if (bytes >= static_cast<quint64>(MiB))
-        return QStringLiteral("%1 MiB").arg(locale.toString(bytes / MiB, 'f', 2));
-    if (bytes >= static_cast<quint64>(KiB))
-        return QStringLiteral("%1 KiB").arg(locale.toString(bytes / KiB, 'f', 1));
-    return QStringLiteral("%1 B").arg(locale.toString(bytes));
-}
-
-/** @brief 格式化传输速率。 */
-QString formatTransferRate(quint64 bytes, qint64 elapsedMs, const QLocale& locale)
-{
-    if (elapsedMs < 200 || bytes == 0)
-        return {};
-    const double bytesPerSecond = (static_cast<double>(bytes) * 1000.0) / static_cast<double>(elapsedMs);
-    constexpr double KiB = 1024.0;
-    constexpr double MiB = KiB * 1024.0;
-    if (bytesPerSecond >= MiB)
-        return QStringLiteral("%1 MiB/s").arg(locale.toString(bytesPerSecond / MiB, 'f', 2));
-    if (bytesPerSecond >= KiB)
-        return QStringLiteral("%1 KiB/s").arg(locale.toString(bytesPerSecond / KiB, 'f', 1));
-    return QStringLiteral("%1 B/s").arg(locale.toString(static_cast<quint64>(bytesPerSecond)));
-}
-
-} // namespace
+namespace Form = NovaTerm::Ui::SerialTransferForm;
 
 SerialFileTransferDialog::SerialFileTransferDialog(
     SerialFileTransferController* controller,
@@ -100,11 +69,8 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     _protocol->setProperty("serialTransferRole", QStringLiteral("transferProtocol"));
     _protocol->setMinimumWidth(180);
     _protocol->setFixedHeight(35);
-    _protocol->addItem(QString{}, static_cast<int>(SerialTransferProtocol::XmodemChecksum));
-    _protocol->addItem(QString{}, static_cast<int>(SerialTransferProtocol::XmodemCrc));
-    _protocol->addItem(QString{}, static_cast<int>(SerialTransferProtocol::Xmodem1K));
-    _protocol->addItem(QString{}, static_cast<int>(SerialTransferProtocol::Ymodem));
-    _protocol->addItem(QString{}, static_cast<int>(SerialTransferProtocol::Zmodem));
+    for (const auto protocol : Form::Protocols)
+        _protocol->addItem(QString{}, static_cast<int>(protocol));
     _protocol->setCurrentIndex(4);
     _protocolLabel->setBuddy(_protocol);
 
@@ -302,10 +268,7 @@ SerialFileTransferDialog::SerialFileTransferDialog(
 
 bool SerialFileTransferDialog::isXmodem() const
 {
-    const auto protocol = static_cast<SerialTransferProtocol>(_protocol->currentData().toInt());
-    return protocol == SerialTransferProtocol::XmodemChecksum
-        || protocol == SerialTransferProtocol::XmodemCrc
-        || protocol == SerialTransferProtocol::Xmodem1K;
+    return Form::isXmodem(static_cast<SerialTransferProtocol>(_protocol->currentData().toInt()));
 }
 
 NovaTerm::FileTransfer::Direction SerialFileTransferDialog::direction() const
@@ -409,13 +372,7 @@ void SerialFileTransferDialog::choosePath()
         return;
     if (sending && !files.isEmpty()) {
         _files = files;
-        QStringList names;
-        for (const auto& file : files)
-            names.append(QFileInfo(file).fileName());
-        QString summary = names.join(QStringLiteral("; "));
-        if (files.size() > 1)
-            summary += QStringLiteral(" (%1)").arg(files.size());
-        _path->setText(summary);
+        _path->setText(Form::filesSummary(files));
         _path->setToolTip(files.join(QLatin1Char('\n')));
         updateSetup();
     } else if (!sending && !path.isEmpty()) {
@@ -434,49 +391,16 @@ void SerialFileTransferDialog::startTransfer()
 {
     if (!_controller || _controller->isActive())
         return;
+    Form::Input input;
+    input.protocol = static_cast<SerialTransferProtocol>(_protocol->currentData().toInt());
+    input.direction = direction();
+    input.files = _files;
+    input.destination = _path->text();
+    input.expectedSizeText = _expectedSize->text();
     SerialTransferRequest request;
-    request.protocol = static_cast<SerialTransferProtocol>(_protocol->currentData().toInt());
-    request.direction = direction();
-    if (request.direction == NovaTerm::FileTransfer::Direction::Send) {
-        if (_files.isEmpty()) {
-            showError(tr("Choose at least one file to send."));
-            return;
-        }
-        if (isXmodem() && _files.size() != 1) {
-            showError(tr("XMODEM sends one file at a time. Choose a single file."));
-            return;
-        }
-        if (_files.size() > static_cast<qsizetype>(NovaTerm::FileTransfer::MaxFiles)) {
-            showError(tr("Choose no more than %1 files.").arg(NovaTerm::FileTransfer::MaxFiles));
-            return;
-        }
-        request.files = _files;
-    } else {
-        request.destination = _path->text();
-        if (request.destination.isEmpty()) {
-            showError(tr("Choose where to save the received files."));
-            return;
-        }
-        const QFileInfo target(request.destination);
-        if (isXmodem()) {
-            if (target.exists() || target.isSymLink()) {
-                showError(tr("The receiving file already exists. Choose a new file name."));
-                return;
-            }
-            const QString size = _expectedSize->text().trimmed();
-            if (!size.isEmpty()) {
-                bool valid = false;
-                const quint64 bytes = size.toULongLong(&valid);
-                if (!valid || bytes > NovaTerm::FileTransfer::MaxFileSize) {
-                    showError(tr("Enter a file size from 0 to 4294967295 bytes, or leave it blank."));
-                    return;
-                }
-                request.expectedSize = bytes;
-            }
-        } else if (!target.isDir()) {
-            showError(tr("Choose an existing receiving folder."));
-            return;
-        }
+    if (const QString error = Form::buildRequest(input, &request); !error.isEmpty()) {
+        showError(error);
+        return;
     }
     const QPointer<SerialFileTransferDialog> guard(this);
     if (!_controller->start(request) && guard)
@@ -496,9 +420,7 @@ void SerialFileTransferDialog::updateProgress(const SerialTransferProgress& prog
             _percentLabel->hide();
     } else {
         // 避免 32 位进度控件截断大文件；先用浮点比值归一化到千分比。
-        const double ratio = progress.totalBytes && *progress.totalBytes != 0
-            ? std::min(1.0, static_cast<double>(progress.transferredBytes) / static_cast<double>(*progress.totalBytes))
-            : 0.0;
+        const double ratio = Form::progressRatio(progress).value_or(0.0);
         const int value = static_cast<int>(1000.0 * ratio);
         _progressBar->setMinimum(0);
         _progressBar->setMaximum(1000);
@@ -521,10 +443,10 @@ void SerialFileTransferDialog::updateProgress(const SerialTransferProgress& prog
 
     const QLocale locale;
     const QString bytes = progress.totalBytes
-        ? tr("%1 / %2").arg(formatByteCount(progress.transferredBytes, locale),
-                            formatByteCount(*progress.totalBytes, locale))
-        : tr("%1 (total unknown)").arg(formatByteCount(progress.transferredBytes, locale));
-    const QString rate = formatTransferRate(progress.transferredBytes, progress.elapsedMs, locale);
+        ? tr("%1 / %2").arg(Form::formatByteCount(progress.transferredBytes, locale),
+                            Form::formatByteCount(*progress.totalBytes, locale))
+        : tr("%1 (total unknown)").arg(Form::formatByteCount(progress.transferredBytes, locale));
+    const QString rate = Form::formatTransferRate(progress.transferredBytes, progress.elapsedMs, locale);
     const QString transferSummary = rate.isEmpty()
         ? bytes
         : QStringLiteral("%1 (%2)").arg(bytes, rate);
@@ -541,11 +463,9 @@ void SerialFileTransferDialog::retranslateUi()
     // 表单标签与会话对话框一致，不带冒号。
     _protocolLabel->setText(tr("Protocol"));
     _protocol->setAccessibleName(tr("Protocol"));
-    _protocol->setItemText(0, tr("XMODEM (Checksum)"));
-    _protocol->setItemText(1, tr("XMODEM (CRC)"));
-    _protocol->setItemText(2, tr("XMODEM-1K"));
-    _protocol->setItemText(3, tr("YMODEM"));
-    _protocol->setItemText(4, tr("ZMODEM"));
+    for (int i = 0; i < _protocol->count(); ++i)
+        _protocol->setItemText(i, Form::protocolName(
+            static_cast<SerialTransferProtocol>(_protocol->itemData(i).toInt())));
     _directionLabel->setText(tr("Direction"));
     _direction->setAccessibleName(tr("Direction"));
     _direction->setItemText(0, tr("Send"));

@@ -1,8 +1,11 @@
 /** @file SerialFileTransferDialogTests.cpp @brief 串口传输窗口状态与生命周期测试。 */
 #include "ui/widgets/SerialFileTransferDialog.h"
+#include "ui/widgets/SerialTransferPanel.h"
 #include "session/transfer/SerialFileTransferController.h"
 #include "ElaApplication.h"
 #include "ElaComboBox.h"
+#include "ElaIconButton.h"
+#include "ElaRadioButton.h"
 #include "ElaLineEdit.h"
 #include "ElaProgressBar.h"
 #include "ElaPushButton.h"
@@ -190,6 +193,120 @@ private slots:
         dialog.reject();
         QVERIFY(!dialog.isVisible());
         QTRY_VERIFY_WITH_TIMEOUT(!controller.isActive(), 5000);
+    }
+
+    /** @brief 侧边面板：无可用通道时整表禁用，提示连接条件。 */
+    void panelWithoutChannelDisablesForm()
+    {
+        SerialTransferPanel panel;
+        panel.setSessionContext(QStringLiteral("COM6"), nullptr);
+        QCOMPARE(panel.windowTitle(), QStringLiteral("COM6"));
+        QVERIFY(!transferControl<ElaComboBox>(panel, "panelProtocol")->isEnabled());
+        QVERIFY(!transferControl<ElaRadioButton>(panel, "panelSend")->isEnabled());
+        QVERIFY(!transferControl<ElaPushButton>(panel, "panelStart")->isEnabled());
+        QVERIFY(!transferControl<ElaIconButton>(panel, "panelOpenWindow")->isEnabled());
+        QVERIFY(!transferControl<ElaText>(panel, "panelStatus")->text().isEmpty());
+    }
+
+    /** @brief 侧边面板：仅 XMODEM 接收显示精确大小；切换方向清空旧路径。 */
+    void panelSizeFieldFollowsXmodemReceive()
+    {
+        SerialFileTransferController controller({});
+        SerialTransferPanel panel;
+        panel.setSessionContext(QStringLiteral("COM6"), &controller);
+        auto* protocol = transferControl<ElaComboBox>(panel, "panelProtocol");
+        auto* size = transferControl<ElaLineEdit>(panel, "panelExpectedSize");
+        auto* path = transferControl<ElaLineEdit>(panel, "panelPath");
+        QCOMPARE(protocol->count(), 5);
+        QVERIFY(protocol->isEnabled());
+        QVERIFY(path->isReadOnly());
+        protocol->setCurrentIndex(0);
+        QVERIFY(size->isHidden());
+        transferControl<ElaRadioButton>(panel, "panelReceive")->setChecked(true);
+        QVERIFY(!size->isHidden());
+        QVERIFY(!path->isReadOnly());
+        path->setText(QStringLiteral("C:/tmp/new.bin"));
+        transferControl<ElaRadioButton>(panel, "panelSend")->setChecked(true);
+        QVERIFY(path->text().isEmpty());
+        QVERIFY(size->isHidden());
+    }
+
+    /** @brief 侧边面板：传输中锁定表单、显示取消，并跟随外部窗口发起的方向。 */
+    void panelLocksDuringTransfer()
+    {
+        SerialFileTransferController controller({});
+        SerialTransferPanel panel;
+        panel.setSessionContext(QStringLiteral("COM6"), &controller);
+        SerialTransferProgress progress;
+        progress.active = true;
+        progress.transferId = 7;
+        progress.direction = NovaTerm::FileTransfer::Direction::Receive;
+        progress.totalBytes = 0xffffffffULL;
+        progress.transferredBytes = 0x80000000ULL;
+        controller.activeChanged(true);
+        controller.progressChanged(progress);
+        QVERIFY(!transferControl<ElaComboBox>(panel, "panelProtocol")->isEnabled());
+        QVERIFY(transferControl<ElaPushButton>(panel, "panelStart")->isHidden());
+        QVERIFY(!transferControl<ElaPushButton>(panel, "panelCancel")->isHidden());
+        QVERIFY(transferControl<ElaRadioButton>(panel, "panelReceive")->isChecked());
+        auto* bar = transferControl<ElaProgressBar>(panel, "panelProgress");
+        QVERIFY(!bar->isHidden());
+        QCOMPARE(bar->maximum(), 1000);
+        QVERIFY(bar->value() >= 499 && bar->value() <= 501);
+        controller.activeChanged(false);
+        controller.finished(true, QString{});
+        QVERIFY(transferControl<ElaComboBox>(panel, "panelProtocol")->isEnabled());
+        QVERIFY(!transferControl<ElaPushButton>(panel, "panelStart")->isHidden());
+        QVERIFY(transferControl<ElaPushButton>(panel, "panelCancel")->isHidden());
+        QCOMPARE(bar->value(), 1000);
+    }
+
+    /** @brief 侧边面板复用同一校验：已存在的 XMODEM 目标不占用通道、不覆盖文件。 */
+    void panelRejectsExistingXmodemTarget()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        const auto path = folder.filePath("existing.bin");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("preserve"), 8);
+        file.close();
+        int reservations = 0;
+        SerialFileTransferController::Channel channel;
+        channel.connected = [] { return true; };
+        channel.reserve = [&reservations](quint64) { ++reservations; return true; };
+        SerialFileTransferController controller(std::move(channel));
+        SerialTransferPanel panel;
+        panel.setSessionContext(QStringLiteral("COM6"), &controller);
+        transferControl<ElaRadioButton>(panel, "panelReceive")->setChecked(true);
+        transferControl<ElaComboBox>(panel, "panelProtocol")->setCurrentIndex(0);
+        transferControl<ElaLineEdit>(panel, "panelPath")->setText(path);
+        transferControl<ElaPushButton>(panel, "panelStart")->click();
+        QCOMPARE(reservations, 0);
+        QVERIFY(!controller.isActive());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("preserve"));
+    }
+
+    /** @brief 切换到另一会话时清空未提交的选择，并解除对原控制器的观察。 */
+    void panelSessionSwitchResetsForm()
+    {
+        SerialFileTransferController first({});
+        SerialFileTransferController second({});
+        SerialTransferPanel panel;
+        panel.setSessionContext(QStringLiteral("COM6"), &first);
+        transferControl<ElaRadioButton>(panel, "panelReceive")->setChecked(true);
+        auto* path = transferControl<ElaLineEdit>(panel, "panelPath");
+        path->setText(QStringLiteral("C:/tmp"));
+        panel.setSessionContext(QStringLiteral("COM7"), &second);
+        QVERIFY(path->text().isEmpty());
+        QCOMPARE(panel.windowTitle(), QStringLiteral("COM7"));
+        // 原控制器的进度不再驱动面板。
+        SerialTransferProgress progress;
+        progress.active = true;
+        first.activeChanged(true);
+        first.progressChanged(progress);
+        QVERIFY(transferControl<ElaComboBox>(panel, "panelProtocol")->isEnabled());
     }
 };
 

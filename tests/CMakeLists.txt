@@ -1237,6 +1237,7 @@ if(BUILD_TESTING)
     qt_add_executable(novaterm_serial_file_transfer_ui_tests
         ui/SerialFileTransferDialogTests.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/SerialFileTransferDialog.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/SerialTransferPanel.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.cpp
         ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
     )

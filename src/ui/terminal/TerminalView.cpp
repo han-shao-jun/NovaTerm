@@ -813,6 +813,14 @@ bool TerminalView::fileTransferActive()
     return _serialFileTransfer && _serialFileTransfer->isActive();
 }
 
+void TerminalView::openSerialFileTransfer(NovaTerm::FileTransfer::Direction direction)
+{
+    showFileTransfer();
+    // setDirection 在活动传输期间不生效，保持窗口已锁定的设置。
+    if (_transferDialog)
+        _transferDialog->setDirection(direction);
+}
+
 void TerminalView::showFileTransfer()
 {
     if (!_session || !_session->canTransferFiles())

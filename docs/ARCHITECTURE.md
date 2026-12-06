@@ -178,6 +178,11 @@ SFTP 与系统资源 Dock 使用 `SshPanelStack`，按 `SshTransport` 保留各�
 通道，路径、文件列表、采样基线与图表随原会话保留；关闭会话后回收对应页面。
 SFTP 反向同步目录查询在发起时绑定来源 SSH；成功和超时即使发生在后台标签也只交给
 对应面板，不经“当前标签”过滤或重定向，避免保留面板持续 busy。
+SFTP Dock 内容为 `QStackedWidget`：当前标签为串口时切换到单例 `SerialTransferPanel`，
+标题改为「串口文件传输 — 会话名」，其余标签回到 `SshPanelStack<SftpPanel>`。
+`TerminalPage::currentSerialTransferContextChanged` 随 SFTP 上下文一并发出，只在串口
+可传输时交出 Session 持有的 `SerialFileTransferController`；面板只保存观察指针，
+切换会话时解除原控制器连接并清空未提交的选择。
 首列附加左边距为 1（Ela 默认
 为 11），使图标与文件名向左靠近边框。通过 `ElaTreeWidget::setItemHeight()`
 和 `setItemLeftPadding()` 局部设置，保留原有主题与其他树控件的默认布局。

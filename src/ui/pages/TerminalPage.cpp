@@ -252,6 +252,7 @@ void TerminalPage::emitCurrentSessionContext()
     if (!terminalView) {
         emit currentSessionContextChanged({}, false);
         emit currentSftpContextChanged({}, nullptr);
+        emit currentSerialTransferContextChanged(false, {}, nullptr);
         return;
     }
 
@@ -270,6 +271,21 @@ void TerminalPage::emitCurrentSessionContext()
         label, sshTransport && sshTransport->isConnected()
             ? sshTransport : nullptr);
 
+    // 串口标签无论是否连接都切到串口传输面板；只有可传输时才交出控制器。
+    const bool isSerialSession = terminalView
+        ->property("novatermSerialSession").toBool();
+    TerminalSession* const session = terminalView->session();
+    emit currentSerialTransferContextChanged(
+        isSerialSession, label,
+        isSerialSession && session && session->canTransferFiles()
+            ? session->serialFileTransfer() : nullptr);
+}
+
+void TerminalPage::openSerialFileTransfer(NovaTerm::FileTransfer::Direction direction)
+{
+    TerminalView* const terminalView = currentTerminal();
+    if (terminalView && terminalView->property("novatermSerialSession").toBool())
+        terminalView->openSerialFileTransfer(direction);
 }
 
 TerminalView* TerminalPage::addTerminalTab(const QString& title,
@@ -500,6 +516,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
         ? tr("Terminal %1").arg(index + 1) : label.trimmed();
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
+    terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
     _sessionEditSnapshots.insert(
         terminalView,
@@ -536,6 +553,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
         ? config.portName : config.label.trimmed();
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
+    terminalView->setProperty("novatermSerialSession", true);
     terminalView->renderer()->setHighlightRules(
         NovaTerm::serialLogHighlightRules());
     _sessionEditSnapshots.insert(
@@ -573,6 +591,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
         : config.label.trimmed();
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
+    terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
     _sessionEditSnapshots.insert(
         terminalView, SessionEditSnapshot{telnetRuntime(config), {}});
@@ -609,6 +628,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
     setTerminalTabTitle(terminalView, title);
     // 标记 SSH 标签；最终是否可用仍由传输层连接状态决定。
     terminalView->setProperty("novatermSshSession", true);
+    terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
     _sessionEditSnapshots.insert(
         terminalView,
