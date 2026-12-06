@@ -415,6 +415,20 @@ SftpPanel::SftpPanel(QWidget* parent)
     : QWidget(parent)
     , _sftpSession(new SftpSession(this))
 {
+    buildUi();
+    connectToolbarActions();
+    connectSftpSessionSignals();
+
+    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
+            this, [this](const QString&) { retranslateUi(); });
+    connect(eTheme, &ElaTheme::themeModeChanged, this,
+            [this](ElaThemeType::ThemeMode) { updateFileTreeIcons(); });
+    retranslateUi();
+    refreshAvailability();
+}
+
+void SftpPanel::buildUi()
+{
     setMinimumSize(220, 180);
     setAcceptDrops(true);
 
@@ -422,11 +436,7 @@ SftpPanel::SftpPanel(QWidget* parent)
     rootLayout->setContentsMargins(10, 10, 10, 10);
     rootLayout->setSpacing(8);
 
-    // 用 ElaText 而非 QLabel：后者靠祖先 palette 继承取色，主题切换时
-    // MainWindow 重设 app palette 的时机与传播规则都不可靠，浅色主题下曾残留
-    // 深色主题的白字。ElaText 自己订阅 themeModeChanged 并在 paintEvent 里
-    // 校验 palette 是否与当前主题一致、不一致就重新应用（见 ElaText.cpp:158），
-    // 这套自愈机制是 Ela 控件颜色始终正确的原因。
+    // 用 ElaText 而非 QLabel：ElaText 自带 themeModeChanged 自愈机制，避免浅/深色切换残留旧字色。
     _availabilityLabel = new ElaText(this);
     _availabilityLabel->setTextStyle(ElaTextType::Body);
     _availabilityLabel->setWordWrap(true);
@@ -451,8 +461,6 @@ SftpPanel::SftpPanel(QWidget* parent)
     _transferProgressDelay->setSingleShot(true);
     _transferProgressDelay->setInterval(TransferProgressDelayMs);
     connect(_transferProgressDelay, &QTimer::timeout, this, [this]() {
-        // 延迟显示：快速传输在 400ms 内完成时始终保持隐藏，避免界面闪烁。
-        // 判据用 isTransferActive()，上传与下载都算。
         if (isTransferActive())
             _transferProgressBar->show();
     });
@@ -479,7 +487,6 @@ SftpPanel::SftpPanel(QWidget* parent)
         ElaIconType::Download, 13, 30, 30, this);
     toolbarLayout->addWidget(_parentDirectoryButton);
     toolbarLayout->addWidget(_refreshButton);
-    // 路径联动操作紧邻刷新按钮，右侧传输按钮仍保持独立分组。
     toolbarLayout->addWidget(_pastePathButton);
     toolbarLayout->addWidget(_synchronizePathButton);
     toolbarLayout->addWidget(_synchronizeFromTerminalPathButton);
@@ -497,8 +504,6 @@ SftpPanel::SftpPanel(QWidget* parent)
     _fileTree->setColumnCount(2);
     _fileTree->setRootIsDecorated(false);
     _fileTree->setUniformRowHeights(true);
-    // ExtendedSelection 即文件管理器的多选：Ctrl+点击切换单条、Shift+点击选到
-    // 两端之间。Ctrl/Shift 的组合逻辑完全由 QItemSelectionModel 提供，无需自绘。
     _fileTree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     _fileTree->setItemHeight(24);
     _fileTree->setItemLeftPadding(1);
@@ -514,8 +519,7 @@ SftpPanel::SftpPanel(QWidget* parent)
     _fileTree->installEventFilter(this);
     rootLayout->addWidget(_fileTree, 1);
 
-    // 空状态提示挂在树的视口上并居中。ElaText 自己跟随主题，不受树的禁用态
-    // 影响 —— 这正是不再用占位 QTreeWidgetItem 的原因。
+    // 空状态提示挂在树的视口上并居中；ElaText 独立跟随主题，不受树禁用态影响。
     _fileTreeHint = new ElaText(_fileTree->viewport());
     _fileTreeHint->setTextStyle(ElaTextType::Body);
     _fileTreeHint->setAlignment(Qt::AlignCenter);
@@ -524,28 +528,15 @@ SftpPanel::SftpPanel(QWidget* parent)
     auto* hintLayout = new QVBoxLayout(_fileTree->viewport());
     hintLayout->setContentsMargins(12, 12, 12, 12);
     hintLayout->addWidget(_fileTreeHint, 0, Qt::AlignCenter);
+}
 
+void SftpPanel::connectToolbarActions()
+{
     connect(_parentDirectoryButton, &QAbstractButton::clicked, this, [this]() {
         requestDirectory(parentRemotePath(_currentPath));
     });
-    connect(_refreshButton, &QAbstractButton::clicked, this, [this]() {
-        if (!_backendConnected) {
-            if (!_sshTransport || !_sshTransport->isConnected()
-                || _sshTransport->connectionGeneration() != _connectionGeneration
-                || _sshTransport->serverHostKeyFingerprint() != _hostKeyFingerprint
-                || _hostKeyFingerprint.isEmpty()) return;
-            if (!_sftpSession->canStartConnection()) {
-                _availabilityLabel->setText(tr("The previous SFTP session is still shutting down; please try again shortly."));
-                return;
-            }
-            _restorePathOnConnect = true;
-            _hasError = false;
-            _availabilityLabel->setText(tr("Connecting to SFTP…"));
-            _sftpSession->connectToHost(_sshTransport->sessionConfig(), _hostKeyFingerprint, _sshTransport->knownHostsPath());
-            return;
-        }
-        requestDirectory(_currentPath);
-    });
+    connect(_refreshButton, &QAbstractButton::clicked,
+            this, &SftpPanel::handleRefreshClicked);
     connect(_pastePathButton, &QAbstractButton::clicked, this, [this]() {
         emit pastePathToTerminalRequested(_currentPath);
     });
@@ -591,111 +582,27 @@ SftpPanel::SftpPanel(QWidget* parent)
             : Qt::AscendingOrder;
         sortFileTree(nextOrder);
     });
+}
 
+void SftpPanel::connectSftpSessionSignals()
+{
     // 后端信号已经通过 QueuedConnection 回到 GUI 线程，可直接更新控件。
-    connect(_sftpSession, &SftpSession::connected, this,
-            [this](const QString& homePath) {
-        _backendConnected = true;
-        _directoryCurrent = false;
-        _hasError = false;
-        const QString path = _restorePathOnConnect ? _currentPath : homePath;
-        _restorePathOnConnect = false;
-        requestDirectory(path);
-    });
+    connect(_sftpSession, &SftpSession::connected,
+            this, &SftpPanel::handleSessionConnected);
     connect(_sftpSession, &SftpSession::authorizedFileFinished, this,
         [this](const SftpFileUploadResult& result) {
-            if (_authorizedUploadId != result.requestId) return;
+            if (_authorizedUploadId != result.requestId)
+                return;
             _authorizedUploadId = 0;
             stopTransferProgress();
             refreshAvailability();
         });
-    connect(_sftpSession, &SftpSession::directoryListed, this,
-            [this](const QString& path, QVector<SftpFileInfo> entries) {
-        ++_viewRevision;
-        _fileTree->clear();
-        for (const auto& entry : entries) {
-            if (!isSafeSftpEntryName(entry.name)) {
-                _directoryCurrent = false;
-                _hasError = true;
-                setFileTreeHint(tr("Directory listing contains an unsafe file name."));
-                setBusy(false, tr("Error: unsafe remote file name."));
-                return;
-            }
-        }
-        _directoryCurrent = true;
-        setFileTreeHint(entries.isEmpty() ? tr("This folder is empty") : QString{});
-        for (const SftpFileInfo& entry : entries) {
-            const QString size = entry.directory
-                ? QStringLiteral("—")
-                : QLocale().formattedDataSize(
-                      static_cast<qint64>(entry.size));
-            auto* item = new QTreeWidgetItem(_fileTree, {entry.name, size});
-            item->setData(0, RemotePathRole, entry.path);
-            item->setData(0, DirectoryRole, entry.directory);
-            item->setData(0, SymbolicLinkRole, entry.symbolicLink);
-            item->setData(0, HardLinkRole, entry.hardLink);
-            item->setData(0, PermissionsRole, entry.permissions);
-            item->setData(0, SizeRole, entry.size);
-            QStringList details;
-            if (entry.symbolicLink) {
-                details.push_back(tr("Symbolic link"));
-                if (entry.brokenSymbolicLink) {
-                    details.push_back(entry.linkTarget.isEmpty()
-                        ? tr("Link target unavailable")
-                        : tr("Link target unavailable: %1")
-                              .arg(entry.linkTarget));
-                } else if (entry.linkTargetDirectory) {
-                    details.push_back(
-                        tr("Target folder: %1").arg(entry.linkTarget));
-                } else {
-                    details.push_back(
-                        tr("Target file: %1").arg(entry.linkTarget));
-                }
-            } else if (entry.hardLink) {
-                details.push_back(tr("Hard link"));
-            }
-            if (entry.modifiedSeconds > 0) {
-                details.push_back(tr("Modified: %1").arg(
-                    QLocale().toString(QDateTime::fromSecsSinceEpoch(
-                        entry.modifiedSeconds), QLocale::ShortFormat)));
-            }
-            item->setToolTip(0, details.join(QLatin1Char('\n')));
-        }
-        sortFileTree(_nameSortOrder);
-        updateFileTreeIcons();
-        _currentPath = path;
-        _pathEdit->setText(path);
-        // 上传批次与删除批次都把摘要存到 _statusAfterNextDirectoryList，等这次
-        // 列表到达时再显示，否则会被下面的 "N items" 覆盖掉。
-        const bool pendingStatus = !_statusAfterNextDirectoryList.isEmpty();
-        const QString status = !pendingStatus
-            ? tr("%1 items").arg(entries.size())
-            : _statusAfterNextDirectoryList;
-        _statusAfterNextDirectoryList.clear();
-        // 批次摘要里已经写明成败；目录列表本身到达不代表出错。两种批次的
-        // 失败计数都要看，只看上传的会在删除失败后误清 _hasError。
-        const bool batchFailed = _uploadFailed > 0 || _deleteFailed > 0;
-        if (!pendingStatus || !batchFailed)
-            _hasError = false;
-        setBusy(false, status);
-        if (pendingStatus) {
-            _uploadTotal = 0;
-            _uploadCompleted = 0;
-            _uploadFailed = 0;
-            _uploadSkipped = 0;
-            _deleteTotal = 0;
-            _deleteCompleted = 0;
-            _deleteFailed = 0;
-            // 下载批次不在这里复位：下载不刷新远端目录，摘要在
-            // finishDownloadBatch 里就地显示，计数由它自己清。
-            _lastUploadLog.clear();
-            _lastUploadError.clear();
-            _lastUploadErrorDetail.clear();
-        }
-    });
+    connect(_sftpSession, &SftpSession::directoryListed,
+            this, &SftpPanel::handleDirectoryListed);
     connect(_sftpSession, &SftpSession::directoryRemovalProgress, this,
             [this](const QString& path, quint64 done, quint64 total, bool removing) {
-        if (!_deleteBatchActive || _activeDeleteName.isEmpty()) return;
+        if (!_deleteBatchActive || _activeDeleteName.isEmpty())
+            return;
         Q_UNUSED(path);
         _deleteStatusLabel->setText(removing
             ? tr("Deleting %1: %2 / %3 entries").arg(_activeDeleteName).arg(done).arg(total)
@@ -703,147 +610,276 @@ SftpPanel::SftpPanel(QWidget* parent)
     });
     connect(_sftpSession, &SftpSession::transferProgress, this,
             [this](const QString&, quint64 transferred, quint64 total) {
-        const int percent = total > 0
-            ? static_cast<int>((transferred * 100) / total) : 0;
-        if (_uploadBatchActive) {
-            updateTransferProgress(transferred, total);
-            return;
-        }
-        // 下载批次期间的传输必然是下载（上传/下载由 _busy 互斥），无需再按
-        // 远端路径区分。逐条串行下发，所以当前条目的序号即已完成+失败+1。
-        if (_downloadBatchActive && !_activeDownloadName.isEmpty()) {
-            // 进度条与文字同步：文字给出"第几个/共几个"，条给出字节比例。
-            updateTransferProgress(transferred, total);
-            const QString progress = total > 0
-                ? tr("Downloading: %1 (%2/%3) — %4%")
-                    .arg(_activeDownloadName)
-                    .arg(_downloadCompleted + _downloadFailed + 1)
-                    .arg(_downloadTotal).arg(percent)
-                : tr("Downloading: %1 (%2/%3) — %4")
-                    .arg(_activeDownloadName)
-                    .arg(_downloadCompleted + _downloadFailed + 1)
-                    .arg(_downloadTotal)
-                    .arg(QLocale().formattedDataSize(
-                        static_cast<qint64>(transferred)));
-            _availabilityLabel->setText(progress);
-            return;
-        }
-        _availabilityLabel->setText(total > 0
-            ? tr("Transferring… %1%").arg(percent)
-            : tr("Transferring… %1").arg(
-                QLocale().formattedDataSize(
-                    static_cast<qint64>(transferred))));
+        handleTransferProgress(transferred, total);
     });
     connect(_sftpSession, &SftpSession::operationFinished, this,
             [this](const QString& operation, const QString&) {
-        if (operation == QStringLiteral("upload") && _uploadBatchActive) {
-            stopTransferProgress();
-            _lastUploadLog = tr("Uploaded: %1")
-                .arg(QFileInfo(_activeUploadLocalPath).fileName());
-            _availabilityLabel->setText(_lastUploadLog);
-            ++_uploadCompleted;
-            _activeUploadLocalPath.clear();
-            _activeUploadRemotePath.clear();
-            _activeTransferSize = 0;
-            startNextUpload();
-            return;
-        }
-        // 删除同样走批次：单个和多选共用这一条路径，摘要最后由
-        // finishDeleteBatch 汇总，避免每个条目都触发一次目录枚举。
-        if (operation == QStringLiteral("remove") && _deleteBatchActive) {
-            ++_deleteCompleted;
-            _activeDeleteName.clear();
-            startNextDelete();
-            return;
-        }
-        // 下载批次同理：逐条串行下发，摘要由 finishDownloadBatch 汇总。
-        // 下载不改动远端目录，因此不走下面的 requestDirectory。
-        if (operation == QStringLiteral("download") && _downloadBatchActive) {
-            ++_downloadCompleted;
-            _activeDownloadName.clear();
-            stopTransferProgress();
-            startNextDownload();
-            return;
-        }
-        const bool changesRemoteDirectory = operation != QStringLiteral("download");
-        setBusy(false, operation == QStringLiteral("download")
-            ? tr("Download completed.") : tr("Operation completed."));
-        if (changesRemoteDirectory)
-            requestDirectory(_currentPath);
+        handleOperationFinished(operation);
     });
-    connect(_sftpSession, &SftpSession::errorOccurred, this,
-            [this](const QString& message) {
-        _hasError = true;
-        _pathEdit->setText(_currentPath);
-        if (_uploadBatchActive && !_activeUploadRemotePath.isEmpty()) {
-            stopTransferProgress();
-            ++_uploadFailed;
-            _lastUploadError = compactUploadError(message);
-            _lastUploadErrorDetail = message.simplified();
-            _lastUploadLog = tr("Upload failed: %1 — %2")
-                .arg(QFileInfo(_activeUploadLocalPath).fileName(),
-                     _lastUploadError);
-            _availabilityLabel->setText(_lastUploadLog);
-            _availabilityLabel->setToolTip(_lastUploadErrorDetail);
-            _activeUploadLocalPath.clear();
-            _activeUploadRemotePath.clear();
-            _activeTransferSize = 0;
-            startNextUpload();
+    connect(_sftpSession, &SftpSession::errorOccurred,
+            this, &SftpPanel::handleSessionError);
+    connect(_sftpSession, &SftpSession::disconnected,
+            this, &SftpPanel::handleSessionDisconnected);
+}
+
+void SftpPanel::handleRefreshClicked()
+{
+    if (!_backendConnected) {
+        if (!_sshTransport || !_sshTransport->isConnected()
+            || _sshTransport->connectionGeneration() != _connectionGeneration
+            || _sshTransport->serverHostKeyFingerprint() != _hostKeyFingerprint
+            || _hostKeyFingerprint.isEmpty()) {
             return;
         }
-        // 删除失败按活动条目归属并继续下一条，单条失败不中断整批。
-        if (_deleteBatchActive && !_activeDeleteName.isEmpty()) {
-            ++_deleteFailed;
-            _deleteStatusLabel->setText(tr("Delete failed: %1").arg(message));
-            _deleteStatusLabel->setToolTip(message);
-            _activeDeleteName.clear();
-            if (!_sftpSession->isConnected()) _pendingDeletes.clear();
-            startNextDelete();
+        if (!_sftpSession->canStartConnection()) {
+            _availabilityLabel->setText(
+                tr("The previous SFTP session is still shutting down; please try again shortly."));
             return;
         }
-        // 下载失败同样不中断整批。
-        if (_downloadBatchActive && !_activeDownloadName.isEmpty()) {
-            ++_downloadFailed;
-            _availabilityLabel->setText(tr("Download failed: %1 — %2")
-                .arg(_activeDownloadName, compactUploadError(message)));
-            _availabilityLabel->setToolTip(message.simplified());
-            _activeDownloadName.clear();
-            stopTransferProgress();
-            startNextDownload();
+        _restorePathOnConnect = true;
+        _hasError = false;
+        _availabilityLabel->setText(tr("Connecting to SFTP…"));
+        _sftpSession->connectToHost(
+            _sshTransport->sessionConfig(),
+            _hostKeyFingerprint,
+            _sshTransport->knownHostsPath());
+        return;
+    }
+    requestDirectory(_currentPath);
+}
+
+void SftpPanel::handleSessionConnected(const QString& homePath)
+{
+    _backendConnected = true;
+    _directoryCurrent = false;
+    _hasError = false;
+    const QString path = _restorePathOnConnect ? _currentPath : homePath;
+    _restorePathOnConnect = false;
+    requestDirectory(path);
+}
+
+void SftpPanel::handleDirectoryListed(const QString& path,
+                                      const QVector<SftpFileInfo>& entries)
+{
+    ++_viewRevision;
+    _fileTree->clear();
+    for (const auto& entry : entries) {
+        if (!isSafeSftpEntryName(entry.name)) {
+            _directoryCurrent = false;
+            _hasError = true;
+            setFileTreeHint(tr("Directory listing contains an unsafe file name."));
+            setBusy(false, tr("Error: unsafe remote file name."));
             return;
         }
-        if (_backendConnected && !_directoryCurrent)
-            setFileTreeHint(tr("Directory listing unavailable. Refresh or choose another path."));
-        setBusy(false, tr("Error: %1").arg(message));
-    });
-    connect(_sftpSession, &SftpSession::disconnected, this, [this]() {
-        ++_viewRevision;
-        _directoryCurrent = false;
-        if (_deleteBatchActive) {
-            _deleteStatusLabel->setText(tr("Delete interrupted; remote contents may be partially removed."));
-            _deleteStatusLabel->show();
+    }
+    _directoryCurrent = true;
+    setFileTreeHint(entries.isEmpty() ? tr("This folder is empty") : QString{});
+    for (const SftpFileInfo& entry : entries) {
+        const QString size = entry.directory
+            ? QStringLiteral("—")
+            : QLocale().formattedDataSize(static_cast<qint64>(entry.size));
+        auto* item = new QTreeWidgetItem(_fileTree, {entry.name, size});
+        item->setData(0, RemotePathRole, entry.path);
+        item->setData(0, DirectoryRole, entry.directory);
+        item->setData(0, SymbolicLinkRole, entry.symbolicLink);
+        item->setData(0, HardLinkRole, entry.hardLink);
+        item->setData(0, PermissionsRole, entry.permissions);
+        item->setData(0, SizeRole, entry.size);
+        QStringList details;
+        if (entry.symbolicLink) {
+            details.push_back(tr("Symbolic link"));
+            if (entry.brokenSymbolicLink) {
+                details.push_back(entry.linkTarget.isEmpty()
+                    ? tr("Link target unavailable")
+                    : tr("Link target unavailable: %1").arg(entry.linkTarget));
+            } else if (entry.linkTargetDirectory) {
+                details.push_back(tr("Target folder: %1").arg(entry.linkTarget));
+            } else {
+                details.push_back(tr("Target file: %1").arg(entry.linkTarget));
+            }
+        } else if (entry.hardLink) {
+            details.push_back(tr("Hard link"));
         }
-        _backendConnected = false;
-        _busy = false;
-        _pendingUploads.clear();
+        if (entry.modifiedSeconds > 0) {
+            details.push_back(tr("Modified: %1").arg(
+                QLocale().toString(QDateTime::fromSecsSinceEpoch(
+                    entry.modifiedSeconds), QLocale::ShortFormat)));
+        }
+        item->setToolTip(0, details.join(QLatin1Char('\n')));
+    }
+    sortFileTree(_nameSortOrder);
+    updateFileTreeIcons();
+    _currentPath = path;
+    _pathEdit->setText(path);
+    // 上传批次与删除批次都把摘要存到 _statusAfterNextDirectoryList，等这次
+    // 列表到达时再显示，否则会被下面的 "N items" 覆盖掉。
+    const bool pendingStatus = !_statusAfterNextDirectoryList.isEmpty();
+    const QString status = !pendingStatus
+        ? tr("%1 items").arg(entries.size())
+        : _statusAfterNextDirectoryList;
+    _statusAfterNextDirectoryList.clear();
+    // 批次摘要里已经写明成败；目录列表本身到达不代表出错。两种批次的
+    // 失败计数都要看，只看上传的会在删除失败后误清 _hasError。
+    const bool batchFailed = _uploadFailed > 0 || _deleteFailed > 0;
+    if (!pendingStatus || !batchFailed)
+        _hasError = false;
+    setBusy(false, status);
+    if (pendingStatus) {
+        _uploadTotal = 0;
+        _uploadCompleted = 0;
+        _uploadFailed = 0;
+        _uploadSkipped = 0;
+        _deleteTotal = 0;
+        _deleteCompleted = 0;
+        _deleteFailed = 0;
+        // 下载批次不在这里复位：下载不刷新远端目录，摘要在
+        // finishDownloadBatch 里就地显示，计数由它自己清。
+        _lastUploadLog.clear();
+        _lastUploadError.clear();
+        _lastUploadErrorDetail.clear();
+    }
+}
+
+void SftpPanel::handleTransferProgress(quint64 transferred, quint64 total)
+{
+    const int percent = total > 0
+        ? static_cast<int>((transferred * 100) / total) : 0;
+    if (_uploadBatchActive) {
+        updateTransferProgress(transferred, total);
+        return;
+    }
+    // 下载批次期间的传输必然是下载（上传/下载由 _busy 互斥），无需再按
+    // 远端路径区分。逐条串行下发，所以当前条目的序号即已完成+失败+1。
+    if (_downloadBatchActive && !_activeDownloadName.isEmpty()) {
+        updateTransferProgress(transferred, total);
+        const QString progress = total > 0
+            ? tr("Downloading: %1 (%2/%3) — %4%")
+                .arg(_activeDownloadName)
+                .arg(_downloadCompleted + _downloadFailed + 1)
+                .arg(_downloadTotal).arg(percent)
+            : tr("Downloading: %1 (%2/%3) — %4")
+                .arg(_activeDownloadName)
+                .arg(_downloadCompleted + _downloadFailed + 1)
+                .arg(_downloadTotal)
+                .arg(QLocale().formattedDataSize(
+                    static_cast<qint64>(transferred)));
+        _availabilityLabel->setText(progress);
+        return;
+    }
+    _availabilityLabel->setText(total > 0
+        ? tr("Transferring… %1%").arg(percent)
+        : tr("Transferring… %1").arg(
+            QLocale().formattedDataSize(
+                static_cast<qint64>(transferred))));
+}
+
+void SftpPanel::handleOperationFinished(const QString& operation)
+{
+    if (operation == QStringLiteral("upload") && _uploadBatchActive) {
+        stopTransferProgress();
+        _lastUploadLog = tr("Uploaded: %1")
+            .arg(QFileInfo(_activeUploadLocalPath).fileName());
+        _availabilityLabel->setText(_lastUploadLog);
+        ++_uploadCompleted;
         _activeUploadLocalPath.clear();
         _activeUploadRemotePath.clear();
         _activeTransferSize = 0;
-        _uploadBatchActive = false;
-        resetDeleteBatch();
-        resetDownloadBatch();
+        startNextUpload();
+        return;
+    }
+    // 删除同样走批次：单个和多选共用这一条路径，摘要最后由
+    // finishDeleteBatch 汇总，避免每个条目都触发一次目录枚举。
+    if (operation == QStringLiteral("remove") && _deleteBatchActive) {
+        ++_deleteCompleted;
+        _activeDeleteName.clear();
+        startNextDelete();
+        return;
+    }
+    // 下载批次同理：逐条串行下发，摘要由 finishDownloadBatch 汇总。
+    // 下载不改动远端目录，因此不走下面的 requestDirectory。
+    if (operation == QStringLiteral("download") && _downloadBatchActive) {
+        ++_downloadCompleted;
+        _activeDownloadName.clear();
         stopTransferProgress();
-        setDropActive(false);
-        if (!_hasError && _sshTransport)
-            _availabilityLabel->setText(tr("The SFTP connection was closed."));
-        refreshAvailability();
-    });
+        startNextDownload();
+        return;
+    }
+    const bool changesRemoteDirectory = operation != QStringLiteral("download");
+    setBusy(false, operation == QStringLiteral("download")
+        ? tr("Download completed.") : tr("Operation completed."));
+    if (changesRemoteDirectory)
+        requestDirectory(_currentPath);
+}
 
-    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
-            this, [this](const QString&) { retranslateUi(); });
-    connect(eTheme, &ElaTheme::themeModeChanged, this,
-            [this](ElaThemeType::ThemeMode) { updateFileTreeIcons(); });
-    retranslateUi();
+void SftpPanel::handleSessionError(const QString& message)
+{
+    _hasError = true;
+    _pathEdit->setText(_currentPath);
+    if (_uploadBatchActive && !_activeUploadRemotePath.isEmpty()) {
+        stopTransferProgress();
+        ++_uploadFailed;
+        _lastUploadError = compactUploadError(message);
+        _lastUploadErrorDetail = message.simplified();
+        _lastUploadLog = tr("Upload failed: %1 — %2")
+            .arg(QFileInfo(_activeUploadLocalPath).fileName(),
+                 _lastUploadError);
+        _availabilityLabel->setText(_lastUploadLog);
+        _availabilityLabel->setToolTip(_lastUploadErrorDetail);
+        _activeUploadLocalPath.clear();
+        _activeUploadRemotePath.clear();
+        _activeTransferSize = 0;
+        startNextUpload();
+        return;
+    }
+    // 删除失败按活动条目归属并继续下一条，单条失败不中断整批。
+    if (_deleteBatchActive && !_activeDeleteName.isEmpty()) {
+        ++_deleteFailed;
+        _deleteStatusLabel->setText(tr("Delete failed: %1").arg(message));
+        _deleteStatusLabel->setToolTip(message);
+        _activeDeleteName.clear();
+        if (!_sftpSession->isConnected())
+            _pendingDeletes.clear();
+        startNextDelete();
+        return;
+    }
+    // 下载失败同样不中断整批。
+    if (_downloadBatchActive && !_activeDownloadName.isEmpty()) {
+        ++_downloadFailed;
+        _availabilityLabel->setText(tr("Download failed: %1 — %2")
+            .arg(_activeDownloadName, compactUploadError(message)));
+        _availabilityLabel->setToolTip(message.simplified());
+        _activeDownloadName.clear();
+        stopTransferProgress();
+        startNextDownload();
+        return;
+    }
+    if (_backendConnected && !_directoryCurrent)
+        setFileTreeHint(tr("Directory listing unavailable. Refresh or choose another path."));
+    setBusy(false, tr("Error: %1").arg(message));
+}
+
+void SftpPanel::handleSessionDisconnected()
+{
+    ++_viewRevision;
+    _directoryCurrent = false;
+    if (_deleteBatchActive) {
+        _deleteStatusLabel->setText(
+            tr("Delete interrupted; remote contents may be partially removed."));
+        _deleteStatusLabel->show();
+    }
+    _backendConnected = false;
+    _busy = false;
+    _pendingUploads.clear();
+    _activeUploadLocalPath.clear();
+    _activeUploadRemotePath.clear();
+    _activeTransferSize = 0;
+    _uploadBatchActive = false;
+    resetDeleteBatch();
+    resetDownloadBatch();
+    stopTransferProgress();
+    setDropActive(false);
+    if (!_hasError && _sshTransport)
+        _availabilityLabel->setText(tr("The SFTP connection was closed."));
     refreshAvailability();
 }
 
@@ -1836,6 +1872,24 @@ void SftpPanel::finishDownloadBatch()
     setBusy(false, summary);
 }
 
+void SftpPanel::copySelectedPaths(const QList<QTreeWidgetItem*>& selected)
+{
+    QStringList paths;
+    paths.reserve(selected.size());
+    for (const QTreeWidgetItem* entry : selected) {
+        if (entry)
+            paths.push_back(entry->data(0, RemotePathRole).toString());
+    }
+    if (paths.isEmpty())
+        return;
+    const QString text = paths.join(QLatin1Char('\n'));
+    QApplication::clipboard()->setText(text);
+    _availabilityLabel->setText(
+        paths.size() == 1 ? tr("Path copied.")
+                          : tr("%1 paths copied.").arg(paths.size()));
+    _availabilityLabel->setToolTip(text);
+}
+
 void SftpPanel::showFileContextMenu(const QPoint& position)
 {
     if (!_backendConnected || !_directoryCurrent || _busy || _authorizedUploadId || _deleteBatchActive)
@@ -1914,21 +1968,7 @@ void SftpPanel::showFileContextMenu(const QPoint& position)
         return;
     }
     if (selectedAction == copyPathAction) {
-        QStringList paths;
-        paths.reserve(selected.size());
-        for (const QTreeWidgetItem* entry : selected) {
-            if (entry)
-                paths.push_back(
-                    entry->data(0, RemotePathRole).toString());
-        }
-        if (paths.isEmpty())
-            return;
-        const QString text = paths.join(QLatin1Char('\n'));
-        QApplication::clipboard()->setText(text);
-        _availabilityLabel->setText(
-            paths.size() == 1 ? tr("Path copied.")
-                              : tr("%1 paths copied.").arg(paths.size()));
-        _availabilityLabel->setToolTip(text);
+        copySelectedPaths(selected);
         return;
     }
     if (selectedAction == removeAction) {

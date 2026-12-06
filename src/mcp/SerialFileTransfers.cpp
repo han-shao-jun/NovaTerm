@@ -3,6 +3,9 @@
 #include "files/LocalFileAccess.h"
 #include "transport/SerialTransport.h"
 #include "session/SessionTerminalController.h"
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QScopedValueRollback>
 #include <QUuid>
 #include <atomic>
@@ -79,8 +82,8 @@ struct SerialFileTransfers::Record {
     bool active{true}, protocolCompleted{false}, cancelling{false}, stopping{false};
 };
 SerialFileTransfers::SerialFileTransfers(AccessStore& access, SessionDirectory& sessions,
-    SerialFileTargetAdapter& targets, QString instance, QObject* parent, ControllerResolver resolver, Now clock)
-    : QObject(parent), _access(access), _sessions(sessions), _targets(targets),
+    QString instance, QObject* parent, ControllerResolver resolver, Now clock)
+    : QObject(parent), _access(access), _sessions(sessions),
       _instance(std::move(instance)), _resolve(std::move(resolver)), _now(std::move(clock))
 {
     if (!_resolve) _resolve = [](TerminalSession& session) { return session.serialFileTransfer(); };
@@ -97,6 +100,41 @@ SerialFileTransfers::~SerialFileTransfers()
     for (const auto& record : _records)
         for (const auto& callback : record->callbacks) QObject::disconnect(callback);
 }
+std::optional<SerialFileBinding> SerialFileTransfers::liveBinding(
+    SessionDirectory& sessions, const QString& id)
+{
+    const auto entry = sessions.find(id);
+    if (!entry || !entry->session || entry->kind != TransportKind::Serial
+        || entry->state != SessionState::Running || entry->session->state() != SessionState::Running
+        || entry->session->transport() != entry->transport
+        || entry->session->statistics().generation != entry->generation) {
+        return std::nullopt;
+    }
+    const auto* serial = qobject_cast<SerialTransport*>(entry->transport.data());
+    if (!serial || !serial->isConnected() || serial->hasPendingDisconnect()
+        || !serial->config().isValid() || serial->config().dataBits != QSerialPort::Data8) {
+        return std::nullopt;
+    }
+    const auto io = serial->ioStatistics();
+    if (!io.generation || !io.connected || !io.desiredOpen || io.closePending || io.stopping)
+        return std::nullopt;
+    const auto& config = serial->config();
+    const QJsonArray fields{
+        config.portName, config.baudRate, int(config.dataBits),
+        int(config.parity), int(config.stopBits), int(config.flowControl)
+    };
+    const auto digest = QString::fromLatin1(QCryptographicHash::hash(
+        QJsonDocument(fields).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex());
+    std::optional<QString> fingerprint;
+    if (!entry->targetFingerprint.isEmpty())
+        fingerprint = entry->targetFingerprint;
+    return SerialFileBinding{
+        {SessionId{entry->id}, AttachmentId{entry->attachmentId},
+         Epoch{entry->epoch}, Generation{entry->generation}, fingerprint},
+        io.generation, digest
+    };
+}
 qint64 SerialFileTransfers::now() const { return _now ? _now() : _clock.elapsed(); }
 Result<SerialFileTransfers::Authority> SerialFileTransfers::authorize(const QString& client, quint64 identity,
     const StartSerialFileUploadRequest& request)
@@ -106,7 +144,7 @@ Result<SerialFileTransfers::Authority> SerialFileTransfers::authorize(const QStr
     if (!local) return Error{ErrorCode::InvalidArgument};
     const auto entry = _sessions.find(request.reference.session.str());
     if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()) return accessDenied();
-    const auto binding = _targets.liveBinding(entry->id);
+    const auto binding = liveBinding(_sessions, entry->id);
     if (!binding || binding->connection.epoch != request.reference.epoch
         || binding->connection.attachment.str() != entry->attachmentId
         || binding->connection.generation.value() != entry->generation) return accessDenied();
@@ -128,7 +166,7 @@ bool SerialFileTransfers::valid(const std::shared_ptr<Record>& record)
 }
 bool SerialFileTransfers::currentBinding(const std::shared_ptr<Record>& record)
 {
-    const auto binding = _targets.liveBinding(record->request.reference.session.str());
+    const auto binding = liveBinding(_sessions, record->request.reference.session.str());
     return record->session && binding && sameTransferBinding(*binding, record->binding);
 }
 bool SerialFileTransfers::admit(const std::shared_ptr<Record>& record)

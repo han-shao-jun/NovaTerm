@@ -930,20 +930,11 @@ void TerminalRenderer::initialize(QRhiCommandBuffer* cb)
 
 void TerminalRenderer::render(QRhiCommandBuffer* cb)
 {
-    // ── 本函数内 TerminalCore 取锁情况（供后续优化参考）──────────
-    // `rendererSnapshot()` 每帧取一次 modelMutex，这是无法回避的：渲染必须
-    // 拿到一份一致快照（见 docs/ARCHITECTURE.md 的跨线程快照约束）。
-    // 另外两处也取同一把锁：补回段在 `screen.revision > requestedContent
-    // Revision` 时会**再取一次**；`cursorState()` 仅在 overlay-only 帧
-    // （contentPending 为 false）取一次。damage 连接与各 overlay 追加函数
-    // 原本也在逐行/逐匹配调 `rows()/columns()`，已全部改为用命令缓冲的
-    // 尺寸（见 damage 连接与 rebuildOverlays 的注释）。
-    //
-    // 剩下的、真正的根治办法在 TerminalCore 侧：把尺寸与光标状态作为
-    // 由解析 worker 更新的原子量发布出去，渲染器无锁读取 —— 与既有
-    // `alternateScreenActive` / `mouseTrackingMode`（createAdapter() 里
-    // 建立的缓存原子量）同一套做法。该改动属于 TerminalCore 的范围，
-    // 本文件不越界修改。
+    // ── 本函数内 TerminalCore 取锁情况 ────────────────────────────
+    // `screenSize()` 与 `cursorState()` 已由 TerminalCore 通过单字原子发布，
+    // overlay-only 帧（contentPending 为 false）不再获取 modelMutex。
+    // `rendererSnapshot()` 在 contentPending 时取一次 modelMutex 以保证帧内
+    // 快照一致（revision 补回或异步 resize 时按需再取一次）。
     QElapsedTimer frameTimer;
     frameTimer.start();
     if (!_rhi || !cb || !renderTarget())
@@ -960,122 +951,160 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
 
     _glyphEnqueuedThisFrame = false;
 
+    const GlyphDrainResult glyphDrain = drainReadyGlyphBitmaps();
+    FramePlan plan = consumePendingFrameRequests(glyphDrain.atlasInvalidated);
+    if (plan.rows <= 0 || plan.columns <= 0)
+        return;
+
+    prepareFrameDirtyState(plan, glyphDrain.glyphsReady);
+
+    NovaTerm::RendererSnapshot screen;
+    if (plan.contentPending)
+        screen = acquireConsistentSnapshot(plan);
+
+    if (screen.historyPending
+        && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration)) {
+        // 冷历史未就绪时不能提交回收后的图集并继续采样旧 UV。保留上一帧
+        // GPU 内容及重建意图，等待 historyDataReady 唤醒，避免主动忙重试。
+        const QMutexLocker lock(&_pendingFrameMutex);
+        _fullFramePending = true;
+        _overlayPending = true;
+        return;
+    }
+
+    if (!buildFrameCommands(plan, screen)) {
+        recordCpuFrame(quint64(frameTimer.nsecsElapsed()));
+        return;
+    }
+
+    const auto bufferReallocated = ensureVertexBuffer(plan.rows, plan.columns);
+    if (!bufferReallocated || !_vertexBuffer) {
+        const QMutexLocker lock(&_pendingFrameMutex);
+        _fullFramePending = true;
+        _overlayPending = true;
+        return;
+    }
+
+    submitGpuPass(cb, pixelSize, plan, *bufferReallocated);
+    finalizeFrameStatistics(plan, screen, glyphDrain.hadReadyBitmaps,
+                            quint64(frameTimer.nsecsElapsed()));
+}
+
+TerminalRenderer::GlyphDrainResult TerminalRenderer::drainReadyGlyphBitmaps()
+{
     // 仅渲染线程访问 atlas/缓存；worker 只生成不可变 QImage 位图。
-    bool glyphsReady = false;
+    GlyphDrainResult result;
     const quint64 previousAtlasGeneration = _atlasGeneration;
     std::deque<NovaTerm::GlyphBitmap> readyBitmaps =
         _glyphRasterQueue.takeResults();
+    result.hadReadyBitmaps = !readyBitmaps.empty();
     for (const auto& bitmap : readyBitmaps) {
         if (bitmap.sourceGeneration != _fontManager.generation())
             continue;
         if (_glyphCache.insert(bitmap, _frameNumber))
-            glyphsReady = true;
+            result.glyphsReady = true;
         ++_renderStatistics.glyphRasters;
     }
     _atlasGeneration = _glyphCache.atlas().generation();
-    const bool atlasInvalidated = _atlasGeneration != previousAtlasGeneration;
+    result.atlasInvalidated = _atlasGeneration != previousAtlasGeneration;
+    return result;
+}
 
+TerminalRenderer::FramePlan TerminalRenderer::consumePendingFrameRequests(
+    bool atlasInvalidated)
+{
     // Take ownership of this frame's requests up front. New requests arriving
     // while commands are built remain queued for the next frame instead of
     // invalidating this iteration or being erased at the end of this one.
-    QVector<NovaTerm::DirtyRegion> pendingDirtyRegions;
-    bool fullFramePending = false;
-    bool overlayPending = false;
-    int pendingLiveScrollRows = 0;
-    quint64 requestedContentRevision = 0;
+    FramePlan plan;
     {
         const QMutexLocker lock(&_pendingFrameMutex);
-        pendingDirtyRegions.swap(_pendingDirtyRegions);
+        plan.pendingDirtyRegions.swap(_pendingDirtyRegions);
         // 迟到位图也可能回收正在使用的页。即使本次仅有叠加请求，也必须
         // 在绘制前重建旧 UV，不能等到下一次终端正文更新。
-        fullFramePending = std::exchange(_fullFramePending, false) || atlasInvalidated;
+        plan.fullFramePending =
+            std::exchange(_fullFramePending, false) || atlasInvalidated;
         // requestFullFrame() and RenderScheduler::frameRequested() are
         // asynchronous. An already queued incremental QRhi frame can render
         // between them; retire the explicit-intent flag only together with an
         // actual full frame.
-        if (fullFramePending)
+        if (plan.fullFramePending)
             _explicitFullPending = false;
-        overlayPending = std::exchange(_overlayPending, false) || atlasInvalidated;
-        pendingLiveScrollRows = _scrollDamageHandoff.takePending();
-        requestedContentRevision = std::exchange(_pendingContentRevision, 0);
+        plan.overlayPending =
+            std::exchange(_overlayPending, false) || atlasInvalidated;
+        plan.pendingLiveScrollRows = _scrollDamageHandoff.takePending();
+        plan.requestedContentRevision =
+            std::exchange(_pendingContentRevision, 0);
     }
 
-    bool contentPending = fullFramePending
-        || !pendingDirtyRegions.isEmpty()
-        || pendingLiveScrollRows > 0
+    plan.contentPending = plan.fullFramePending
+        || !plan.pendingDirtyRegions.isEmpty()
+        || plan.pendingLiveScrollRows > 0
         || _commandBuffer.rows() <= 0 || _commandBuffer.columns() <= 0;
-    int rows = _commandBuffer.rows();
-    int columns = _commandBuffer.columns();
-    if (rows <= 0 || columns <= 0) {
+    plan.rows = _commandBuffer.rows();
+    plan.columns = _commandBuffer.columns();
+    if (plan.rows <= 0 || plan.columns <= 0) {
         const auto [snapCols, snapRows] = _core->screenSize();
-        columns = snapCols;
-        rows = snapRows;
+        plan.columns = snapCols;
+        plan.rows = snapRows;
     }
-    if (rows <= 0 || columns <= 0)
-        return;
+    return plan;
+}
 
+void TerminalRenderer::prepareFrameDirtyState(FramePlan& plan, bool glyphsReady)
+{
+    const int rows = plan.rows;
+    const int columns = plan.columns;
     if (_commandBuffer.rows() != rows || _commandBuffer.columns() != columns) {
         _commandBuffer.resize(rows, columns);
         _rowBlockDamageTracker.reset(rows, columns);
-        fullFramePending = true;
-        overlayPending = true;
+        plan.fullFramePending = true;
+        plan.overlayPending = true;
     }
     if (!_rowSlotMap.isValidPermutation(rows)) {
         resetWidgetRowMapping(rows);
-        fullFramePending = true;
-        overlayPending = true;
-        contentPending = true;
+        plan.fullFramePending = true;
+        plan.overlayPending = true;
+        plan.contentPending = true;
     }
     if (_rowContentIdentities.size() != rows)
         _rowContentIdentities.fill(0, rows);
     _glyphPendingRows.resize(std::size_t(rows), false);
 
-
     // 活动屏幕上滚只说明"有行进入了 scrollback"，并不能证明每一行保留的
-    // GPU 行都能被同一次排列表示。旧实现在这里按 shell 类型二选一：光标
-    // 定位重写的 shell（PowerShell/Clink）整屏重建，其余走行槽位旋转快路径。
-    // 但该判据落在"可执行文件名是不是 wsl.exe"上，于是所有 POSIX shell、
-    // cmd 与 PowerShell 全部落进重建分支 —— 快路径在生产中不可达，却留下
-    // 一整套行身份哈希槽位分配（RowSlotMap::update）与其计数器。
-    //
-    // 判定所需的"这个 shell 是否发光标定位重写"应作为 LocalShellProfile
-    // 的能力位由宿主声明，目前尚未提供，因此这里只保留已被四种传输 × 三个平台
-    // 验证过的重建分支；旧的行槽位旋转快路径连同 RowSlotMap::update 已删除，
-    // 见 gpu/RowSlotMap.h 文件头。
-    if (pendingLiveScrollRows > 0) {
+    // GPU 行都能被同一次排列表示；只保留已验证的全屏重建路径，见 gpu/RowSlotMap.h。
+    if (plan.pendingLiveScrollRows > 0) {
         resetWidgetRowMapping(rows);
-        fullFramePending = true;
-        overlayPending = true;
-        contentPending = true;
-        pendingDirtyRegions.clear();
+        plan.fullFramePending = true;
+        plan.overlayPending = true;
+        plan.contentPending = true;
+        plan.pendingDirtyRegions.clear();
         ++_renderStatistics.revisionPromotedFullFrames;
     }
 
     if (glyphsReady) {
         for (int row = 0; row < rows; ++row) {
             if (_glyphPendingRows[std::size_t(row)]) {
-                pendingDirtyRegions.push_back({row, row + 1, 0, columns});
-                contentPending = true;
+                plan.pendingDirtyRegions.push_back({row, row + 1, 0, columns});
+                plan.contentPending = true;
             }
         }
     }
-    // 脏行标记与脏列区间写入跨帧复用的成员缓冲：旧写法每帧新建
-    // `std::vector<bool>` 与 `QVector<QVector<...>>(rows)`，全帧时每行还要
-    // 一次内层向量分配（Qt::QList 没有小缓冲优化）。内层向量用 clear +
-    // push_back 而不是 `{0, columns}` 赋值，才能真正保住容量。
+
+    // 脏行标记与脏列区间写入跨帧复用的成员缓冲：内层向量用 clear + push_back
+    // 保住容量，避免每帧重复分配。
     std::vector<bool>& dirtyRows = _dirtyRowsScratch;
-    QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans =
-        _dirtySpansScratch;
-    dirtyRows.assign(std::size_t(rows), fullFramePending);
+    QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans = _dirtySpansScratch;
+    dirtyRows.assign(std::size_t(rows), plan.fullFramePending);
     dirtySpans.resize(rows);
     for (int row = 0; row < rows; ++row) {
-        if (fullFramePending)
+        if (plan.fullFramePending)
             setFullRowSpan(dirtySpans[row], columns);
         else
             dirtySpans[row].clear();
     }
-    if (!fullFramePending) {
-        for (const NovaTerm::DirtyRegion& region : std::as_const(pendingDirtyRegions)) {
+    if (!plan.fullFramePending) {
+        for (const NovaTerm::DirtyRegion& region : std::as_const(plan.pendingDirtyRegions)) {
             const int start = std::clamp(region.startRow, 0, rows);
             const int end = std::clamp(region.endRow, 0, rows);
             const int startColumn = std::clamp(
@@ -1088,148 +1117,137 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
             }
         }
     }
+}
 
-    NovaTerm::RendererSnapshot screen;
-    if (contentPending) {
-        // 非脏行的内容指纹只在 row revision 超过本帧已投递的
-        // requestedContentRevision 时才会被下方补回段读取，故把它作为门槛
-        // 传入，让 core 跳过其余非脏行的整行哈希。
-        screen = _core->rendererSnapshot(dirtyRows, _scrollLine,
-                                         _scrollAnchorLine,
-                                         _scrollAnchorWrap,
-                                         requestedContentRevision);
-        if (!screen.historyPending && !fullFramePending
-            && _contentViewportRevision == _viewportMappingRevision
-            && screen.historyAnchor != _contentHistoryAnchor) {
-            // Eviction may change the effective anchor without a user mapping
-            // revision. Sparse rows cannot complete that fallback viewport.
-            fullFramePending = true;
-            overlayPending = true;
-            std::fill(dirtyRows.begin(), dirtyRows.end(), true);
-            for (auto& spans : dirtySpans) setFullRowSpan(spans, columns);
-            screen = _core->rendererSnapshot(dirtyRows, _scrollLine,
-                _scrollAnchorLine, _scrollAnchorWrap, requestedContentRevision);
-        }
-        if (screen.historyPending) {
-            ++_renderStatistics.historyPendingFrames;
-            contentPending = false; fullFramePending = false; overlayPending = false;
-            std::fill(dirtyRows.begin(), dirtyRows.end(), false);
-            for (auto& spans : dirtySpans) spans.clear();
-        } else {
-        // The parser may publish another batch after its model lock is
-        // released but before the queued damage signal reaches the GUI
-        // thread. If this snapshot is newer than all damage delivered to the
-        // scheduler, sparse rows are not a complete description of it.
-        if (!fullFramePending
-            && screen.revision > requestedContentRevision) {
-            if (screen.visibleRowRevisions.size() == std::size_t(rows)
-                && screen.visibleRowIdentities.size() == std::size_t(rows)) {
-                int recoveredRows = 0;
-                for (int row = 0; row < rows; ++row) {
-                    if (screen.visibleRowRevisions[row]
-                            <= requestedContentRevision
-                        || screen.visibleRowIdentities[row]
-                            == _rowContentIdentities.value(row)) {
-                        continue;
-                    }
-                    if (!dirtyRows[row])
-                        ++recoveredRows;
-                    dirtyRows[row] = true;
-                    setFullRowSpan(dirtySpans[row], columns);
+NovaTerm::RendererSnapshot TerminalRenderer::acquireConsistentSnapshot(
+    FramePlan& plan)
+{
+    std::vector<bool>& dirtyRows = _dirtyRowsScratch;
+    QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans = _dirtySpansScratch;
+
+    // 非脏行的内容指纹只在 row revision 超过本帧已投递的
+    // requestedContentRevision 时才会被下方补回段读取，故把它作为门槛
+    // 传入，让 core 跳过其余非脏行的整行哈希。
+    NovaTerm::RendererSnapshot screen = _core->rendererSnapshot(
+        dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap,
+        plan.requestedContentRevision);
+    if (!screen.historyPending && !plan.fullFramePending
+        && _contentViewportRevision == _viewportMappingRevision
+        && screen.historyAnchor != _contentHistoryAnchor) {
+        // Eviction may change the effective anchor without a user mapping
+        // revision. Sparse rows cannot complete that fallback viewport.
+        plan.fullFramePending = true;
+        plan.overlayPending = true;
+        std::fill(dirtyRows.begin(), dirtyRows.end(), true);
+        for (auto& spans : dirtySpans)
+            setFullRowSpan(spans, plan.columns);
+        screen = _core->rendererSnapshot(
+            dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap,
+            plan.requestedContentRevision);
+    }
+    if (screen.historyPending) {
+        ++_renderStatistics.historyPendingFrames;
+        plan.contentPending = false;
+        plan.fullFramePending = false;
+        plan.overlayPending = false;
+        std::fill(dirtyRows.begin(), dirtyRows.end(), false);
+        for (auto& spans : dirtySpans)
+            spans.clear();
+        return screen;
+    }
+
+    // The parser may publish another batch after its model lock is released
+    // but before the queued damage signal reaches the GUI thread. If this
+    // snapshot is newer than all damage delivered to the scheduler, sparse
+    // rows are not a complete description of it.
+    if (!plan.fullFramePending
+        && screen.revision > plan.requestedContentRevision) {
+        if (screen.visibleRowRevisions.size() == std::size_t(plan.rows)
+            && screen.visibleRowIdentities.size() == std::size_t(plan.rows)) {
+            int recoveredRows = 0;
+            for (int row = 0; row < plan.rows; ++row) {
+                if (screen.visibleRowRevisions[row] <= plan.requestedContentRevision
+                    || screen.visibleRowIdentities[row]
+                        == _rowContentIdentities.value(row)) {
+                    continue;
                 }
-                _renderStatistics.revisionRecoveredRows +=
-                    quint64(recoveredRows);
-                if (recoveredRows > 0) {
-                    // 补回行必须重新拷贝 Cell，因此这第二次快照的 dirtyRows
-                    // 与第一次相同 —— 不能只标补回行：第一次标脏的那些行在
-                    // 新快照里同样只有 Cell 拷贝，不能沿用。
-                    //
-                    // 这里只做一处收窄：把 identity 门槛抬到
-                    // requestedContentRevision，与第一次调用一致，于是 core
-                    // 不必为"row revision 未前进的非脏活动行"重算指纹。真正
-                    // 只取补回行的写法还要把第一次快照的 visibleRows /
-                    // visibleRowBlockIdentities 逐行拼回来，收益是几十微秒的
-                    // memcpy，而 modelMutex 的二次获取（解析线程最长持锁
-                    // 2.7 ms）省不掉 —— 决定不取这个复杂度。
-                    screen = _core->rendererSnapshot(
-                        dirtyRows, _scrollLine, _scrollAnchorLine,
-                        _scrollAnchorWrap, requestedContentRevision);
-                }
-            } else {
-                std::fill(dirtyRows.begin(), dirtyRows.end(), true);
-                for (int row = 0; row < rows; ++row)
-                    setFullRowSpan(dirtySpans[row], columns);
-                fullFramePending = true;
-                overlayPending = true;
-                ++_renderStatistics.revisionPromotedFullFrames;
+                if (!dirtyRows[row])
+                    ++recoveredRows;
+                dirtyRows[row] = true;
+                setFullRowSpan(dirtySpans[row], plan.columns);
+            }
+            _renderStatistics.revisionRecoveredRows += quint64(recoveredRows);
+            if (recoveredRows > 0) {
+                // 补回行与第一次标脏行都需重新拷贝 Cell，且传入相同的 revision
+                // 门槛让 core 跳过未前进的非脏行指纹计算。
                 screen = _core->rendererSnapshot(
                     dirtyRows, _scrollLine, _scrollAnchorLine,
-                    _scrollAnchorWrap, requestedContentRevision);
+                    _scrollAnchorWrap, plan.requestedContentRevision);
             }
-        }
-        if (screen.rows != rows || screen.columns != columns) {
-            rows = screen.rows;
-            columns = screen.columns;
-            _commandBuffer.resize(rows, columns);
-            // The model resize is asynchronous. It can become visible only
-            // after this frame has already prepared the old row-slot map.
-            // Reset both together before rebuilding/uploading; otherwise a
-            // shrunken grid may retain slots outside [0, rows), whose zeroed
-            // placement entries draw several character rows at y=0.
-            resetWidgetRowMapping(rows);
-            dirtyRows.assign(std::size_t(rows), true);
-            dirtySpans.resize(rows);
-            for (int row = 0; row < rows; ++row)
-                setFullRowSpan(dirtySpans[row], columns);
-            fullFramePending = true;
-            overlayPending = true;
-            // 尺寸以快照为准，回灌调度器：damage 连接里改用命令缓冲的尺寸
-            // 做裁剪判据（避免每个区域两次取 TerminalCore 的 modelMutex），
-            // 尺寸变化必须在这里收敛，否则要等下一帧才更新裁剪范围。
-            if (_renderScheduler)
-                _renderScheduler->setViewport(columns, rows);
-            screen = _core->rendererSnapshot(dirtyRows, _scrollLine,
-                                             _scrollAnchorLine,
-                                             _scrollAnchorWrap);
-        }
-
-        // ConPTY emits cursor-positioned fragments whose damage rectangle can
-        // omit columns cleared later in the same parser publication. Compare
-        // every dirty row with the renderer's actual 8-column block cache and
-        // add only missing changed blocks rather than rebuilding every row.
-        const std::vector<NovaTerm::u64> emptyBlockIdentities;
-        for (int row = 0; row < rows; ++row) {
-            if (!(row < int(dirtyRows.size()) && dirtyRows[row]))
-                continue;
-            const auto& blockIdentities =
-                row < int(screen.visibleRowBlockIdentities.size())
-                ? screen.visibleRowBlockIdentities[std::size_t(row)]
-                : emptyBlockIdentities;
-            dirtySpans[row] = _rowBlockDamageTracker.reconcileRow(
-                row, blockIdentities, columns,
-                std::move(dirtySpans[row]));
-        }
-
+        } else {
+            std::fill(dirtyRows.begin(), dirtyRows.end(), true);
+            for (int row = 0; row < plan.rows; ++row)
+                setFullRowSpan(dirtySpans[row], plan.columns);
+            plan.fullFramePending = true;
+            plan.overlayPending = true;
+            ++_renderStatistics.revisionPromotedFullFrames;
+            screen = _core->rendererSnapshot(
+                dirtyRows, _scrollLine, _scrollAnchorLine,
+                _scrollAnchorWrap, plan.requestedContentRevision);
         }
     }
 
-    if (screen.historyPending
-        && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration)) {
-        // 冷历史未就绪时不能提交回收后的图集并继续采样旧 UV。保留上一帧
-        // GPU 内容及重建意图，等待 historyDataReady 唤醒，避免主动忙重试。
-        const QMutexLocker lock(&_pendingFrameMutex);
-        _fullFramePending = true;
-        _overlayPending = true;
-        return;
+    if (screen.rows != plan.rows || screen.columns != plan.columns) {
+        plan.rows = screen.rows;
+        plan.columns = screen.columns;
+        _commandBuffer.resize(plan.rows, plan.columns);
+        // The model resize is asynchronous. Reset command buffer and row-slot
+        // map together before rebuilding/uploading so a shrunken grid never
+        // retains slots outside [0, rows).
+        resetWidgetRowMapping(plan.rows);
+        dirtyRows.assign(std::size_t(plan.rows), true);
+        dirtySpans.resize(plan.rows);
+        for (int row = 0; row < plan.rows; ++row)
+            setFullRowSpan(dirtySpans[row], plan.columns);
+        plan.fullFramePending = true;
+        plan.overlayPending = true;
+        // 尺寸以快照为准回灌调度器，收敛 damage 裁剪范围。
+        if (_renderScheduler)
+            _renderScheduler->setViewport(plan.columns, plan.rows);
+        screen = _core->rendererSnapshot(
+            dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap);
     }
+
+    // ConPTY emits cursor-positioned fragments whose damage rectangle can omit
+    // columns cleared later in the same parser publication. Reconcile every
+    // dirty row with the 8-column block cache to add only missing changed blocks.
+    const std::vector<NovaTerm::u64> emptyBlockIdentities;
+    for (int row = 0; row < plan.rows; ++row) {
+        if (!(row < int(dirtyRows.size()) && dirtyRows[row]))
+            continue;
+        const auto& blockIdentities =
+            row < int(screen.visibleRowBlockIdentities.size())
+            ? screen.visibleRowBlockIdentities[std::size_t(row)]
+            : emptyBlockIdentities;
+        dirtySpans[row] = _rowBlockDamageTracker.reconcileRow(
+            row, blockIdentities, plan.columns, std::move(dirtySpans[row]));
+    }
+    return screen;
+}
+
+bool TerminalRenderer::buildFrameCommands(FramePlan& plan,
+                                          NovaTerm::RendererSnapshot& screen)
+{
+    std::vector<bool>& dirtyRows = _dirtyRowsScratch;
+    QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans = _dirtySpansScratch;
 
     QElapsedTimer commandTimer;
     commandTimer.start();
     quint64 commandsGenerated = 0;
-    bool atlasResetDuringBuild = contentPending
-        ? rebuildCommandRows(screen, dirtyRows, dirtySpans,
-                             commandsGenerated) : false;
-    bool staleAtlasRows = contentPending
+    bool atlasResetDuringBuild = plan.contentPending
+        ? rebuildCommandRows(screen, dirtyRows, dirtySpans, commandsGenerated)
+        : false;
+    bool staleAtlasRows = plan.contentPending
         && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration);
     for (int attempt = 0;
          attempt < 3 && (atlasResetDuringBuild || staleAtlasRows);
@@ -1237,16 +1255,14 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         // Never draw cached UVs from a previous atlas generation. Reacquire a
         // complete snapshot and repair every row in the same frame.
         std::fill(dirtyRows.begin(), dirtyRows.end(), true);
-        for (int row = 0; row < rows; ++row)
-            setFullRowSpan(dirtySpans[row], columns);
-        fullFramePending = true;
-        overlayPending = true;
-        screen = _core->rendererSnapshot(dirtyRows, _scrollLine,
-                                         _scrollAnchorLine,
-                                         _scrollAnchorWrap);
+        for (int row = 0; row < plan.rows; ++row)
+            setFullRowSpan(dirtySpans[row], plan.columns);
+        plan.fullFramePending = true;
+        plan.overlayPending = true;
+        screen = _core->rendererSnapshot(
+            dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap);
         atlasResetDuringBuild =
-            rebuildCommandRows(screen, dirtyRows, dirtySpans,
-                               commandsGenerated);
+            rebuildCommandRows(screen, dirtyRows, dirtySpans, commandsGenerated);
         staleAtlasRows =
             !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration);
     }
@@ -1254,30 +1270,30 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         qWarning() << "TerminalRenderer: could not stabilize glyph atlas "
                       "generation for the visible grid";
         requestFullFrame();
-        recordCpuFrame(quint64(frameTimer.nsecsElapsed()));
-        return;
+        return false;
     }
-    if (overlayPending || fullFramePending) {
-        const NovaTerm::CursorState cursor = contentPending
+    if (plan.overlayPending || plan.fullFramePending) {
+        const NovaTerm::CursorState cursor = plan.contentPending
             ? screen.cursor : _core->cursorState();
         commandsGenerated += rebuildOverlays(cursor);
     }
     _renderStatistics.commandGenerationNanoseconds +=
         quint64(commandTimer.nsecsElapsed());
     _renderStatistics.commandsGenerated += commandsGenerated;
+    return true;
+}
 
-    const auto bufferReallocated = ensureVertexBuffer(rows, columns);
-    if (!bufferReallocated || !_vertexBuffer) {
-        const QMutexLocker lock(&_pendingFrameMutex);
-        _fullFramePending = true;
-        _overlayPending = true;
-        return;
-    }
-
+void TerminalRenderer::submitGpuPass(QRhiCommandBuffer* cb,
+                                     const QSize& pixelSize,
+                                     const FramePlan& plan,
+                                     bool bufferReallocated)
+{
     QRhiResourceUpdateBatch* resourceUpdates = _rhi->nextResourceUpdateBatch();
-    uploadCommands(resourceUpdates, pixelSize, dirtyRows, dirtySpans,
-                   *bufferReallocated || fullFramePending,
-                   overlayPending || fullFramePending || *bufferReallocated);
+    uploadCommands(resourceUpdates, pixelSize, _dirtyRowsScratch,
+                   _dirtySpansScratch,
+                   bufferReallocated || plan.fullFramePending,
+                   plan.overlayPending || plan.fullFramePending
+                       || bufferReallocated);
     updatePlacementBuffer(resourceUpdates, pixelSize);
     uploadAtlasChanges(resourceUpdates);
 
@@ -1286,6 +1302,7 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     cb->setViewport(QRhiViewport(0, 0, pixelSize.width(), pixelSize.height()));
     cb->setShaderResources(_srb.get());
 
+    const int rows = plan.rows;
     if (_backgroundRowStrideVertices > 0) {
         const QRhiCommandBuffer::VertexInput binding(_vertexBuffer.get(), 0);
         cb->setVertexInput(0, 1, &binding);
@@ -1310,18 +1327,24 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         ++_renderStatistics.drawCalls;
     }
     cb->endPass();
+}
 
+void TerminalRenderer::finalizeFrameStatistics(
+    const FramePlan& plan, const NovaTerm::RendererSnapshot& screen,
+    bool hadReadyBitmaps, quint64 elapsedNanoseconds)
+{
     // Recovery/resize can take another model snapshot after the initial anchor
     // check. If eviction raced that second read, wait for a full rebuild too.
-    if (contentPending && !screen.historyPending && !fullFramePending
+    if (plan.contentPending && !screen.historyPending && !plan.fullFramePending
         && _contentViewportRevision == _viewportMappingRevision
-        && screen.historyAnchor != _contentHistoryAnchor)
+        && screen.historyAnchor != _contentHistoryAnchor) {
         requestFullFrame();
-    if (contentPending && !screen.historyPending && fullFramePending) {
+    }
+    if (plan.contentPending && !screen.historyPending && plan.fullFramePending) {
         _contentViewportRevision = _viewportMappingRevision;
         _contentHistoryAnchor = screen.historyAnchor;
     }
-    if (contentPending && !screen.historyPending
+    if (plan.contentPending && !screen.historyPending
         && _contentViewportRevision == _viewportMappingRevision
         && screen.historyAnchor == _contentHistoryAnchor
         && std::none_of(_glyphPendingRows.cbegin(), _glyphPendingRows.cend(),
@@ -1330,7 +1353,7 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         _renderStatistics.completedScrollOffset = _scrollLine;
         _renderStatistics.completedHistoryAnchor = _contentHistoryAnchor;
     }
-    if (contentPending)
+    if (plan.contentPending)
         _renderStatistics.lastRenderedRevision = screen.revision;
     ++_frameNumber;
     _renderStatistics.glyphCacheHits = _glyphCache.statistics().hits;
@@ -1347,17 +1370,10 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     _renderStatistics.memoryPeakBytes = std::max(
         _renderStatistics.memoryPeakBytes,
         _renderStatistics.bufferPeakBytes + atlasStatistics.peakBytes);
-    // 栅格化队列深度只在"可能非零"时采样：size() 要在栅格化互斥锁下线性
-    // 扫描整张 QHash(GlyphKey,bool>（上限 512 项），而这个计数器没有任何
-    // 生产消费方（renderStatistics()/renderProgress() 只被 tests/ 与
-    // tests/benchmarks/ 调用），每帧无条件扫描纯属浪费。
-    //
-    // 采样条件是精确的而非近似：队列只由 enqueue() 增长，所以
-    // "上次深度为 0 且本帧既没入队（_glyphEnqueuedThisFrame）也没取走结果"
-    // 必然仍是 0；深度非零时继续采样直到归零，因此 GPU 基准
-    // "等 glyphRasterQueueDepth == 0" 的判据仍然可靠。
+    // 栅格化队列深度只在"可能非零"时采样：上次深度为 0 且本帧既没入队也没取走
+    // 结果时必然仍是 0，避免每帧在互斥锁下线性扫描 QHash。
     if (_renderStatistics.glyphRasterQueueDepth > 0
-        || _glyphEnqueuedThisFrame || !readyBitmaps.empty()) {
+        || _glyphEnqueuedThisFrame || hadReadyBitmaps) {
         _renderStatistics.glyphRasterQueueDepth =
             quint64(_glyphRasterQueue.size());
     }
@@ -1369,7 +1385,7 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         rasterQueueStatistics.cancelled;
     _renderStatistics.glyphRasterQueueStaleDropped =
         rasterQueueStatistics.staleDropped;
-    recordCpuFrame(quint64(frameTimer.nsecsElapsed()));
+    recordCpuFrame(elapsedNanoseconds);
 }
 
 void TerminalRenderer::recordCpuFrame(quint64 elapsedNanoseconds)
@@ -3092,6 +3108,7 @@ QVector<int> TerminalRenderer::rowHighlightRoles(
         return {};
     QVector<int> roles(screen.columns, NovaTerm::NoHighlightRole);
     QString text;
+    text.reserve(screen.columns);
     QVector<int> offsets;
     offsets.reserve(screen.columns + 1);
     for (int column = 0; column < screen.columns; ++column) {

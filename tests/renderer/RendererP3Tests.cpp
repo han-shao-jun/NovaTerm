@@ -244,7 +244,7 @@ private slots:
     void commandBufferValidatesAtlasGeneration();
     void commandBufferSwapOverlaysRetainsBothCapacities();
     void commandRowTracksHighlightRoleAcrossRebuild();
-    void highlightPrefilterExtractsMandatoryLiterals();
+    void highlightPrefilterHonorsLiteralsAndCaseSensitivity();
     void highlightPrefilterNeverExcludesAMatch();
     void scrollbackAtLiveBottomDoesNotRequestFullFrame();
     void liveBottomMaintainsHistoryLayout();
@@ -1378,8 +1378,7 @@ void RendererP3Tests::commandBufferSwapOverlaysRetainsBothCapacities()
 }
 
 // 高亮规则的字面量前置过滤必须满足的唯一硬约束：**不得排除任何一次真实
-// 命中**。对每条规则的完整形态逐个字符串验证："正则不命中 => 前置过滤也
-// 判定为不可能命中"。
+// 命中**。对每条规则的完整形态逐个字符串验证："正则命中 => 前置过滤放行"。
 //
 // 这几条形态与串口日志规则（src/session/SerialHighlightRules.cpp）同型；
 // 本测试目标不链接该源文件，故在此复刻同样的模式串。
@@ -1413,28 +1412,40 @@ QStringList highlightCorpus()
 
 } // namespace
 
-void RendererP3Tests::highlightPrefilterExtractsMandatoryLiterals()
+void RendererP3Tests::highlightPrefilterHonorsLiteralsAndCaseSensitivity()
 {
-    // 空预筛列表始终保守放行；显式 prefilterLiterals 按规则大小写敏感度过滤。
-    const NovaTerm::TerminalHighlightRule noFilter{
-        QRegularExpression(QStringLiteral("\\d{2,3}ms")),
-        NovaTerm::TerminalHighlightRole::Info};
-    QVERIFY(NovaTerm::highlightRuleMayMatch(noFilter, QStringLiteral("plain text")));
-
-    const NovaTerm::TerminalHighlightRule ciRule{
-        QRegularExpression(QStringLiteral("\\berror\\b|\\bfailed\\b"),
-                           QRegularExpression::CaseInsensitiveOption),
+    const NovaTerm::TerminalHighlightRule emptyPrefilter{
+        QRegularExpression(QStringLiteral("\\berror\\b")),
         NovaTerm::TerminalHighlightRole::Error,
-        {QStringLiteral("error"), QStringLiteral("failed")}};
-    QVERIFY(NovaTerm::highlightRuleMayMatch(ciRule, QStringLiteral("ERROR: sensor offline")));
-    QVERIFY(!NovaTerm::highlightRuleMayMatch(ciRule, QStringLiteral("ordinary serial output")));
+        {}
+    };
+    QVERIFY(NovaTerm::ruleMatchesPrefilter(emptyPrefilter, QStringLiteral("anything")));
 
-    const NovaTerm::TerminalHighlightRule csRule{
-        QRegularExpression(QStringLiteral("device-ready")),
-        NovaTerm::TerminalHighlightRole::Success,
-        {QStringLiteral("device-ready")}};
-    QVERIFY(NovaTerm::highlightRuleMayMatch(csRule, QStringLiteral("device-ready")));
-    QVERIFY(!NovaTerm::highlightRuleMayMatch(csRule, QStringLiteral("DEVICE-READY")));
+    const NovaTerm::TerminalHighlightRule caseSensitive{
+        QRegularExpression(QStringLiteral("ERROR|FATAL")),
+        NovaTerm::TerminalHighlightRole::Error,
+        {QStringLiteral("ERROR"), QStringLiteral("FATAL")}
+    };
+    QVERIFY(NovaTerm::ruleMatchesPrefilter(caseSensitive, QStringLiteral("fatal ERROR here")));
+    QVERIFY(!NovaTerm::ruleMatchesPrefilter(caseSensitive, QStringLiteral("error only")));
+
+    const NovaTerm::TerminalHighlightRule caseInsensitive{
+        QRegularExpression(QStringLiteral("\\b(?:warn|caution)\\b"),
+                           QRegularExpression::CaseInsensitiveOption),
+        NovaTerm::TerminalHighlightRole::Warning,
+        {QStringLiteral("warn"), QStringLiteral("caution")}
+    };
+    QVERIFY(NovaTerm::ruleMatchesPrefilter(caseInsensitive, QStringLiteral("Warning: low voltage")));
+    QVERIFY(!NovaTerm::ruleMatchesPrefilter(caseInsensitive, QStringLiteral("ordinary serial output")));
+
+    const QVector<NovaTerm::TerminalHighlightRule> rules = {caseSensitive, caseInsensitive};
+    QCOMPARE(NovaTerm::matchTerminalHighlight(rules, QStringLiteral("CAUTION: hot")),
+             std::optional(NovaTerm::TerminalHighlightRole::Warning));
+    QVERIFY(!NovaTerm::matchTerminalHighlight(rules, QStringLiteral("error without uppercase")));
+    const auto spans = NovaTerm::terminalHighlightSpans(rules, QStringLiteral("ERROR then caution"));
+    QCOMPARE(spans.size(), 2);
+    QCOMPARE(spans[0].role, NovaTerm::TerminalHighlightRole::Error);
+    QCOMPARE(spans[1].role, NovaTerm::TerminalHighlightRole::Warning);
 }
 
 void RendererP3Tests::highlightPrefilterNeverExcludesAMatch()
@@ -1469,7 +1480,7 @@ void RendererP3Tests::highlightPrefilterNeverExcludesAMatch()
     for (const NovaTerm::TerminalHighlightRule& rule : rules) {
         for (const QString& text : corpus) {
             ++totalSamples;
-            const bool maybe = NovaTerm::highlightRuleMayMatch(rule, text);
+            const bool maybe = NovaTerm::ruleMatchesPrefilter(rule, text);
             if (rule.pattern.match(text).hasMatch()) {
                 QVERIFY2(maybe, qPrintable(rule.pattern.pattern() + " / " + text));
                 continue;

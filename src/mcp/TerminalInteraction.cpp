@@ -167,10 +167,14 @@ public:
         facts.session = {SessionId{entry.id}, Epoch{entry.epoch}};
         facts.grant = ClientAccessVersion{access->version(client)};
         facts.cacheGeneration = entry.session->core()->cacheGeneration();
-        facts.user = ctrl->userGeneration(); facts.control = ctrl->controlGeneration();
-        facts.prompt = ctrl->promptGeneration(); facts.execution = ExecutionId{ctrl->executionId()};
-        facts.owner = ClientId{ctrl->owner()}; facts.commandActive = ctrl->commandActive();
-        facts.readyForCommand = ctrl->readyForCommand(); facts.integrated = ctrl->integrated();
+        facts.user = ctrl->userGeneration();
+        facts.control = ctrl->controlGeneration();
+        facts.prompt = ctrl->promptGeneration();
+        facts.execution = ExecutionId{ctrl->executionId()};
+        facts.owner = ClientId{ctrl->owner()};
+        facts.commandActive = ctrl->commandActive();
+        facts.readyForCommand = ctrl->readyForCommand();
+        facts.integrated = ctrl->integrated();
         facts.pending = ctrl->pending();
         if (admission) {
             const auto capability = sessionCapabilities(entry, client, *access);
@@ -245,9 +249,72 @@ public:
         }
         return cursor;
     }
+    void bindReceiptInputToken(ToolRequest& typed, const QString& client,
+                               const SessionDirectory::Entry& entry,
+                               const QString& receiptInputToken) const
+    {
+        // Bind a direct request only after receipt, preserving the same receipt
+        // guard across server queueing and final admission. Never refresh a supplied token.
+        std::visit([&](auto& value) {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, InteractTerminalRequest>
+                          || std::is_same_v<T, RequestElevationRequest>) {
+                if (value.inputToken.isEmpty()) {
+                    value.inputToken = receiptInputToken.isEmpty()
+                        ? signToken(inputState(client, entry), key)
+                        : receiptInputToken;
+                }
+            }
+        }, typed);
+    }
+
+    bool validateInteractionGeneration(const ToolRequest& typed,
+                                       quint64 currentGeneration) const
+    {
+        const auto encoded = std::visit([](const auto& value) -> QString {
+            using T = std::decay_t<decltype(value)>;
+            if constexpr (std::is_same_v<T, InteractTerminalRequest>
+                          || std::is_same_v<T, RequestElevationRequest>) {
+                return value.inputToken;
+            } else {
+                return {};
+            }
+        }, typed);
+        return inputClaims(encoded).cacheGeneration == currentGeneration;
+    }
+
+    bool applyRestoredReadCursor(Pending& job, const ObservationCursor& parsed,
+                                 const ReadContextRequest& request,
+                                 SessionTerminalController* ctrl,
+                                 quint64 currentGeneration,
+                                 QJsonObject& errorOut)
+    {
+        const auto restored = state.restoreCursor(
+            parsed, job.client, job.session, job.grant,
+            request.includeViewport.value_or(true), currentGeneration);
+        if (const auto* error = errorIfAny(restored)) {
+            errorOut = ToolCodec::encodeFailure(*error);
+            return false;
+        }
+        const auto& cursor = std::get<ObservationCursor>(restored);
+        job.since = cursor.model;
+        if (!cursor.legacy)
+            job.event = cursor.event;
+        if (cursor.user && cursor.control) {
+            job.user = *cursor.user;
+            job.control = *cursor.control;
+        } else if (cursor.legacy || cursor.event != ctrl->revision()) {
+            // Older cursors cannot identify which control fact changed.
+            // Return current state once rather than hiding a possible takeover.
+            job.immediate = ObservationWake::StateChanged;
+        }
+        return true;
+    }
+
     void call(const QString& client, const QString& request, const ToolRequest& incoming,
               Completion done, const QByteArray& legacyCursorKey, const Capabilities::InvocationContext& context,
-              InputReplayPolicy replayPolicy, Submitted submitted, const QString& receiptInputToken) {
+              InputReplayPolicy replayPolicy, Submitted submitted, const QString& receiptInputToken)
+    {
         // 本入口只处理 read/interact/elevation；search 与 list 由 McpService 自行路由。
         if (std::holds_alternative<SearchContextRequest>(incoming)
             || std::holds_alternative<ListSessionsRequest>(incoming)) {
@@ -257,74 +324,78 @@ public:
         }
         ToolRequest typed = incoming;
         const auto reference = sessionReference(typed);
-        if (!reference) { done(failure("SESSION_NOT_AVAILABLE", "Session is not shared.")); return; }
+        if (!reference) {
+            done(failure("SESSION_NOT_AVAILABLE", "Session is not shared."));
+            return;
+        }
         const auto entry = sessions->find(reference->session.str());
-        if (!entry || !entry->session || !access->canRead(client, *entry)) { done(failure("SESSION_NOT_AVAILABLE", "Session is not shared.")); return; }
-        if (entry->epoch != reference->epoch.str()) { done(failure("STALE_SESSION_EPOCH", "Refresh the session identity.")); return; }
-        // Bind a direct request only after receipt, preserving the same receipt
-        // guard across server queueing and final admission. Never refresh a supplied token.
-        const auto fillInputToken = [&](QString& inputToken) {
-            if (inputToken.isEmpty()) {
-                inputToken = receiptInputToken.isEmpty()
-                    ? signToken(inputState(client, *entry), key)
-                    : receiptInputToken;
-            }
-        };
-        if (auto* interact = std::get_if<InteractTerminalRequest>(&typed))
-            fillInputToken(interact->inputToken);
-        else if (auto* elevation = std::get_if<RequestElevationRequest>(&typed))
-            fillInputToken(elevation->inputToken);
+        if (!entry || !entry->session || !access->canRead(client, *entry)) {
+            done(failure("SESSION_NOT_AVAILABLE", "Session is not shared."));
+            return;
+        }
+        if (entry->epoch != reference->epoch.str()) {
+            done(failure("STALE_SESSION_EPOCH", "Refresh the session identity."));
+            return;
+        }
+
+        bindReceiptInputToken(typed, client, *entry, receiptInputToken);
         watch(entry->session);
         auto* ctrl = entry->session->terminalController();
         const auto* readRequest = std::get_if<ReadContextRequest>(&typed);
         if (readRequest && readRequest->expandToken) {
-            expand(client, *entry, *readRequest, std::move(done)); return;
+            expand(client, *entry, *readRequest, std::move(done));
+            return;
         }
         if (!state.canAdmit(ClientId{client}, SessionId{entry->id})) {
-            done(failure("BUSY", "Observation waiter budget is full.")); return;
+            done(failure("BUSY", "Observation waiter budget is full."));
+            return;
         }
+
         Pending job;
-        job.client = ClientId{client}; job.request = RequestId{request}; job.typed = typed;
-        job.session = *reference; job.grant = ClientAccessVersion{access->version(client)};
+        job.client = ClientId{client};
+        job.request = RequestId{request};
+        job.typed = typed;
+        job.session = *reference;
+        job.grant = ClientAccessVersion{access->version(client)};
         job.interaction = !readRequest;
+
+        std::optional<ObservationCursor> parsedReadCursor;
         if (readRequest && readRequest->sinceToken && !readRequest->sinceToken->isEmpty()) {
-            const auto restored = state.restoreCursor(readCursor(*readRequest->sinceToken, client, legacyCursorKey),
-                job.client, job.session, job.grant, readRequest->includeViewport.value_or(true),
+            parsedReadCursor = readCursor(*readRequest->sinceToken, client, legacyCursorKey);
+            const auto restored = state.restoreCursor(
+                *parsedReadCursor, job.client, job.session, job.grant,
+                readRequest->includeViewport.value_or(true),
                 entry->session->core()->cacheGeneration());
-            if (const auto* error = errorIfAny(restored)) { done(ToolCodec::encodeFailure(*error)); return; }
-        } else if (!readRequest) {
-            QString encoded;
-            if (const auto* interact = std::get_if<InteractTerminalRequest>(&typed))
-                encoded = interact->inputToken;
-            else if (const auto* elevation = std::get_if<RequestElevationRequest>(&typed))
-                encoded = elevation->inputToken;
-            if (inputClaims(encoded).cacheGeneration != entry->session->core()->cacheGeneration()) {
-                done(ToolCodec::encodeFailure(Error{ErrorCode::ControlInvalid})); return;
+            if (const auto* error = errorIfAny(restored)) {
+                done(ToolCodec::encodeFailure(*error));
+                return;
             }
+        } else if (!readRequest
+                   && !validateInteractionGeneration(typed, entry->session->core()->cacheGeneration())) {
+            done(ToolCodec::encodeFailure(Error{ErrorCode::ControlInvalid}));
+            return;
         }
+
         const auto snapshot = baseSnapshot(*entry, includeViewportOf(typed).value_or(true));
-        if (!snapshot) { done(failure("BUSY", SnapshotNotReadyMessage, true, 50)); return; }
-        job.since = snapshot->state.revision; job.event = ctrl->revision();
+        if (!snapshot) {
+            done(failure("BUSY", SnapshotNotReadyMessage, true, 50));
+            return;
+        }
+        job.since = snapshot->state.revision;
+        job.event = ctrl->revision();
         job.cacheGeneration = snapshot->state.cacheGeneration;
-        job.user = ctrl->userGeneration(); job.control = ctrl->controlGeneration();
+        job.user = ctrl->userGeneration();
+        job.control = ctrl->controlGeneration();
+
         if (readRequest) {
-            const auto encoded = readRequest->sinceToken.value_or(QString());
-            job.initial = encoded.isEmpty();
-            if (!job.initial) {
-                const auto restored = state.restoreCursor(readCursor(encoded, client, legacyCursorKey),
-                    job.client, job.session, job.grant, readRequest->includeViewport.value_or(true),
-                    entry->session->core()->cacheGeneration());
-                if (const auto* error = errorIfAny(restored)) { done(ToolCodec::encodeFailure(*error)); return; }
-                const auto& cursor = std::get<ObservationCursor>(restored);
-                job.since = cursor.model;
-                if (!cursor.legacy) job.event = cursor.event;
-                if (cursor.user && cursor.control) {
-                    job.user = *cursor.user;
-                    job.control = *cursor.control;
-                } else if (cursor.legacy || cursor.event != ctrl->revision()) {
-                    // Older cursors cannot identify which control fact changed.
-                    // Return current state once rather than hiding a possible takeover.
-                    job.immediate = ObservationWake::StateChanged;
+            job.initial = !parsedReadCursor.has_value();
+            if (parsedReadCursor) {
+                QJsonObject cursorError;
+                if (!applyRestoredReadCursor(
+                        job, *parsedReadCursor, *readRequest, ctrl,
+                        entry->session->core()->cacheGeneration(), cursorError)) {
+                    done(std::move(cursorError));
+                    return;
                 }
             }
         }
@@ -414,10 +485,12 @@ public:
             }
         }
 
-        const auto initialScreen = job.initial && snapshot->state.historyIncomplete() ? snapshot : nullptr;
+        const auto initialScreen = job.initial && snapshot->state.historyIncomplete()
+            ? snapshot : nullptr;
         beginWait(job, std::move(lease),
             [this, guard, initialScreen, done = std::move(done)](Capabilities::Result<ObservationCompletion> result) {
-                if (!guard) return;
+                if (!guard)
+                    return;
                 const auto* completed = std::get_if<ObservationCompletion>(&result);
                 if (!completed) {
                     done(ToolCodec::encodeFailure(capabilityError(std::get<Capabilities::Rejection>(result))));
@@ -428,20 +501,26 @@ public:
                     return;
                 }
                 const auto current = sessions->find(completed->wait.session.session.str());
-                if (!current || !current->session || current->epoch != completed->wait.session.epoch.str()
+                if (!current || !current->session
+                    || current->epoch != completed->wait.session.epoch.str()
                     || !access->canRead(completed->wait.client.str(), *current)
                     || access->version(completed->wait.client.str()) != completed->wait.grant.value()) {
                     done(failure("SESSION_NOT_AVAILABLE", "The observation connection changed."));
                     return;
                 }
-                const auto base = initialScreen ? initialScreen
+                const auto base = initialScreen
+                    ? initialScreen
                     : baseSnapshot(*current, includeViewportOf(completed->wait.typed).value_or(true));
-                if (!base) done(failure("BUSY", SnapshotNotReadyMessage, true, 50));
-                else done(project(completed->wait, *current, *base, wakeName(completed->wake)));
+                if (!base)
+                    done(failure("BUSY", SnapshotNotReadyMessage, true, 50));
+                else
+                    done(project(completed->wait, *current, *base, wakeName(completed->wake)));
             });
-        if (!guard) return;
+        if (!guard)
+            return;
         ctrl->touch(client);
-        updatePolling(); scheduleFlush();
+        updatePolling();
+        scheduleFlush();
     }
 
     /**
@@ -750,8 +829,144 @@ public:
         updatePolling();
     }
 
+    void buildConfigurationAndIo(const SessionDirectory::Entry& entry,
+                                 SessionTerminalController* ctrl,
+                                 QJsonObject& configuration,
+                                 QJsonObject& ioStatus) const
+    {
+        const auto ending = ctrl->lineEnding();
+        const auto profile = ShellIntegration::profileFor(entry.session->runtimeConfig());
+        configuration = {
+            {"lineEnding", ending == "\r\n" ? "crlf" : ending == "\n" ? "lf" : "cr"},
+            {"remoteEcho", profile ? QJsonValue(profile->remoteEcho) : QJsonValue(QJsonValue::Null)},
+            {"promptConfigured", profile
+                ? QJsonValue((profile->shellIntegration && !profile->allowUnverifiedPrompt)
+                             || !profile->promptPattern.isEmpty())
+                : QJsonValue(QJsonValue::Null)},
+            {"serial", QJsonValue(QJsonValue::Null)}
+        };
+        const auto* serial = qobject_cast<const SerialTransport*>(entry.transport.data());
+        QJsonValue serialIo(QJsonValue::Null);
+        if (serial) {
+            const auto& config = serial->config();
+            const auto parity = config.parity == QSerialPort::NoParity ? "none"
+                : config.parity == QSerialPort::EvenParity ? "even"
+                : config.parity == QSerialPort::OddParity ? "odd"
+                : config.parity == QSerialPort::SpaceParity ? "space" : "mark";
+            const auto flow = config.flowControl == QSerialPort::NoFlowControl ? "none"
+                : config.flowControl == QSerialPort::HardwareControl ? "hardware" : "software";
+            const double stops = config.stopBits == QSerialPort::OneStop ? 1.0
+                : config.stopBits == QSerialPort::TwoStop ? 2.0 : 1.5;
+            configuration.insert("serial", QJsonObject{
+                {"baudRate", config.baudRate},
+                {"dataBits", int(config.dataBits)},
+                {"parity", parity},
+                {"stopBits", stops},
+                {"flowControl", flow}
+            });
+            const auto io = serial->ioStatistics();
+            serialIo = QJsonObject{
+                {"generation", number(io.generation)},
+                {"connected", io.connected},
+                {"receivePendingBytes", double(io.receiveBytes)},
+                {"sendPendingBytes", double(io.queuedWriteBytes + io.inFlightWriteBytes)},
+                {"deliveryPaused", io.deliveryPaused},
+                {"receiveFullEvents", number(io.generationReceiveFullCount)},
+                {"discardedReceiveBytes", number(io.generationDiscardedReceiveBytes)}
+            };
+        }
+        const auto* pump = entry.session->inputPump();
+        const auto pumpStatus = pump
+            ? QJsonValue(QJsonObject{
+                {"pendingBytes", double(pump->statistics().pendingBytes)},
+                {"readPaused", pump->readPaused()},
+                {"overloaded", pump->overloaded()}})
+            : QJsonValue(QJsonValue::Null);
+        ioStatus = {
+            {"sessionGeneration", number(entry.session->statistics().generation)},
+            {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {"pump", pumpStatus},
+            {"serial", serialIo}
+        };
+    }
+
+    QJsonArray collectProjectedLines(const Pending& job,
+                                     const TerminalContextProvider::Snapshot& snapshot,
+                                     bool compact, bool changed,
+                                     bool historyIncomplete,
+                                     bool& viewportIncluded) const
+    {
+        QJsonArray lines;
+        if (!job.initial && changed && !snapshot.state.alternateScreen) {
+            for (const auto& line : snapshot.entries) {
+                if (line.revision > job.since) {
+                    lines.append(QJsonObject{
+                        {"text", QString::fromUtf8(line.text.data(), qsizetype(line.text.size()))},
+                        {"source", "recent_output"}
+                    });
+                }
+            }
+        }
+        const auto viewportOption = includeViewportOf(job.typed);
+        const bool explicitViewport = viewportOption.value_or(false);
+        viewportIncluded = viewportOption.value_or(
+            !compact || job.initial || snapshot.state.alternateScreen || lines.isEmpty());
+        if (viewportIncluded
+            && (!compact || explicitViewport || job.initial || changed || historyIncomplete)) {
+            const auto recent = std::move(lines);
+            lines = {};
+            int row = 0;
+            for (const auto& line : snapshot.state.viewport) {
+                lines.append(QJsonObject{
+                    {"text", QString::fromUtf8(line.text.data(), qsizetype(line.text.size()))},
+                    {"row", row++},
+                    {"source", "viewport"}
+                });
+            }
+            if (!compact) {
+                for (const auto& line : recent)
+                    lines.append(line);
+            }
+        }
+        return lines;
+    }
+
+    void storeCaptureRecord(const Pending& job, const SessionDirectory::Entry& entry,
+                            const TerminalContextProvider::Snapshot& snapshot,
+                            quint64 generation, bool gap, const QJsonArray& lines,
+                            const QString& captureId)
+    {
+        if (lines.isEmpty())
+            return;
+        const auto now = clock.elapsed();
+        observation->captures().sweep(now);
+        CaptureRecord record;
+        record.scope = CaptureScope::Client;
+        record.owner = job.client.str();
+        record.session = entry.id;
+        record.epoch = entry.epoch;
+        record.grantVersion = job.grant.value();
+        record.revision = number(snapshot.state.revision);
+        record.cacheGeneration = generation;
+        record.lines.reserve(lines.size());
+        for (const auto& item : lines) {
+            const auto line = item.toObject();
+            record.lines.append(CaptureLine{
+                line.value("text").toString(),
+                line.value("source").toString(),
+                line.value("row").toInt()
+            });
+        }
+        record.sourceTruncated = gap;
+        record.expires = now + Budget::CaptureLifetime.count();
+        record.created = now;
+        observation->captures().put(captureId, std::move(record));
+    }
+
     QJsonObject project(const Pending& job, const SessionDirectory::Entry& entry,
-                        const TerminalContextProvider::Snapshot& snapshot, const QString& wakeReason) {
+                        const TerminalContextProvider::Snapshot& snapshot,
+                        const QString& wakeReason)
+    {
         const auto generation = entry.session->core()->cacheGeneration();
         if (job.cacheGeneration != generation || snapshot.state.cacheGeneration != generation)
             return failure("CURSOR_STALE", "The terminal cache changed; read a new baseline.");
@@ -760,53 +975,43 @@ public:
             job.interaction ? ProjectionMode::Compact : ProjectionMode::Full)
             == ProjectionMode::Compact;
         const bool changed = job.since != snapshot.state.revision;
+
         QJsonObject data = ctrl->observation(job.client.str());
-        data.insert("sessionId", entry.id); data.insert("epoch", entry.epoch);
-        data.insert("observationId", newId()); data.insert("modelRevision", number(snapshot.state.revision));
-        data.insert("eventRevision", number(ctrl->revision())); data.insert("sessionState", SessionDirectory::stateName(entry.state));
-        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(snapshot.capturedAt.time_since_epoch()).count();
+        data.insert("sessionId", entry.id);
+        data.insert("epoch", entry.epoch);
+        data.insert("observationId", newId());
+        data.insert("modelRevision", number(snapshot.state.revision));
+        data.insert("eventRevision", number(ctrl->revision()));
+        data.insert("sessionState", SessionDirectory::stateName(entry.state));
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            snapshot.capturedAt.time_since_epoch()).count();
         data.insert("capturedAt", QDateTime::fromMSecsSinceEpoch(ms, QTimeZone::UTC).toString(Qt::ISODateWithMs));
-        data.insert("screenSize", QJsonObject{{"columns", snapshot.state.columns}, {"rows", snapshot.state.rows}});
-        const auto ending = ctrl->lineEnding();
-        const auto profile = ShellIntegration::profileFor(entry.session->runtimeConfig());
-        QJsonObject configuration{{"lineEnding", ending == "\r\n" ? "crlf" : ending == "\n" ? "lf" : "cr"},
-            {"remoteEcho", profile ? QJsonValue(profile->remoteEcho) : QJsonValue(QJsonValue::Null)},
-            {"promptConfigured", profile ? QJsonValue((profile->shellIntegration && !profile->allowUnverifiedPrompt)
-                                                       || !profile->promptPattern.isEmpty())
-                                         : QJsonValue(QJsonValue::Null)},
-            {"serial", QJsonValue(QJsonValue::Null)}};
-        const auto* serial = qobject_cast<const SerialTransport*>(entry.transport.data());
-        QJsonValue serialIo(QJsonValue::Null);
-        if (serial) {
-            const auto& config = serial->config();
-            const auto parity = config.parity == QSerialPort::NoParity ? "none" : config.parity == QSerialPort::EvenParity ? "even"
-                : config.parity == QSerialPort::OddParity ? "odd" : config.parity == QSerialPort::SpaceParity ? "space" : "mark";
-            const auto flow = config.flowControl == QSerialPort::NoFlowControl ? "none"
-                : config.flowControl == QSerialPort::HardwareControl ? "hardware" : "software";
-            const double stops = config.stopBits == QSerialPort::OneStop ? 1.0 : config.stopBits == QSerialPort::TwoStop ? 2.0 : 1.5;
-            configuration.insert("serial", QJsonObject{{"baudRate", config.baudRate}, {"dataBits", int(config.dataBits)},
-                {"parity", parity}, {"stopBits", stops}, {"flowControl", flow}});
-            const auto io = serial->ioStatistics();
-            serialIo = QJsonObject{{"generation", number(io.generation)}, {"connected", io.connected},
-                {"receivePendingBytes", double(io.receiveBytes)}, {"sendPendingBytes", double(io.queuedWriteBytes + io.inFlightWriteBytes)},
-                {"deliveryPaused", io.deliveryPaused}, {"receiveFullEvents", number(io.generationReceiveFullCount)},
-                {"discardedReceiveBytes", number(io.generationDiscardedReceiveBytes)}};
-        }
-        const auto* pump = entry.session->inputPump();
-        const auto pumpStatus = pump ? QJsonValue(QJsonObject{{"pendingBytes", double(pump->statistics().pendingBytes)},
-            {"readPaused", pump->readPaused()}, {"overloaded", pump->overloaded()}}) : QJsonValue(QJsonValue::Null);
+        data.insert("screenSize", QJsonObject{
+            {"columns", snapshot.state.columns},
+            {"rows", snapshot.state.rows}
+        });
+
+        QJsonObject configuration;
+        QJsonObject ioStatus;
+        buildConfigurationAndIo(entry, ctrl, configuration, ioStatus);
         data.insert("terminalConfiguration", configuration);
-        data.insert("ioStatus", QJsonObject{{"sessionGeneration", number(entry.session->statistics().generation)},
-            {"sampledAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
-            {"pump", pumpStatus}, {"serial", serialIo}});
-        data.insert("wakeReason", wakeReason); data.insert("outputChanged", changed); data.insert("screenChanged", changed);
+        data.insert("ioStatus", ioStatus);
+        data.insert("wakeReason", wakeReason);
+        data.insert("outputChanged", changed);
+        data.insert("screenChanged", changed);
         data.insert("alternateScreen", snapshot.state.alternateScreen);
-        data.insert("cursor", QJsonObject{{"row", snapshot.state.cursor.position.row}, {"column", snapshot.state.cursor.position.col}});
+        data.insert("cursor", QJsonObject{
+            {"row", snapshot.state.cursor.position.row},
+            {"column", snapshot.state.cursor.position.col}
+        });
         data.insert("operation", job.interaction ? QJsonValue(ctrl->operation()) : QJsonValue(QJsonValue::Undefined));
-        QJsonObject cursor{{"k", "r"}, {"c", job.client.str()}, {"s", entry.id}, {"e", entry.epoch},
-            {"generation", number(generation)},
-            {"g", number(job.grant.value())}, {"r", number(snapshot.state.revision)}, {"v", number(ctrl->revision())},
-            {"u", number(ctrl->userGeneration())}, {"t", number(ctrl->controlGeneration())}};
+
+        QJsonObject cursor{
+            {"k", "r"}, {"c", job.client.str()}, {"s", entry.id}, {"e", entry.epoch},
+            {"generation", number(generation)}, {"g", number(job.grant.value())},
+            {"r", number(snapshot.state.revision)}, {"v", number(ctrl->revision())},
+            {"u", number(ctrl->userGeneration())}, {"t", number(ctrl->controlGeneration())}
+        };
         data.insert("nextToken", signToken(cursor, key));
         const bool historyIncomplete = snapshot.state.historyIncomplete();
         if (const auto status = recentOutputStatus(snapshot.state.historyStatus)) {
@@ -815,60 +1020,33 @@ public:
         }
         if (snapshot.state.viewportPrefixMissing)
             data.insert("viewportPrefixMissing", true);
-        const bool canInput = capabilities(job.client.str(), entry.id).value("availability").toObject().value("inputAvailable").toBool();
-        if (canInput) data.insert("inputToken", signToken(inputState(job.client.str(), entry), key));
+
+        const bool canInput = capabilities(job.client.str(), entry.id)
+            .value("availability").toObject().value("inputAvailable").toBool();
+        if (canInput)
+            data.insert("inputToken", signToken(inputState(job.client.str(), entry), key));
         auto readiness = data.value("inputReadiness").toObject();
         readiness.insert("canInteract", canInput && readiness.value("canInteract").toBool());
         readiness.insert("canSubmitCommand", canInput && readiness.value("canSubmitCommand").toBool());
         data.insert("inputReadiness", readiness);
-        QJsonArray lines;
-        if (!job.initial && changed && !snapshot.state.alternateScreen) {
-            for (const auto& line : snapshot.entries) if (line.revision > job.since)
-                lines.append(QJsonObject{{"text", QString::fromUtf8(line.text.data(), qsizetype(line.text.size()))}, {"source", "recent_output"}});
-        }
-        const auto viewportOption = includeViewportOf(job.typed);
-        const bool explicitViewport = viewportOption.value_or(false);
-        const bool viewport = viewportOption.value_or(
-            !compact || job.initial || snapshot.state.alternateScreen || lines.isEmpty());
-        if (viewport && (!compact || explicitViewport || job.initial || changed || historyIncomplete)) {
-            const auto recent = std::move(lines);
-            lines = {}; int row = 0;
-            for (const auto& line : snapshot.state.viewport) {
-                lines.append(QJsonObject{{"text", QString::fromUtf8(line.text.data(), qsizetype(line.text.size()))}, {"row", row++}, {"source", "viewport"}});
-            }
-            if (!compact) for (const auto& line : recent) lines.append(line);
-        }
-        const bool gap = snapshot.state.truncated || (!job.initial && snapshot.cacheFloor > 0 && job.since <= snapshot.cacheFloor)
-            || job.since > snapshot.state.revision || job.since < snapshot.resetRevision;
-        data.insert("sourceGap", gap); data.insert("sourceTruncated", snapshot.state.truncated);
+
+        bool viewport = false;
+        const QJsonArray lines = collectProjectedLines(
+            job, snapshot, compact, changed, historyIncomplete, viewport);
+        const bool gap = snapshot.state.truncated
+            || (!job.initial && snapshot.cacheFloor > 0 && job.since <= snapshot.cacheFloor)
+            || job.since > snapshot.state.revision
+            || job.since < snapshot.resetRevision;
+        data.insert("sourceGap", gap);
+        data.insert("sourceTruncated", snapshot.state.truncated);
         data.insert("resetRequired", gap);
         data.insert("viewportPartial", viewport && (compact || snapshot.state.viewportTruncated));
+
         const QString captureId = newId();
-        if (!lines.isEmpty()) {
-            const auto now = clock.elapsed();
-            observation->captures().sweep(now);
-            CaptureRecord record;
-            record.scope = CaptureScope::Client;
-            record.owner = job.client.str();
-            record.session = entry.id;
-            record.epoch = entry.epoch;
-            record.grantVersion = job.grant.value();
-            record.revision = number(snapshot.state.revision);
-            record.cacheGeneration = generation;
-            record.lines.reserve(lines.size());
-            for (const auto& item : lines) {
-                const auto line = item.toObject();
-                record.lines.append(CaptureLine{line.value("text").toString(),
-                    line.value("source").toString(), line.value("row").toInt()});
-            }
-            record.sourceTruncated = gap;
-            record.expires = now + Budget::CaptureLifetime.count();
-            record.created = now;
-            observation->captures().put(captureId, std::move(record));
-        }
+        storeCaptureRecord(job, entry, snapshot, generation, gap, lines, captureId);
         data.insert("captureId", captureId);
         return fit(data, lines, compact, maxBytesOf(job.typed), maxLinesOf(job.typed),
-            captureId, job.client.str(), entry, generation, false);
+                   captureId, job.client.str(), entry, generation, false);
     }
     QJsonObject fit(QJsonObject data, const QJsonArray& all, bool compact,
                    std::optional<int> maxBytes, std::optional<int> maxLinesOption,

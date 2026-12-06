@@ -342,6 +342,37 @@ private:
     [[nodiscard]] bool isRowContinuation(int documentRow) const;
     uint32_t documentCellCodepoint(int documentRow, int col) const;
 
+    // ── 帧内阶段辅助（由 render() 顺序调用）──────────────────────
+    struct GlyphDrainResult
+    {
+        bool glyphsReady{false};
+        bool atlasInvalidated{false};
+        bool hadReadyBitmaps{false};
+    };
+    struct FramePlan
+    {
+        QVector<NovaTerm::DirtyRegion> pendingDirtyRegions;
+        bool fullFramePending{false};
+        bool overlayPending{false};
+        bool contentPending{false};
+        int pendingLiveScrollRows{0};
+        quint64 requestedContentRevision{0};
+        int rows{0};
+        int columns{0};
+    };
+
+    GlyphDrainResult drainReadyGlyphBitmaps();
+    FramePlan consumePendingFrameRequests(bool atlasInvalidated);
+    void prepareFrameDirtyState(FramePlan& plan, bool glyphsReady);
+    NovaTerm::RendererSnapshot acquireConsistentSnapshot(FramePlan& plan);
+    bool buildFrameCommands(FramePlan& plan, NovaTerm::RendererSnapshot& screen);
+    void submitGpuPass(QRhiCommandBuffer* cb, const QSize& pixelSize,
+                       const FramePlan& plan, bool bufferReallocated);
+    void finalizeFrameStatistics(const FramePlan& plan,
+                                 const NovaTerm::RendererSnapshot& screen,
+                                 bool hadReadyBitmaps,
+                                 quint64 elapsedNanoseconds);
+
     bool rebuildCommandRows(const NovaTerm::RendererSnapshot& screen,
                             const std::vector<bool>& dirtyRows,
                             QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,

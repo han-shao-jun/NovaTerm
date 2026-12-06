@@ -59,6 +59,10 @@ private:
 
     std::shared_ptr<NovaTerm::HistoryCompressionService> _historyRuntime;
     void initWindow();
+    void initTitleBar();
+    void setupDocks();
+    void connectSessionAndPanelSignals();
+    void restoreInitialDockLayout();
     void retranslateUi();
     /** @brief 将 SFTP 会话文案合并到停靠面板标题。 */
     void updateSftpDockTitle();
@@ -158,6 +162,8 @@ private:
                           const std::optional<RuntimeConfig>& initialConfig,
                           const QByteArray& secret,
                           TerminalView* editingTerminal = nullptr);
+    void applySessionDialogResult(const std::optional<SessionId>& editingSessionId,
+                                  TerminalView* editingTerminal);
 
     // ── 设置（模态 ElaDialog，内嵌现有 SettingsPage）──
     void showSettingsDialog();

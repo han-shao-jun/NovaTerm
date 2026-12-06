@@ -573,6 +573,91 @@ private:
             }
         }
     }
+    enum class HeaderParseState { Incomplete, Ready, Rejected };
+
+    HeaderParseState parseRequestHeaders(const std::shared_ptr<Peer> &peer)
+    {
+        const auto end = peer->socket->raw.indexOf("\r\n\r\n");
+        if (end < 0) {
+            if (peer->rawBytes > HeaderLimit) {
+                reject(peer, 431);
+                return HeaderParseState::Rejected;
+            }
+            return HeaderParseState::Incomplete;
+        }
+        peer->headerEnd = end + 4;
+        if (peer->headerEnd > HeaderLimit) {
+            reject(peer, 431);
+            return HeaderParseState::Rejected;
+        }
+        const auto prefix = peer->socket->raw.left(peer->headerEnd);
+        const int error = validatePrefix(prefix, peer->socket->localAddress(),
+                                         peer->socket->localPort());
+        if (error) {
+            reject(peer, error);
+            return HeaderParseState::Rejected;
+        }
+        const auto fields = prefix.split('\n');
+        qsizetype offset = fields.first().size() + 1;
+        for (qsizetype i = 1; i < fields.size(); ++i) {
+            const auto &field = fields.at(i);
+            const auto lower = field.toLower();
+            if (lower.startsWith("transfer-encoding:"))
+                peer->chunked = true;
+            if (lower.startsWith("content-length:")) {
+                quint64 length = 0;
+                decimal(field.mid(field.indexOf(':') + 1).trimmed(), length);
+                peer->contentLength = qint64(length);
+            }
+            if (lower.startsWith("expect:")) {
+                peer->expectationOffset = offset;
+                peer->expectationLength = field.size() + 1;
+                peer->expectation = field.mid(field.indexOf(':') + 1).trimmed();
+            }
+            offset += field.size() + 1;
+        }
+        peer->headersDone = true;
+        peer->scan = peer->headerEnd;
+        // Host/Origin、长度与 framing 全部核验后才准许发送正文。
+        // 每条连接最多写一次固定大小的临时响应；正文仍由 guard 有界暂存。
+        if (!peer->expectation.isEmpty() && (peer->chunked || peer->contentLength > 0))
+            peer->socket->write("HTTP/1.1 100 Continue\r\n\r\n");
+        return HeaderParseState::Ready;
+    }
+
+    bool checkRequestFraming(const std::shared_ptr<Peer> &peer, bool &complete)
+    {
+        if (peer->chunked) {
+            const int error = chunkGuard(peer);
+            if (error) {
+                reject(peer, error);
+                return false;
+            }
+            complete = peer->chunkState == Peer::ChunkState::Done;
+            return true;
+        }
+        const auto length = peer->headerEnd + peer->contentLength;
+        if (peer->rawBytes > length) {
+            reject(peer, 400);
+            return false;
+        }
+        complete = peer->rawBytes == length;
+        return true;
+    }
+
+    void handOverCompletedRequest(const std::shared_ptr<Peer> &peer)
+    {
+        // Qt 6.8 会自行处理 Expect；回放时移除已履行的头，防止重复 100。
+        // rawBytes/chargedRaw 保留原始字节额度，三份预算继续覆盖解析副本。
+        if (peer->expectationLength)
+            peer->socket->raw.remove(peer->expectationOffset, peer->expectationLength);
+        peer->handedOver = true;
+        peer->socket->replay = true;
+        _server->handOver(peer->socket);
+        // Qt handler 已通过公共 newConnection 注册，此次通知解析完整输入。
+        QMetaObject::invokeMethod(peer->socket, "readyRead", Qt::QueuedConnection);
+    }
+
     void guard(const std::shared_ptr<Peer> &peer)
     {
         if (!peer->socket || peer->rejected)
@@ -619,78 +704,17 @@ private:
                 return;
             }
             if (!peer->headersDone) {
-                const auto end = peer->socket->raw.indexOf("\r\n\r\n");
-                if (end < 0) {
-                    if (peer->rawBytes > HeaderLimit) {
-                        reject(peer, 431);
-                        return;
-                    }
+                const auto state = parseRequestHeaders(peer);
+                if (state == HeaderParseState::Rejected)
+                    return;
+                if (state == HeaderParseState::Incomplete)
                     continue;
-                }
-                peer->headerEnd = end + 4;
-                if (peer->headerEnd > HeaderLimit) {
-                    reject(peer, 431);
-                    return;
-                }
-                const auto prefix = peer->socket->raw.left(peer->headerEnd);
-                const int error = validatePrefix(prefix, peer->socket->localAddress(),
-                                                 peer->socket->localPort());
-                if (error) {
-                    reject(peer, error);
-                    return;
-                }
-                const auto fields = prefix.split('\n');
-                qsizetype offset = fields.first().size() + 1;
-                for (qsizetype i = 1; i < fields.size(); ++i) {
-                    const auto &field = fields.at(i);
-                    const auto lower = field.toLower();
-                    if (lower.startsWith("transfer-encoding:"))
-                        peer->chunked = true;
-                    if (lower.startsWith("content-length:")) {
-                        quint64 length = 0;
-                        decimal(field.mid(field.indexOf(':') + 1).trimmed(), length);
-                        peer->contentLength = qint64(length);
-                    }
-                    if (lower.startsWith("expect:")) {
-                        peer->expectationOffset = offset;
-                        peer->expectationLength = field.size() + 1;
-                        peer->expectation = field.mid(field.indexOf(':') + 1).trimmed();
-                    }
-                    offset += field.size() + 1;
-                }
-                peer->headersDone = true;
-                peer->scan = peer->headerEnd;
-                // Host/Origin、长度与 framing 全部核验后才准许发送正文。
-                // 每条连接最多写一次固定大小的临时响应；正文仍由 guard 有界暂存。
-                if (!peer->expectation.isEmpty() && (peer->chunked || peer->contentLength > 0))
-                    peer->socket->write("HTTP/1.1 100 Continue\r\n\r\n");
             }
             bool complete = false;
-            if (peer->chunked) {
-                const int error = chunkGuard(peer);
-                if (error) {
-                    reject(peer, error);
-                    return;
-                }
-                complete = peer->chunkState == Peer::ChunkState::Done;
-            } else {
-                const auto length = peer->headerEnd + peer->contentLength;
-                if (peer->rawBytes > length) {
-                    reject(peer, 400);
-                    return;
-                }
-                complete = peer->rawBytes == length;
-            }
+            if (!checkRequestFraming(peer, complete))
+                return;
             if (complete) {
-                // Qt 6.8 会自行处理 Expect；回放时移除已履行的头，防止重复 100。
-                // rawBytes/chargedRaw 保留原始字节额度，三份预算继续覆盖解析副本。
-                if (peer->expectationLength)
-                    peer->socket->raw.remove(peer->expectationOffset, peer->expectationLength);
-                peer->handedOver = true;
-                peer->socket->replay = true;
-                _server->handOver(peer->socket);
-                // Qt handler 已通过公共 newConnection 注册，此次通知解析完整输入。
-                QMetaObject::invokeMethod(peer->socket, "readyRead", Qt::QueuedConnection);
+                handOverCompletedRequest(peer);
                 return;
             }
         }

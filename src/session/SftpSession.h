@@ -136,6 +136,48 @@ private:
                             SshConfig config,
                             QString expectedHostKeyFingerprint,
                             QString trustedKnownHostsPath, quint64 generation);
+    /** @brief 分发单条工作线程命令；返回 false 表示连接已中断须结束工作循环。 */
+    static bool dispatchWorkerCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeListCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeUploadFileCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeUploadDirectoryCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeDownloadFileCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeDownloadDirectoryCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    /** @brief 执行受授权上传/下载；返回 true 表示底层连接已被中断，外层应退出循环。 */
+    static bool executeAuthorizedTransferCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeDeleteRemoteDirectoryCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeCreateRemoteFileCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
+    static void executeSimpleRemoteCommand(
+        sftp_session_struct* sftp, ssh_session_struct* session,
+        const std::shared_ptr<WorkerControl>& control, quint64 generation,
+        const Command& command);
     static void postNotification(const std::shared_ptr<WorkerControl>& control,
                                  quint64 generation,
                                  std::function<void(SftpSession&)> callback);

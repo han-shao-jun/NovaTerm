@@ -567,7 +567,7 @@ Windows 驱动 RX 初始化与容量核验仍在 I/O 线程的每次打开中执
 | Search Worker | `nvterm-search` | `SearchEngine.cpp`（`Impl::run`） |
 | Reflow Worker | `nvterm-reflow` | `LineLayout.cpp`（`ReflowEngine::Impl::run`） |
 | Glyph Rasterization Worker | `nvterm-glyph` | `GlyphRasterizer.cpp`（`AsyncGlyphRasterizer::run`） |
-| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain`，仅持 `shared_ptr<WorkerState>` 与连接代际，超时放弃不触发 UAF 或提前 `ssh_finalize()`） |
+| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain` → `WorkerLoop`：建连/主机密钥/认证/事件循环分阶段，统一 `teardown()` 释放 libssh 资源；仅持 `shared_ptr<WorkerState>` 与连接代际，超时放弃不触发 UAF 或提前 `ssh_finalize()`） |
 | 串口 I/O Worker | `nvterm-serial` | `SerialTransport.cpp`（`SerialIoThread::run`） |
 | SFTP 会话 Worker | `nvterm-sftp` | `SftpSession.cpp`（`workerMain`） |
 | ConPTY 生命周期线程 | `nvterm-conpty` | `ConPtySession.cpp`（`start`，运行在 `LocalShellTransport` 建的生命周期线程上） |
@@ -584,7 +584,8 @@ Windows release 构建下不可用，因此 QThread 站点也在 worker 入口�
 | ScreenBuffer | Parser Worker | Renderer、测试 | Snapshot |
 | Scrollback active chunk | Parser Worker | 无直接共享 | seal 后发布 |
 | Scrollback sealed chunks | 无写入者 | Renderer、Search | 引用计数只读快照 |
-| Cursor/Properties | Parser Worker | UI、Renderer | 批次事件/Snapshot |
+| Cursor | Parser Worker | UI、Renderer | Snapshot；`cursorState()` 等读取 64 位打包原子字（行/列/形态/可见/闪烁同一次发布，不取 modelMutex） |
+| Properties | Parser Worker | UI、Renderer | 批次事件/Snapshot |
 | RenderCommandBuffer | GUI/Render 侧 | QRhi 提交 | Renderer 内部 |
 | Selection | View/Renderer | Renderer | Overlay |
 | Profile | ProfileManager | Session factory、UI | 不可变解析结果 |

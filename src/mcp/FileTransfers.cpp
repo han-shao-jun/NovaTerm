@@ -1,6 +1,7 @@
 #include "FileTransfers.h"
 #include "contracts/Budget.h"
 #include "contracts/FileTransferPaths.h"
+#include "transport/SshTransport.h"
 #include <QScopedValueRollback>
 #include <QUuid>
 
@@ -27,9 +28,9 @@ struct FileTransfers::Record {
     qint64 startedAt{0}, finishedAt{0};
     bool active{true}, published{false};
 };
-FileTransfers::FileTransfers(AccessStore& access, SessionDirectory& sessions, FileResourceAdapter& resources,
+FileTransfers::FileTransfers(AccessStore& access, SessionDirectory& sessions,
     QString instance, QObject* parent, Start start, Now now)
-    : QObject(parent), _access(access), _sessions(sessions), _resources(resources),
+    : QObject(parent), _access(access), _sessions(sessions),
       _instance(std::move(instance)), _start(std::move(start)), _now(std::move(now))
 {
     _clock.start();
@@ -40,6 +41,28 @@ FileTransfers::FileTransfers(AccessStore& access, SessionDirectory& sessions, Fi
     connect(&_sessions, &SessionDirectory::invalidated, this, [this](const QString&) { check(); });
 }
 FileTransfers::~FileTransfers() { stop(); }
+std::optional<SessionBinding> FileTransfers::liveBinding(
+    SessionDirectory& sessions, const QString& id)
+{
+    const auto entry = sessions.find(id);
+    if (!entry || !entry->session || entry->kind != TransportKind::Ssh
+        || entry->state != SessionState::Running || entry->session->state() != SessionState::Running
+        || entry->session->transport() != entry->transport
+        || entry->session->statistics().generation != entry->generation
+        || entry->targetFingerprint.isEmpty()) {
+        return std::nullopt;
+    }
+    const auto* ssh = qobject_cast<SshTransport*>(entry->transport.data());
+    if (!ssh || !ssh->isConnected() || ssh->hasPendingDisconnect()
+        || ssh->serverHostKeyFingerprint().isEmpty()
+        || ssh->property("novatermHostKeyDecisionPending").toBool()) {
+        return std::nullopt;
+    }
+    return SessionBinding{
+        SessionId{entry->id}, AttachmentId{entry->attachmentId},
+        Epoch{entry->epoch}, Generation{entry->generation}, entry->targetFingerprint
+    };
+}
 qint64 FileTransfers::now() const { return _now ? _now() : _clock.elapsed(); }
 Result<FileTransfers::Authority> FileTransfers::authorize(const QString& client, quint64 identity,
     const StartFileUploadRequest& request)
@@ -49,7 +72,7 @@ Result<FileTransfers::Authority> FileTransfers::authorize(const QString& client,
     const auto local = splitTransferPath(request.localPath, false);
     const auto remote = splitTransferPath(request.remotePath, true);
     if (!local || !remote) return Error{ErrorCode::InvalidArgument};
-    const auto binding = _resources.liveBinding(request.reference.session.str());
+    const auto binding = liveBinding(_sessions, request.reference.session.str());
     if (!binding || binding->epoch != request.reference.epoch) return accessDenied();
     const auto entry = _sessions.find(request.reference.session.str());
     if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()

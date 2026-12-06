@@ -12,8 +12,6 @@ namespace NovaTerm::Resources { class ResourceSharingService; }
 
 namespace NovaTerm::Mcp {
 class HistoryCapabilityAdapter;
-class FileResourceAdapter;
-class SerialFileTargetAdapter;
 class Service final : public QObject
 {
     Q_OBJECT
@@ -25,8 +23,6 @@ public:
     ~Service() override;
     [[nodiscard]] AccessStore& access();
     [[nodiscard]] SessionDirectory& directory();
-    [[nodiscard]] FileResourceAdapter& fileResources();
-    [[nodiscard]] SerialFileTargetAdapter& serialFileTargets();
     void setFileUploadStarter(FileTransfers::Start);
     bool clearUploadMemory();
     [[nodiscard]] HistoryCapabilityAdapter& history();

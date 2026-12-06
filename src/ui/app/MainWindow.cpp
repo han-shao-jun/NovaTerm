@@ -7,7 +7,6 @@
  * 刷新动作提示 —— 与子面板/页面一致，不依赖顶层窗口的 LanguageChange 事件。
  */
 #include "MainWindow.h"
-#include "mcp/FileResourceAdapter.h"
 #include <utility>
 #include "ElaCheckBox.h"
 #include "ElaDialog.h"
@@ -25,6 +24,7 @@
 #include "ui/pages/SettingsPage.h"
 #include "ui/pages/SessionPage.h"
 #include "ui/pages/AboutPage.h"
+#include "ui/widgets/DraggableDockWidget.h"
 #include "ui/widgets/MessagePrompts.h"
 #include "ui/widgets/SessionPanel.h"
 #include "ui/widgets/SftpPanel.h"
@@ -144,7 +144,8 @@ private:
             fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
             return;
         }
-        const auto current = _owner->fileResources().liveBinding(_expected.session.str());
+        const auto current = NovaTerm::Mcp::FileTransfers::liveBinding(
+            _owner->directory(), _expected.session.str());
         if (!current || !NovaTerm::Mcp::sameTransferBinding(*current, _expected)) {
             fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
             return;
@@ -203,650 +204,6 @@ private:
     QList<QMetaObject::Connection> _connections;
     bool _started{false};
     bool _settled{false};
-};
-
-class DockResizeHighlight final : public QWidget
-{
-public:
-    explicit DockResizeHighlight(QWidget* parent)
-        : QWidget(parent)
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_NoSystemBackground);
-        setFocusPolicy(Qt::NoFocus);
-        hide();
-    }
-
-protected:
-    void paintEvent(QPaintEvent* event) override
-    {
-        Q_UNUSED(event);
-
-        QPainter painter(this);
-        painter.fillRect(
-            rect(), ElaThemeColor(eTheme->getThemeMode(), PrimaryNormal));
-    }
-};
-
-class DockDropOverlay final : public QWidget
-{
-public:
-    explicit DockDropOverlay(QWidget* parent)
-        : QWidget(parent)
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-        setAttribute(Qt::WA_NoSystemBackground);
-        setFocusPolicy(Qt::NoFocus);
-        hide();
-    }
-
-    void begin(Qt::DockWidgetAreas allowedAreas)
-    {
-        _allowedAreas = allowedAreas;
-        _activeArea = Qt::NoDockWidgetArea;
-        syncGeometry();
-        show();
-        raise();
-        update();
-    }
-
-    void updateTarget(const QPoint& globalPosition)
-    {
-        syncGeometry();
-        raise();
-
-        // 将主窗口四条边划为停靠命中区。左右区域优先，避免鼠标位于
-        // 窗口角落时同时命中横向和纵向区域而产生抖动。
-        Qt::DockWidgetArea area = Qt::NoDockWidgetArea;
-        const QPoint position = mapFromGlobal(globalPosition);
-        if (rect().contains(position)) {
-            if (_allowedAreas.testFlag(Qt::LeftDockWidgetArea)
-                && leftTargetRect().contains(position)) {
-                area = Qt::LeftDockWidgetArea;
-            } else if (_allowedAreas.testFlag(Qt::RightDockWidgetArea)
-                       && rightTargetRect().contains(position)) {
-                area = Qt::RightDockWidgetArea;
-            } else if (_allowedAreas.testFlag(Qt::TopDockWidgetArea)
-                       && topTargetRect().contains(position)) {
-                area = Qt::TopDockWidgetArea;
-            } else if (_allowedAreas.testFlag(Qt::BottomDockWidgetArea)
-                       && bottomTargetRect().contains(position)) {
-                area = Qt::BottomDockWidgetArea;
-            }
-        }
-
-        if (_activeArea == area)
-            return;
-
-        _activeArea = area;
-        update();
-    }
-
-    void finish()
-    {
-        _activeArea = Qt::NoDockWidgetArea;
-        hide();
-    }
-
-    [[nodiscard]] Qt::DockWidgetArea activeArea() const noexcept
-    {
-        return _activeArea;
-    }
-
-protected:
-    void paintEvent(QPaintEvent* event) override
-    {
-        Q_UNUSED(event);
-
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.fillRect(rect(), QColor(0, 0, 0, 42));
-
-        QColor accent = palette().color(QPalette::Highlight);
-        if (!accent.isValid())
-            accent = QColor(0, 120, 212);
-
-        if (_allowedAreas.testFlag(Qt::LeftDockWidgetArea))
-            paintTarget(painter, leftTargetRect(), Qt::LeftDockWidgetArea,
-                        accent);
-        if (_allowedAreas.testFlag(Qt::RightDockWidgetArea))
-            paintTarget(painter, rightTargetRect(), Qt::RightDockWidgetArea,
-                        accent);
-        if (_allowedAreas.testFlag(Qt::TopDockWidgetArea))
-            paintTarget(painter, topTargetRect(), Qt::TopDockWidgetArea,
-                        accent);
-        if (_allowedAreas.testFlag(Qt::BottomDockWidgetArea))
-            paintTarget(painter, bottomTargetRect(), Qt::BottomDockWidgetArea,
-                        accent);
-    }
-
-private:
-    [[nodiscard]] int targetWidth() const noexcept
-    {
-        constexpr int minimumTargetWidth = 96;
-        constexpr int maximumTargetWidth = 360;
-        return std::clamp(width() / 4, minimumTargetWidth,
-                          maximumTargetWidth);
-    }
-
-    [[nodiscard]] QRect leftTargetRect() const noexcept
-    {
-        return QRect(0, 0, targetWidth(), height());
-    }
-
-    [[nodiscard]] QRect rightTargetRect() const noexcept
-    {
-        const int zoneWidth = targetWidth();
-        return QRect(width() - zoneWidth, 0, zoneWidth, height());
-    }
-
-    [[nodiscard]] int targetHeight() const noexcept
-    {
-        // 上下停靠提示随窗口高度缩放，同时限制尺寸，避免过小难以命中
-        // 或过大遮挡中央终端内容。
-        constexpr int minimumTargetHeight = 72;
-        constexpr int maximumTargetHeight = 240;
-        return std::clamp(height() / 4, minimumTargetHeight,
-                          maximumTargetHeight);
-    }
-
-    [[nodiscard]] QRect topTargetRect() const noexcept
-    {
-        return QRect(0, 0, width(), targetHeight());
-    }
-
-    [[nodiscard]] QRect bottomTargetRect() const noexcept
-    {
-        const int zoneHeight = targetHeight();
-        return QRect(0, height() - zoneHeight, width(), zoneHeight);
-    }
-
-    void syncGeometry()
-    {
-        if (const QWidget* const host = parentWidget())
-            setGeometry(host->contentsRect());
-    }
-
-    void paintTarget(QPainter& painter, const QRect& target,
-                     Qt::DockWidgetArea area, const QColor& accent)
-    {
-        const bool active = _activeArea == area;
-        QColor fill = accent;
-        fill.setAlpha(active ? 92 : 34);
-        painter.fillRect(target, fill);
-
-        QColor outline = accent;
-        outline.setAlpha(active ? 230 : 105);
-        painter.setPen(QPen(outline, active ? 2.0 : 1.0));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRect(target.adjusted(1, 1, -1, -1));
-
-        const QPoint center = target.center();
-        constexpr int arrowHalfHeight = 12;
-        constexpr int arrowWidth = 8;
-        QPolygon chevron;
-        if (area == Qt::LeftDockWidgetArea
-            || area == Qt::RightDockWidgetArea) {
-            const int direction = area == Qt::LeftDockWidgetArea ? -1 : 1;
-            chevron = QPolygon({
-                QPoint(center.x() - direction * arrowWidth,
-                       center.y() - arrowHalfHeight),
-                center,
-                QPoint(center.x() - direction * arrowWidth,
-                       center.y() + arrowHalfHeight)});
-        } else {
-            const int direction = area == Qt::TopDockWidgetArea ? -1 : 1;
-            chevron = QPolygon({
-                QPoint(center.x() - arrowHalfHeight,
-                       center.y() - direction * arrowWidth),
-                center,
-                QPoint(center.x() + arrowHalfHeight,
-                       center.y() - direction * arrowWidth)});
-        }
-        painter.setPen(QPen(outline, active ? 3.0 : 2.0,
-                            Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.drawPolyline(chevron);
-    }
-
-    Qt::DockWidgetAreas _allowedAreas{Qt::NoDockWidgetArea};
-    Qt::DockWidgetArea _activeArea{Qt::NoDockWidgetArea};
-};
-
-class DraggableDockWidget final : public QDockWidget
-{
-public:
-    explicit DraggableDockWidget(const QString& title, QWidget* parent = nullptr)
-        : QDockWidget(title, parent),
-          _dropOverlay(new DockDropOverlay(parent)),
-          _dockHost(qobject_cast<QMainWindow*>(parent))
-    {
-        _titleBar = new QWidget(this);
-        _titleBar->setCursor(Qt::SizeAllCursor);
-        _titleBar->setFocusPolicy(Qt::NoFocus);
-        _titleBar->setMouseTracking(true);
-        _titleBar->setMinimumHeight(
-            style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, this));
-        _titleBar->installEventFilter(this);
-
-        auto* titleLayout = new QHBoxLayout(_titleBar);
-        titleLayout->setContentsMargins(4, 0, 8, 0);
-        titleLayout->setSpacing(4);
-
-        _titleDragHandle = new ElaIconButton(
-            ElaIconType::GripVertical, 12, 16, 16, _titleBar);
-        _titleDragHandle->setAttribute(Qt::WA_TransparentForMouseEvents);
-        _titleDragHandle->setFocusPolicy(Qt::NoFocus);
-        _titleDragHandle->setOpacity(0.65);
-        _titleDragHandle->setAccessibleName(title);
-        titleLayout->addWidget(_titleDragHandle, 0, Qt::AlignVCenter);
-
-        // 标题用 ElaText：QLabel 靠祖先 palette 继承取色，主题切换时不可靠，
-        // 浅色主题下曾残留深色主题的白字（各停靠面板标题全部看不见）。ElaText
-        // 自订阅 themeModeChanged 并在 paintEvent 里自愈（ElaText.cpp:158）。
-        _titleLabel = new ElaText(title, _titleBar);
-        _titleLabel->setTextFormat(Qt::PlainText);
-        _titleLabel->setTextStyle(ElaTextType::Body);
-        _titleLabel->setWordWrap(false);
-        _titleLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-        _titleLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        titleLayout->addWidget(_titleLabel, 1);
-
-        // 收起按钮属于所有可拖动工具面板的统一标题栏交互，并固定在关闭按钮左侧。
-        _titleCollapseButton = new ElaIconButton(
-            ElaIconType::AngleLeft, 11, 24, 24, _titleBar);
-        _titleCollapseButton->setObjectName(
-            QStringLiteral("dockCollapseButton"));
-        _titleCollapseButton->setCursor(Qt::ArrowCursor);
-        titleLayout->addWidget(_titleCollapseButton, 0, Qt::AlignVCenter);
-
-        // 使用自定义标题栏后，QDockWidget 不再自动绘制关闭按钮，
-        // 因此在标题栏中补回关闭入口，并随 DockWidgetClosable 同步显隐。
-        _titleCloseButton = new ElaIconButton(
-            ElaIconType::Xmark, 11, 24, 24, _titleBar);
-        _titleCloseButton->setObjectName(QStringLiteral("dockCloseButton"));
-        _titleCloseButton->setAccessibleName(tr("Close panel"));
-        _titleCloseButton->setToolTip(tr("Close panel"));
-        _titleCloseButton->setCursor(Qt::ArrowCursor);
-        titleLayout->addWidget(_titleCloseButton, 0, Qt::AlignVCenter);
-        setTitleBarWidget(_titleBar);
-
-        connect(_titleCloseButton, &QPushButton::clicked,
-                this, &QDockWidget::close);
-        connect(_titleCollapseButton, &QPushButton::clicked,
-                this, [this]() { setCollapsed(!_collapsed); });
-        connect(this, &QDockWidget::featuresChanged, this,
-                [this](QDockWidget::DockWidgetFeatures) {
-            updateTitleBarControls();
-        });
-        connect(this, &QDockWidget::dockLocationChanged, this,
-                [this](Qt::DockWidgetArea area) {
-            _lastDockArea = area;
-            if (_collapsed)
-                applyCollapsedState(true);
-            else
-                updateTitleBarControls();
-        });
-        connect(this, &QDockWidget::topLevelChanged, this,
-                [this](bool) {
-            if (_collapsed)
-                applyCollapsedState(true);
-            else
-                updateTitleBarControls();
-        });
-
-        connect(this, &QDockWidget::windowTitleChanged, this,
-                [this](const QString& windowTitle) {
-            _titleDragHandle->setAccessibleName(windowTitle);
-            _titleLabel->setText(windowTitle);
-            updateTitleBarControls();
-        });
-        updateTitleBarControls();
-        setMouseTracking(true);
-    }
-
-    /** 收起时隐藏内容区，展开时恢复收起前的尺寸。 */
-    void setCollapsed(bool collapsed)
-    {
-        if (_collapsed == collapsed) {
-            updateTitleBarControls();
-            return;
-        }
-
-        if (collapsed) {
-            if (width() >= MinimumExpandedExtent)
-                _expandedWidth = width();
-            if (height() >= MinimumExpandedExtent)
-                _expandedHeight = height();
-        }
-        _collapsed = collapsed;
-        applyCollapsedState(true);
-    }
-
-    [[nodiscard]] bool isCollapsed() const noexcept { return _collapsed; }
-
-    void setExpandedSize(int width, int height) noexcept
-    {
-        _expandedWidth = std::max(MinimumExpandedExtent, width);
-        _expandedHeight = std::max(MinimumExpandedExtent, height);
-    }
-
-    /** @brief 展开时按完整标题和按钮布局限制最小宽度。 */
-    void setFitTitleWidth(bool enabled)
-    {
-        _fitTitleWidth = enabled;
-        updateTitleBarControls();
-    }
-
-    [[nodiscard]] int expandedWidth() const noexcept { return _expandedWidth; }
-    [[nodiscard]] int expandedHeight() const noexcept { return _expandedHeight; }
-
-protected:
-    bool eventFilter(QObject* watched, QEvent* event) override
-    {
-        if (watched != _titleBar)
-            return QDockWidget::eventFilter(watched, event);
-
-        switch (event->type()) {
-        case QEvent::MouseButtonPress:
-        case QEvent::MouseMove:
-        case QEvent::MouseButtonRelease:
-        case QEvent::MouseButtonDblClick: {
-            const auto* const mouseEvent = static_cast<QMouseEvent*>(event);
-            const bool continuesDrag =
-                (event->type() == QEvent::MouseMove
-                 || event->type() == QEvent::MouseButtonRelease)
-                && (_dragPending || _dragging);
-
-            // 只有左侧拖动图标和标题文字属于拖动锚点。按钮及其周围区域
-            // 不再向 QDockWidget 转发鼠标事件，避免收起、关闭操作触发拖动。
-            if (!continuesDrag
-                && !isDragAnchorPosition(
-                    mouseEvent->position().toPoint())) {
-                return QDockWidget::eventFilter(watched, event);
-            }
-
-            const QPoint dockPosition = _titleBar->mapTo(
-                this, mouseEvent->position().toPoint());
-            QMouseEvent forwardedEvent(
-                mouseEvent->type(), QPointF(dockPosition),
-                mouseEvent->globalPosition(), mouseEvent->button(),
-                mouseEvent->buttons(), mouseEvent->modifiers(),
-                mouseEvent->pointingDevice());
-            QApplication::sendEvent(this, &forwardedEvent);
-            return true;
-        }
-        default:
-            return QDockWidget::eventFilter(watched, event);
-        }
-    }
-
-    bool event(QEvent* event) override
-    {
-        bool finishDragAfterDispatch = false;
-        switch (event->type()) {
-        case QEvent::MouseButtonPress: {
-            const auto* const mouseEvent = static_cast<QMouseEvent*>(event);
-            _dragPending = mouseEvent->button() == Qt::LeftButton
-                && isTitleBarPosition(mouseEvent->position().toPoint());
-            break;
-        }
-        case QEvent::MouseMove: {
-            const auto* const mouseEvent = static_cast<QMouseEvent*>(event);
-            if (_dragPending
-                && mouseEvent->buttons().testFlag(Qt::LeftButton)) {
-                beginDockDrag();
-            }
-            if (_dragging && _dropOverlay) {
-                _dropOverlay->updateTarget(
-                    mouseEvent->globalPosition().toPoint());
-            }
-            break;
-        }
-        case QEvent::MouseButtonRelease: {
-            const auto* const mouseEvent = static_cast<QMouseEvent*>(event);
-            finishDragAfterDispatch =
-                mouseEvent->button() == Qt::LeftButton;
-            break;
-        }
-        default:
-            break;
-        }
-
-        const bool handled = QDockWidget::event(event);
-        if (_fitTitleWidth && _titleCloseButton
-            && (event->type() == QEvent::LayoutRequest
-                || event->type() == QEvent::FontChange
-                || event->type() == QEvent::StyleChange)) {
-            updateTitleMinimumWidth();
-        }
-        if (finishDragAfterDispatch) {
-            endDockDrag();
-        } else if (_dragging && _dropOverlay) {
-            // Qt may re-stack the main-window children while unplugging the
-            // dock. Re-raise the visual hint after native dock processing.
-            _dropOverlay->updateTarget(QCursor::pos());
-        }
-        return handled;
-    }
-
-    void timerEvent(QTimerEvent* event) override
-    {
-        if (event->timerId() != _dragTimerId) {
-            QDockWidget::timerEvent(event);
-            return;
-        }
-
-        if (!QApplication::mouseButtons().testFlag(Qt::LeftButton)) {
-            endDockDrag();
-            return;
-        }
-
-        if (_dropOverlay)
-            _dropOverlay->updateTarget(QCursor::pos());
-    }
-
-    void resizeEvent(QResizeEvent* event) override
-    {
-        QDockWidget::resizeEvent(event);
-        if (_collapsed)
-            return;
-        if (event->size().width() >= MinimumExpandedExtent)
-            _expandedWidth = event->size().width();
-        if (event->size().height() >= MinimumExpandedExtent)
-            _expandedHeight = event->size().height();
-    }
-
-private:
-    static constexpr int CollapsedExtent = 40;
-    static constexpr int MinimumExpandedExtent = 160;
-
-    [[nodiscard]] Qt::DockWidgetArea currentDockArea() const
-    {
-        if (_dockHost) {
-            const Qt::DockWidgetArea area = _dockHost->dockWidgetArea(
-                const_cast<DraggableDockWidget*>(this));
-            if (area != Qt::NoDockWidgetArea)
-                return area;
-        }
-        return _lastDockArea;
-    }
-
-    [[nodiscard]] Qt::Orientation resizeOrientation() const
-    {
-        const Qt::DockWidgetArea area = currentDockArea();
-        return area == Qt::TopDockWidgetArea
-                || area == Qt::BottomDockWidgetArea
-            ? Qt::Vertical : Qt::Horizontal;
-    }
-
-    [[nodiscard]] ElaIconType::IconName collapseIcon() const
-    {
-        switch (currentDockArea()) {
-        case Qt::RightDockWidgetArea:
-            return _collapsed ? ElaIconType::AngleLeft
-                              : ElaIconType::AngleRight;
-        case Qt::TopDockWidgetArea:
-            return _collapsed ? ElaIconType::AngleDown
-                              : ElaIconType::AngleUp;
-        case Qt::BottomDockWidgetArea:
-            return _collapsed ? ElaIconType::AngleUp
-                              : ElaIconType::AngleDown;
-        case Qt::LeftDockWidgetArea:
-        case Qt::NoDockWidgetArea:
-        default:
-            return _collapsed ? ElaIconType::AngleRight
-                              : ElaIconType::AngleLeft;
-        }
-    }
-
-    void updateTitleBarControls()
-    {
-        const bool narrow = _collapsed
-            && resizeOrientation() == Qt::Horizontal;
-        _titleDragHandle->setVisible(!narrow);
-        _titleLabel->setVisible(!narrow);
-        _titleCloseButton->setVisible(
-            !narrow && features().testFlag(QDockWidget::DockWidgetClosable));
-        _titleCollapseButton->setAwesome(collapseIcon());
-        const QString actionText = _collapsed
-            ? tr("Expand panel") : tr("Collapse panel");
-        _titleCollapseButton->setAccessibleName(actionText);
-        _titleCollapseButton->setToolTip(actionText);
-        updateTitleMinimumWidth();
-    }
-
-    void updateTitleMinimumWidth()
-    {
-        if (!_fitTitleWidth)
-            return;
-        // 左右折叠时隐藏标题，仍允许收窄到 40；其他状态保留完整标题宽度。
-        if (_collapsed && resizeOrientation() == Qt::Horizontal)
-            return;
-        const QMargins margins = contentsMargins();
-        const int titleWidth = _titleBar->layout()->sizeHint().width()
-            + margins.left() + margins.right();
-        const int requiredWidth = std::max(MinimumExpandedExtent, titleWidth);
-        if (minimumWidth() != requiredWidth)
-            setMinimumWidth(requiredWidth);
-    }
-
-    void applyCollapsedState(bool resizeDock)
-    {
-        // 先解除另一方向可能遗留的限制，再根据当前停靠边设置宽或高。
-        setMinimumWidth(0);
-        setMaximumWidth(QWIDGETSIZE_MAX);
-        setMinimumHeight(0);
-        setMaximumHeight(QWIDGETSIZE_MAX);
-
-        if (QWidget* content = widget())
-            content->setVisible(!_collapsed);
-
-        const Qt::Orientation orientation = resizeOrientation();
-        if (_collapsed) {
-            if (orientation == Qt::Horizontal) {
-                setMinimumWidth(CollapsedExtent);
-                setMaximumWidth(CollapsedExtent);
-            } else {
-                setMinimumHeight(CollapsedExtent);
-                setMaximumHeight(CollapsedExtent);
-            }
-        }
-        updateTitleBarControls();
-
-        if (!resizeDock)
-            return;
-        const int extent = _collapsed ? CollapsedExtent
-            : orientation == Qt::Horizontal
-                ? _expandedWidth : _expandedHeight;
-        if (_dockHost && !isFloating()) {
-            _dockHost->resizeDocks({this}, {extent}, orientation);
-        } else if (isFloating()) {
-            resize(orientation == Qt::Horizontal ? extent : width(),
-                   orientation == Qt::Vertical ? extent : height());
-        }
-    }
-
-    [[nodiscard]] bool isDragAnchorPosition(const QPoint& position) const
-    {
-        const auto containsPosition = [&position](const QWidget* widget) {
-            return widget && widget->isVisible()
-                && widget->geometry().contains(position);
-        };
-        return containsPosition(_titleDragHandle)
-            || containsPosition(_titleLabel);
-    }
-
-    [[nodiscard]] bool isTitleBarPosition(const QPoint& position) const
-    {
-        if (!_titleBar || !_titleBar->isVisible())
-            return false;
-
-        // Dock 层再次按精确锚点校验，确保按钮事件即使传播到父控件，
-        // 也不会被识别为拖动起点。
-        const QPoint titleBarPosition = _titleBar->mapFrom(this, position);
-        return isDragAnchorPosition(titleBarPosition);
-    }
-
-    void beginDockDrag()
-    {
-        if (_dragging || !_dropOverlay)
-            return;
-
-        _dragging = true;
-        _managedDockAreas = allowedAreas();
-
-        // QMainWindow normally paints and applies its own dock preview. Keep
-        // QDockWidget for the final layout, but suspend native drop targets
-        // while dragging so the custom overlay is the single source of truth.
-        setAllowedAreas(Qt::NoDockWidgetArea);
-        _dropOverlay->begin(_managedDockAreas);
-        _dropOverlay->updateTarget(QCursor::pos());
-        _dragTimerId = startTimer(16, Qt::PreciseTimer);
-    }
-
-    void endDockDrag()
-    {
-        _dragPending = false;
-        if (!_dragging)
-            return;
-
-        _dragging = false;
-        if (_dragTimerId != 0) {
-            killTimer(_dragTimerId);
-            _dragTimerId = 0;
-        }
-
-        const Qt::DockWidgetArea targetArea = _dropOverlay
-            ? _dropOverlay->activeArea()
-            : Qt::NoDockWidgetArea;
-        setAllowedAreas(_managedDockAreas);
-
-        if (_dropOverlay)
-            _dropOverlay->finish();
-
-        if (_dockHost && targetArea != Qt::NoDockWidgetArea
-            && _managedDockAreas.testFlag(targetArea)) {
-            _dockHost->addDockWidget(targetArea, this);
-            setFloating(false);
-        }
-    }
-
-    QPointer<DockDropOverlay> _dropOverlay;
-    QPointer<QMainWindow> _dockHost;
-    QWidget* _titleBar{nullptr};
-    ElaIconButton* _titleDragHandle{nullptr};
-    ElaText* _titleLabel{nullptr};
-    ElaIconButton* _titleCollapseButton{nullptr};
-    ElaIconButton* _titleCloseButton{nullptr};
-    Qt::DockWidgetAreas _managedDockAreas{Qt::NoDockWidgetArea};
-    int _dragTimerId{0};
-    Qt::DockWidgetArea _lastDockArea{Qt::NoDockWidgetArea};
-    int _expandedWidth{260};
-    int _expandedHeight{480};
-    bool _collapsed{false};
-    bool _fitTitleWidth{false};
-    bool _dragPending{false};
-    bool _dragging{false};
 };
 
 } // namespace
@@ -1223,11 +580,7 @@ void MainWindow::initWindow()
     resize(w, h);
 
     setAppBarHeight(32);
-
-    // 隐藏用户信息卡片
     setUserInfoCardVisible(false);
-
-    //隐藏导航栏
     setIsNavigationBarEnable(false);
     // 开启嵌套后，SFTP 与资源监视面板才能在同一侧横向或纵向组合。
     setDockNestingEnabled(true);
@@ -1236,29 +589,34 @@ void MainWindow::initWindow()
     setCorner(Qt::TopRightCorner, Qt::RightDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
-    // ── 标题栏左侧：仅显示应用 Logo + 菜单按钮 ──
-    // 保留窗口图标用于任务栏 / Alt-Tab；标题栏上可见的 Logo 由下方的
-    // QLabel 自行绘制，以便控制其尺寸。
+    initTitleBar();
+
+    _terminalPage = new TerminalPage(this, _historyRuntime);
+    // 标题栏动作先于终端页创建，接收者就绪后再连接历史录制入口。
+    connect(_actHistoryRecording, &QAction::triggered,
+            _terminalPage, &TerminalPage::showHistoryRecording);
+
+    setupDocks();
+    connectSessionAndPanelSignals();
+    restoreInitialDockLayout();
+}
+
+void MainWindow::initTitleBar()
+{
+    // 保留窗口图标用于任务栏 / Alt-Tab；标题栏上可见的 Logo 由下方 QLabel 绘制以便控尺寸。
     setWindowIcon(QIcon(":/icons/app_logo.svg"));
 
-    // 移除默认的左侧控件：
-    //   • 导航切换按钮（ElaWindow 默认启用，但我们的导航栏已隐藏）
-    //   • 路由前进/后退按钮
-    //   • AppBar 内置图标槽（18px，太小）和标题文本
-    //     （两者都是 AppBar 的直接子 QLabel；窗口标题本身保留给任务栏）
     setWindowButtonFlag(ElaAppBarType::NavigationButtonHint, false);
     setWindowButtonFlag(ElaAppBarType::RouteBackButtonHint, false);
     setWindowButtonFlag(ElaAppBarType::RouteForwardButtonHint, false);
     if (auto* appBar = findChild<ElaAppBar*>()) {
         auto hideAppBarLabels = [appBar]() {
-            // ElaText 继承自 QLabel，因此同时覆盖图标标签和标题标签。
             const auto labels = appBar->findChildren<QLabel*>(
                 QString(), Qt::FindDirectChildrenOnly);
             for (auto* label : labels)
                 label->hide();
         };
         hideAppBarLabels();
-        // AppBar 在 windowTitleChanged 时会重新显示标题标签；需要重新隐藏。
         connect(this, &QWidget::windowTitleChanged, appBar,
                 [hideAppBarLabels](const QString&) { hideAppBarLabels(); });
     }
@@ -1273,12 +631,9 @@ void MainWindow::initWindow()
 
     QWidget* customWidget = new QWidget(this);
     QHBoxLayout* customLayout = new QHBoxLayout(customWidget);
-    // 左边距为零，使 Logo 紧贴窗口左边缘
-    // （AppBar 自身左侧布局为空 —— 其所有控件均已隐藏）。
     customLayout->setContentsMargins(0, 0, 0, 0);
     customLayout->setSpacing(6);
 
-    // 应用 Logo 与功能图标共用 32 px 标题栏高度。
     auto* logoLabel = new QLabel(customWidget);
     logoLabel->setPixmap(QIcon(":/icons/app_logo.svg").pixmap(26, 26));
     logoLabel->setFixedSize(26, 32);
@@ -1289,14 +644,11 @@ void MainWindow::initWindow()
     buildTitleBarActions(customLayout);
     customLayout->addStretch();
     setCustomWidget(ElaAppBarType::LeftArea, customWidget, this, "processHitTest");
+}
 
-    _terminalPage = new TerminalPage(this, _historyRuntime);
-    // 标题栏动作先于终端页创建，接收者就绪后再连接历史录制入口。
-    connect(_actHistoryRecording, &QAction::triggered,
-            _terminalPage, &TerminalPage::showHistoryRecording);
-
-    // 1 号区域：会话面板固定在左侧。标题已由面板内部绘制，因此隐藏
-    // QDockWidget 标题栏，并禁止用户将它拖离快捷连接区域。
+void MainWindow::setupDocks()
+{
+    // 1 号区域：会话面板固定在左侧；标题由面板内部绘制。
     _sessionDock = new QDockWidget(tr("Sessions"), this);
     _sessionDock->setObjectName(QStringLiteral("sessionDock"));
     _sessionDock->setAllowedAreas(Qt::LeftDockWidgetArea);
@@ -1307,34 +659,34 @@ void MainWindow::initWindow()
 
     _sessionPanel = new SessionPanel(_sessionDock);
     if (auto* mcp = Application::instance().mcpService()) {
-        mcp->setFileUploadStarter([window = QPointer<MainWindow>(this), owner = QPointer<NovaTerm::Mcp::Service>(mcp)]
-            (TerminalSession& session, const SftpFileUploadRequest& request, NovaTerm::Mcp::FileTransfers::Delivery delivery) {
-            if (!window || !owner || !window->_sftpPanels) {
-                return false;
-            }
-            auto* ssh = qobject_cast<SshTransport*>(session.transport());
-            const auto id = session.id().toString(QUuid::WithoutBraces);
-            const auto entry = owner->directory().find(id);
-            const auto binding = owner->fileResources().liveBinding(id);
-            if (!ssh || !entry || !binding || entry->transport != ssh) {
-                return false;
-            }
-            auto* panel = window->_sftpPanels->ensurePanelFor(entry->title, ssh);
-            auto* backend = panel ? panel->prepareFileTransferSession(ssh) : nullptr;
-            if (!backend) {
-                return false;
-            }
-            auto* transfer = new PendingMcpSftpTransfer(
-                owner, panel, ssh, &session, backend, *binding, request, std::move(delivery));
-            transfer->start();
-            return true;
-        });
+        mcp->setFileUploadStarter(
+            [window = QPointer<MainWindow>(this), owner = QPointer<NovaTerm::Mcp::Service>(mcp)]
+            (TerminalSession& session, const SftpFileUploadRequest& request,
+             NovaTerm::Mcp::FileTransfers::Delivery delivery) {
+                if (!window || !owner || !window->_sftpPanels)
+                    return false;
+                auto* ssh = qobject_cast<SshTransport*>(session.transport());
+                const auto id = session.id().toString(QUuid::WithoutBraces);
+                const auto entry = owner->directory().find(id);
+                const auto binding = NovaTerm::Mcp::FileTransfers::liveBinding(
+                    owner->directory(), id);
+                if (!ssh || !entry || !binding || entry->transport != ssh)
+                    return false;
+                auto* panel = window->_sftpPanels->ensurePanelFor(entry->title, ssh);
+                auto* backend = panel ? panel->prepareFileTransferSession(ssh) : nullptr;
+                if (!backend)
+                    return false;
+                auto* transfer = new PendingMcpSftpTransfer(
+                    owner, panel, ssh, &session, backend, *binding, request, std::move(delivery));
+                transfer->start();
+                return true;
+            });
     }
     _sessionPanel->setCursor(Qt::ArrowCursor);
     _sessionDock->setWidget(_sessionPanel);
     addDockWidget(Qt::LeftDockWidgetArea, _sessionDock);
 
-    // 2 号区域：SFTP 是工具面板，允许停靠到窗口任意一边，也允许关闭。
+    // 2 号区域：SFTP 允许停靠到窗口任意一边，也允许关闭。
     _sftpDock = new DraggableDockWidget(tr("SFTP transfer"), this);
     _sftpDock->setObjectName(QStringLiteral("sftpDock"));
     _sftpDock->setAllowedAreas(Qt::AllDockWidgetAreas);
@@ -1358,13 +710,10 @@ void MainWindow::initWindow()
             this, &MainWindow::updateSftpDockTitle);
     updateSftpDockTitle();
     addDockWidget(Qt::LeftDockWidgetArea, _sftpDock);
-    // 默认将 SFTP 放在会话区与中央终端之间，对应参考图的初始顺序。
     splitDockWidget(_sessionDock, _sftpDock, Qt::Horizontal);
 
-    // 4 号区域：系统资源监视默认停靠右侧，并与 SFTP 使用相同的
-    // 四边停靠和关闭规则；3 号终端始终由中央页面承载，不参与拖动。
-    _systemMonitorDock = new DraggableDockWidget(
-        tr("System resources"), this);
+    // 4 号区域：系统资源监视默认停靠右侧；3 号终端固定中央。
+    _systemMonitorDock = new DraggableDockWidget(tr("System resources"), this);
     _systemMonitorDock->setObjectName(QStringLiteral("systemMonitorDock"));
     _systemMonitorDock->setAllowedAreas(Qt::AllDockWidgetAreas);
     _systemMonitorDock->setFeatures(QDockWidget::DockWidgetClosable
@@ -1387,18 +736,15 @@ void MainWindow::initWindow()
                 {260, 260, 290}, Qt::Horizontal);
 
     _dockResizeHighlight = new DockResizeHighlight(this);
-
-    // 旧实现用常驻 40 ms 轮询 QCursor::pos() 来发现"鼠标离开可调整边框"，
-    // 空闲窗口因此每秒被唤醒 25 次。改为事件驱动：应用级事件过滤器捕获本窗口
-    // 子树内的鼠标移动/离开与几何变化，只在有事件时才安排一次单次检查。
     installDockResizeHoverTracking();
+}
 
+void MainWindow::connectSessionAndPanelSignals()
+{
     connect(_sessionPanel, &SessionPanel::newSessionRequested,
             this, qOverload<>(&MainWindow::showSessionDialog));
     connect(_sessionPanel, &SessionPanel::panelWidthChangeRequested, this,
             [this](int width) {
-        // 面板内部折叠按钮只负责状态切换，实际 Dock 宽度由 MainWindow
-        // 统一调整，避免直接修改 Dock 几何破坏 QMainWindow 布局。
         resizeDocks({_sessionDock}, {width}, Qt::Horizontal);
     });
     connect(_sessionPanel, &SessionPanel::editSessionRequested, this,
@@ -1409,8 +755,6 @@ void MainWindow::initWindow()
             [this](TerminalView::LocalShellType type,
                    const QString& wslDistribution, const QString& label,
                    const QString& workingDirectory) {
-        // WSL 重连必须继续使用历史记录中的发行版，不能退回系统默认实例。
-        // 与会话对话框路径保持一致：优先使用用户自定义标签，缺省时回退。
         const QString title = label.trimmed().isEmpty()
             ? tr("Terminal") : label.trimmed();
         _terminalPage->addTerminalTab(title, type, wslDistribution, workingDirectory);
@@ -1431,14 +775,16 @@ void MainWindow::initWindow()
             [this](const QString& message) {
         NovaTerm::Ui::warn(this, tr("Reconnect session"), message);
     });
-
     connect(_terminalPage, &TerminalPage::currentSftpContextChanged, this,
             [this](const QString& label, SshTransport* transport) {
         _sftpPanels->setSessionContext(label, transport);
         _systemMonitorPanels->setSessionContext(label, transport);
     });
-    // 先应用快捷面板内部状态。setExpandedWidth()/setCollapsed() 会触发
-    // resizeDocks，因此必须放在 restoreState() 之前，不能覆盖恢复后的尺寸。
+}
+
+void MainWindow::restoreInitialDockLayout()
+{
+    // 先应用快捷面板内部状态，避免覆盖 restoreState() 后的尺寸。
     _sessionPanel->setExpandedWidth(ConfigManager::get<int>(
         QStringLiteral("window.sessionPanelExpandedWidth"), 260));
     _sessionPanel->setCollapsed(ConfigManager::get<bool>(
@@ -1447,7 +793,6 @@ void MainWindow::initWindow()
     // 先完成中央页面注册，确保恢复布局之后不再有初始化操作重排主窗口。
     addPageNode(tr("Terminal"), _terminalPage, ElaIconType::Terminal);
 
-    // 所有 Dock、中央页面及尺寸约束都准备完成后，最后恢复面板位置。
     const QByteArray defaultDockState = saveState(DockLayoutStateVersion);
     const QString savedDockState = ConfigManager::get<QString>(
         QStringLiteral("window.dockState"));
@@ -1465,15 +810,13 @@ void MainWindow::initWindow()
             // Base64 损坏、Qt 状态版本不匹配或内容不完整时，回退到创建
             // Dock 后保存的默认布局，并清除无效值，避免每次启动重复失败。
             restoreState(defaultDockState, DockLayoutStateVersion);
-            ConfigManager::set(QStringLiteral("window.dockState"),
-                               QString{});
+            ConfigManager::set(QStringLiteral("window.dockState"), QString{});
             qWarning() << "面板布局配置无效，已恢复默认布局";
         }
     }
 
     // 先恢复 Qt Dock 布局，再应用自定义收起约束，防止 restoreState 覆盖窄栏尺寸。
-    const auto restoreToolPanel = [](QDockWidget* dock,
-                                     const QString& keyPrefix) {
+    const auto restoreToolPanel = [](QDockWidget* dock, const QString& keyPrefix) {
         if (!dock)
             return;
         auto* toolDock = static_cast<DraggableDockWidget*>(dock);
@@ -1488,27 +831,21 @@ void MainWindow::initWindow()
             keyPrefix + QStringLiteral("Collapsed"), false));
     };
     restoreToolPanel(_sftpDock, QStringLiteral("window.sftpPanel"));
-    restoreToolPanel(_systemMonitorDock,
-                     QStringLiteral("window.systemMonitorPanel"));
+    restoreToolPanel(_systemMonitorDock, QStringLiteral("window.systemMonitorPanel"));
 
-    // 快捷连接面板不再由顶栏菜单呼出，因此旧配置即使将其隐藏，启动后
-    // 也必须恢复可见；该操作只改变显隐，不再调整已恢复的停靠结构。
     _sessionDock->setVisible(true);
 
-    // 顶栏图标只管理可关闭的工具面板；快捷连接使用自身标题栏按钮折叠。
     const auto bindPanelAction = [](QAction* action, QDockWidget* dock) {
         // 仅响应用户触发动作。主窗口最小化时 Dock 会暂时发出
         // visibilityChanged(false)，由此同步 QAction 的勾选状态不应再次
         // 反向隐藏 Dock，否则恢复窗口后面板会被误判为已由用户关闭。
-        QObject::connect(action, &QAction::triggered, dock,
-                         &QWidget::setVisible);
+        QObject::connect(action, &QAction::triggered, dock, &QWidget::setVisible);
         QObject::connect(dock, &QDockWidget::visibilityChanged, action,
                          &QAction::setChecked);
         action->setChecked(dock->isVisible());
     };
     bindPanelAction(_toggleSftpPanelAction, _sftpDock);
     bindPanelAction(_toggleSystemMonitorAction, _systemMonitorDock);
-
 }
 
 void MainWindow::updateDockResizeHighlight(const QPoint& position)
@@ -1891,7 +1228,15 @@ void MainWindow::runSessionDialog(
     delete _sessionDialog;
     _sessionDialog = nullptr;
 
-    if (result == QDialog::Accepted && _pendingLocalSession) {
+    if (result == QDialog::Accepted)
+        applySessionDialogResult(editingSessionId, terminalToEdit);
+}
+
+void MainWindow::applySessionDialogResult(
+    const std::optional<SessionId>& editingSessionId,
+    TerminalView* editingTerminal)
+{
+    if (_pendingLocalSession) {
         const LocalSessionParameters parameters = *_pendingLocalSession;
         _pendingLocalSession.reset();
         if (editingSessionId) {
@@ -1899,9 +1244,9 @@ void MainWindow::runSessionDialog(
                                        parameters.wslDistribution,
                                        parameters.label,
                                        parameters.workingDirectory);
-        } else if (terminalToEdit) {
+        } else if (editingTerminal) {
             static_cast<void>(_terminalPage->replaceTerminalTab(
-                terminalToEdit, parameters.type,
+                editingTerminal, parameters.type,
                 parameters.wslDistribution, parameters.label,
                 parameters.workingDirectory));
         } else {
@@ -1915,41 +1260,47 @@ void MainWindow::runSessionDialog(
                 title, parameters.type, parameters.wslDistribution,
                 parameters.workingDirectory);
         }
-    } else if (result == QDialog::Accepted && !_pendingSerialSessions.isEmpty()) {
+        return;
+    }
+    if (!_pendingSerialSessions.isEmpty()) {
         const QList<SerialConfig> configs = std::exchange(_pendingSerialSessions, {});
         for (int index = 0; index < configs.size(); ++index) {
             const SerialConfig& config = configs.at(index);
-            if (index == 0 && editingSessionId)
+            if (index == 0 && editingSessionId) {
                 _sessionPanel->updateSerial(*editingSessionId, config);
-            else if (index == 0 && terminalToEdit)
+            } else if (index == 0 && editingTerminal) {
                 static_cast<void>(_terminalPage->replaceTerminalTab(
-                    terminalToEdit, config));
-            else {
+                    editingTerminal, config));
+            } else {
                 _sessionPanel->recordSerial(config);
                 _terminalPage->addSerialTerminalTab(config);
             }
         }
-    } else if (result == QDialog::Accepted && _pendingSshSession) {
+        return;
+    }
+    if (_pendingSshSession) {
         const SshConfig config = *_pendingSshSession;
         _pendingSshSession.reset();
-        if (editingSessionId)
+        if (editingSessionId) {
             _sessionPanel->updateSsh(*editingSessionId, config);
-        else if (terminalToEdit)
+        } else if (editingTerminal) {
             static_cast<void>(_terminalPage->replaceTerminalTab(
-                terminalToEdit, config));
-        else {
+                editingTerminal, config));
+        } else {
             _sessionPanel->recordSsh(config);
             _terminalPage->addSshTerminalTab(config);
         }
-    } else if (result == QDialog::Accepted && _pendingTelnetSession) {
+        return;
+    }
+    if (_pendingTelnetSession) {
         const TelnetConfig config = *_pendingTelnetSession;
         _pendingTelnetSession.reset();
-        if (editingSessionId)
+        if (editingSessionId) {
             _sessionPanel->updateTelnet(*editingSessionId, config);
-        else if (terminalToEdit)
+        } else if (editingTerminal) {
             static_cast<void>(_terminalPage->replaceTerminalTab(
-                terminalToEdit, config));
-        else {
+                editingTerminal, config));
+        } else {
             _sessionPanel->recordTelnet(config);
             _terminalPage->addTelnetTerminalTab(config);
         }

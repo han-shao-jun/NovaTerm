@@ -90,17 +90,27 @@ public:
             && (operation == row.operation || (!row.stopOperation.isEmpty() && operation == row.stopOperation))
             && (row.execution.isEmpty() || ctrl->executionId() == row.execution);
     }
-    void end(const Row& row, const QString& state, const QString& reason = {}) {
-        if (terminal(row->status)) return;
-        row->status = state; row->reason = reason; row->ended = clock.elapsed();
+    void end(const Row& row, const QString& state, const QString& reason = {})
+    {
+        if (terminal(row->status))
+            return;
+        row->status = state;
+        row->reason = reason;
+        row->ended = clock.elapsed();
     }
-    void bind(const Row& row) {
-        if (row->accepted || terminal(row->status)) return;
+    void bind(const Row& row)
+    {
+        if (row->accepted || terminal(row->status))
+            return;
         const auto current = entry(*row);
-        if (!current) return;
+        if (!current)
+            return;
         auto* ctrl = current->session->terminalController();
-        if (ctrl->operation().value("id").toString() != row->operation) return;
-        row->accepted = true; row->control = ctrl->controlGeneration(); row->execution = ctrl->executionId();
+        if (ctrl->operation().value("id").toString() != row->operation)
+            return;
+        row->accepted = true;
+        row->control = ctrl->controlGeneration();
+        row->execution = ctrl->executionId();
     }
     void refresh(const Row& row, bool renew = false) {
         if (!row->accepted) return;
@@ -267,18 +277,34 @@ public:
         if (records.size() >= Budget::MaxTerminalTasks || count >= Budget::MaxTerminalTasksPerClient) {
             done(failure("BUSY", "Task index budget is full.")); return;
         }
-        ReadContextRequest baseline; baseline.session = request.session; baseline.epoch = request.epoch;
-        baseline.source = ContextSource::Log; baseline.start = LogInitialPosition::Tail;
+        ReadContextRequest baseline;
+        baseline.session = request.session;
+        baseline.epoch = request.epoch;
+        baseline.source = ContextSource::Log;
+        baseline.start = LogInitialPosition::Tail;
         const auto page = readLogContext(access, sessions, instance, client, logKey, baseline);
-        if (const auto* error = errorIfAny(page)) { done(ToolCodec::encodeFailure(*error)); return; }
+        if (const auto* error = errorIfAny(page)) {
+            done(ToolCodec::encodeFailure(*error));
+            return;
+        }
         const auto row = std::make_shared<Record>();
-        row->id = newId(); row->client = client; row->session = current.id; row->epoch = current.epoch;
-        row->operation = request.operation.str(); row->hash = hash; row->grant = access.version(client);
+        row->id = newId();
+        row->client = client;
+        row->session = current.id;
+        row->epoch = current.epoch;
+        row->operation = request.operation.str();
+        row->hash = hash;
+        row->grant = access.version(client);
         row->user = current.session->terminalController()->userGeneration();
         row->deadline = clock.elapsed() + request.timeout.count();
-        row->baseline = std::get<QJsonObject>(page); row->startKey = "terminal-task/" + row->id + "/start";
-        records.append(row); timer.start();
-        if (!wait(key, row, std::move(done))) { records.removeOne(row); return; }
+        row->baseline = std::get<QJsonObject>(page);
+        row->startKey = "terminal-task/" + row->id + "/start";
+        records.append(row);
+        timer.start();
+        if (!wait(key, row, std::move(done))) {
+            records.removeOne(row);
+            return;
+        }
         InteractTerminalRequest input{request.session, request.epoch, executionToken,
             request.operation, request.actions, std::chrono::milliseconds(0), {}, ProjectionMode::Compact, {}, false};
         input.requireRelaxedPermission = request.requireRelaxedPermission;
@@ -339,11 +365,16 @@ public:
             done(failure("INPUT_SEQUENCE_CONFLICT", "operationId is already used.")); return;
         }
         if (!wait(key, row, std::move(done), true)) return;
-        row->stopOperation = request.operation.str(); row->stopPreparing = true;
-        row->stopReceiptId = row->stopOperation; row->stopSubmission = "queued";
-        row->stopMaySent = false; row->stopFailure.clear();
+        row->stopOperation = request.operation.str();
+        row->stopPreparing = true;
+        row->stopReceiptId = row->stopOperation;
+        row->stopSubmission = "queued";
+        row->stopMaySent = false;
+        row->stopFailure.clear();
         row->stopKey = "terminal-task/" + row->id + "/stop";
-        ReadContextRequest read; read.session = SessionId{row->session}; read.epoch = Epoch{row->epoch};
+        ReadContextRequest read;
+        read.session = SessionId{row->session};
+        read.epoch = Epoch{row->epoch};
         read.projection = ProjectionMode::Compact;
         interaction.call(row->client, row->stopKey + "/token", ToolRequest{read},
             [this, guard, row, context](QJsonObject observed) {

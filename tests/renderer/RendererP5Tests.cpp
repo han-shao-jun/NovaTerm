@@ -276,8 +276,33 @@ void RendererP5Tests::asyncRasterFailuresDoNotExhaustActiveCapacity()
 void RendererP5Tests::semanticHighlightRulesRespectPriorityAndCase()
 {
     const auto rules = NovaTerm::serialLogHighlightRules();
-    for (const auto& rule : rules)
+    for (const auto& rule : rules) {
         QVERIFY2(rule.pattern.isValid(), qPrintable(rule.pattern.errorString()));
+        QVERIFY2(!rule.prefilterLiterals.isEmpty(), qPrintable(rule.pattern.pattern()));
+    }
+
+    const QStringList prefilterCorpus = {
+        QStringLiteral("[ERR] [error] fatal critical exception fail failed"),
+        QStringLiteral("[warn] [warning] caution deprecated"),
+        QStringLiteral("[ok] ok success successful passed completed done"),
+        QStringLiteral("[info] [notice] [note] notice note"),
+        QStringLiteral("[debug] [trace] [verbose] debug trace verbose"),
+        QStringLiteral("http://a.test https://[::1]:8080/x www.example.com"),
+        QStringLiteral("192.168.1.1 ::1 fe80::1 aa:bb:cc:dd:ee:ff aa-bb-cc-dd-ee-ff AA-BB-CC-DD-EE-FF"),
+        QStringLiteral("/var/log/syslog ~/work/out.txt \"/opt/app\" '/tmp/a'"),
+        QStringLiteral("ordinary serial output without keywords or punctuation")
+    };
+    int filteredSamples = 0;
+    for (const auto& rule : rules) {
+        for (const QString& sample : prefilterCorpus) {
+            const bool prefiltered = NovaTerm::ruleMatchesPrefilter(rule, sample);
+            if (rule.pattern.match(sample).hasMatch())
+                QVERIFY2(prefiltered, qPrintable(rule.pattern.pattern() + " / " + sample));
+            else if (!prefiltered)
+                ++filteredSamples;
+        }
+    }
+    QVERIFY(filteredSamples > 0);
 
     QVERIFY(!NovaTerm::matchTerminalHighlight(rules, QStringLiteral("panic")));
     QCOMPARE(NovaTerm::matchTerminalHighlight(rules, QStringLiteral("completed")),
@@ -303,31 +328,6 @@ void RendererP5Tests::semanticHighlightRulesRespectPriorityAndCase()
     QCOMPARE(spans[1].role, NovaTerm::TerminalHighlightRole::Success);
     QCOMPARE(spans[2].role, NovaTerm::TerminalHighlightRole::Network);
     QCOMPARE(spans[3].role, NovaTerm::TerminalHighlightRole::Path);
-
-    // 验证全部串口高亮规则的数据驱动 prefilterLiterals 绝不漏判任何真实匹配，并能有效跳过普通行。
-    const QStringList corpus{
-        QStringLiteral("[ERR] fatal exception"),
-        QStringLiteral("[WARN] deprecated option"),
-        QStringLiteral("[OK] task completed"),
-        QStringLiteral("[INFO] notice ready"),
-        QStringLiteral("[DEBUG] verbose trace"),
-        QStringLiteral("https://example.com/status www.example.org"),
-        QStringLiteral("192.168.10.100 fe80::1 aa:bb:cc:dd:ee:ff AA-BB-CC-DD-EE-FF"),
-        QStringLiteral("/var/log/syslog ~/config.json"),
-        QStringLiteral("ordinary serial output without keywords"),
-    };
-    int skipped = 0;
-    for (const auto& rule : rules) {
-        QVERIFY(!rule.prefilterLiterals.isEmpty());
-        for (const QString& sample : corpus) {
-            const bool mayMatch = NovaTerm::highlightRuleMayMatch(rule, sample);
-            if (rule.pattern.match(sample).hasMatch())
-                QVERIFY2(mayMatch, qPrintable(rule.pattern.pattern() + " / " + sample));
-            else if (!mayMatch)
-                ++skipped;
-        }
-    }
-    QVERIFY(skipped > 0);
     const QString addresses = QStringLiteral("https://example.com/a, ::1 aa:bb:cc:dd:ee:ff");
     const auto addressSpans = NovaTerm::terminalHighlightSpans(rules, addresses);
     QCOMPARE(addressSpans.size(), 3);

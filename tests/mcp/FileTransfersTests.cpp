@@ -36,11 +36,10 @@ struct Fixture {
     TerminalSession session{&core};
     AccessStore access{root.filePath("state"), std::make_unique<MemoryCredentialStore>()};
     SessionDirectory directory;
-    FileResourceAdapter resources{directory, nullptr};
     QList<SftpFileUploadRequest> requests;
     QList<FileTransfers::Delivery> deliveries;
     qint64 now{0};
-    FileTransfers transfers{access, directory, resources, "fixture-instance", nullptr,
+    FileTransfers transfers{access, directory, "fixture-instance", nullptr,
         [this](TerminalSession&, const SftpFileUploadRequest& request, FileTransfers::Delivery delivery) {
             requests.append(request); deliveries.append(std::move(delivery)); return true;
         }, [this] { return now; }};

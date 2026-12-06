@@ -107,13 +107,10 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     } else {
         ownedCore = std::make_unique<TerminalCore>(kDefaultCols, kDefaultRows);
         _core = ownedCore.get();
-        // Core 默认不限历史行数，四种 Transport 共用字节预算。
     }
     _latestResizeColumns = _core->columns();
     _latestResizeRows = _core->rows();
     // OSC 52 读取查询默认关闭（剪贴板外泄防护），仅配置显式开启时应答。
-    // 自建与外部注入的 core 都要接（scrollback 只在自建路径接是因为外部
-    // core 由会话方配置历史；本开关任何 core 默认都应为关）。
     _core->setClipboardQueryAnswerEnabled(configuredOsc52ClipboardRead());
     _renderer = new TerminalRenderer(_core, this);
     _session = session ? session : new TerminalSession(_core, this);
@@ -121,10 +118,30 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     applyColorScheme();
     applyHistoryPolicy();
 
-    // 布局
+    buildLayout();
+    connectSearchSignals();
+    connectSessionSignals();
+    connectResizeAndScrollSignals();
+
+    if (_ownsSession) {
+        // QObject 按插入顺序销毁子对象。renderer 与 session 均持有 Core 的非拥有
+        // 指针，故仅在所有依赖者都已 parent 到 View 之后才 adopt Core —— 这样它们
+        // 会先于 Core 销毁，避免拆卸时 UAF。
+        _core->setParent(this);
+        static_cast<void>(ownedCore.release());
+    }
+
+    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
+            this, [this](const QString&) { retranslateUi(); });
+    retranslateUi();
+}
+
+void TerminalView::buildLayout()
+{
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
+
     _searchBar = new QWidget(this);
     // 搜索栏只占内容所需的一行高度，窗口增高时空间全部分配给终端。
     _searchBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -148,71 +165,37 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     _searchBar->hide();
     layout->addWidget(_searchBar);
 
-    // 终端与右侧滚动条并排。滚动条常驻布局而非按有无历史显示/隐藏：
-    // 隐藏会改变渲染器宽度，进而改变列数并触发一次整段历史重排，表现为
-    // 首次产生历史时内容跳动。无历史时量程为 0，Ela 按满长滑块绘制，语义
-    // 上正是"视口覆盖全部内容"。
+    // 终端与右侧滚动条并排。滚动条常驻布局，避免首次产生历史时列宽跳动。
     auto* terminalRow = new QHBoxLayout;
     terminalRow->setContentsMargins(0, 0, 0, 0);
     terminalRow->setSpacing(0);
     terminalRow->addWidget(_renderer);
     _scrollBar = new ElaScrollBar(Qt::Vertical, this);
     _scrollBar->setScrollBarExtent(16);
-    // 量程以显示行为单位，单步一行；页步在终端尺寸变化时同步为可见行数，
-    // 使滑块长度反映"视口占全部内容的比例"。
     _scrollBar->setSingleStep(1);
     _scrollBar->setPageStep(_latestResizeRows);
     _scrollBar->setRange(0, 0);
     terminalRow->addWidget(_scrollBar);
     layout->addLayout(terminalRow, 1);
+
     _historyStatus = new ElaText(this);
     _historyStatus->setObjectName(QStringLiteral("terminalHistoryStatus"));
     _historyStatus->setTextPixelSize(11);
     _historyStatus->hide();
     layout->addWidget(_historyStatus);
-    const auto historyChanged = [this] {
-        if (_historyStatusPending) return;
-        _historyStatusPending = true;
-        QTimer::singleShot(0, this, [this] { _historyStatusPending = false; updateHistoryStatus(); });
-    };
-    connect(_core, &TerminalCore::scrollbackChanged, this, historyChanged);
-    connect(_core, &TerminalCore::historyDataReady, this, historyChanged);
-    connect(_core, &TerminalCore::historyPolicyChanged, this, historyChanged);
-    connect(_renderer, &TerminalRenderer::historyReadMessage, this, [this](const QString& message) {
-        _historyStatus->setText(message); _historyStatus->show();
-    });
-    connect(_renderer, &TerminalRenderer::linkOpenFailed, this,
-            [this](const QString& link) {
-        NovaTerm::Ui::warn(this, tr("Open Link Failed"),
-                           tr("Could not open link: %1").arg(link));
-    });
 
     setFocusProxy(_renderer);
     setContextMenuPolicy(Qt::CustomContextMenu);
     connect(this, &QWidget::customContextMenuRequested,
             this, &TerminalView::setupContextMenu);
 
-    // 终端自身选择深浅分类，窗口的 ElaTheme 变化不改变终端颜色。
-    connect(&ConfigManager::instance(), &ConfigManager::configChanged, this,
-            [this](const QString& path) {
-        if (path == QStringLiteral("terminal.historyCompression.enabled")) { applyHistoryPolicy(); return; }
-        if (path != QStringLiteral("schemes")
-            && path != QStringLiteral("terminal.appearance")
-            && path != QStringLiteral("terminal.colorScheme"))
-            return;
-        if (_colorSchemeUpdatePending)
-            return;
-        _colorSchemeUpdatePending = true;
-        QTimer::singleShot(0, this, [this] {
-            _colorSchemeUpdatePending = false;
-            applyColorScheme();
-        });
-    });
-
-    // 监听 renderer 的 resize 事件，转发给当前 transport
+    // 监听 renderer 与搜索框事件。
     _renderer->installEventFilter(this);
     _searchLine->installEventFilter(this);
+}
 
+void TerminalView::connectSearchSignals()
+{
     _searchDebounce = new QTimer(this);
     _searchDebounce->setSingleShot(true);
     _searchDebounce->setInterval(120);
@@ -232,8 +215,9 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
             return;
         const auto& current = _searchMatches[size_t(_currentSearchMatch)];
         if (current.lineId == match.lineId && current.startCell == match.startCell
-            && current.endCell == match.endCell)
+            && current.endCell == match.endCell) {
             navigateSearch(false);
+        }
     });
     connect(_core, &TerminalCore::searchResultsReady, this,
             [this](const NovaTerm::SearchBatch& batch) {
@@ -248,14 +232,16 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
             navigateSearch(_searchBackwardsOnFirstMatch);
         updateSearchStatus();
     });
+}
 
-    // 这些视图级连接在传输层切换时保持不变。放在 attachTransport() 之外，
-    // 避免反复 attach/detach 导致标题与活动通知信号成倍增加。
+void TerminalView::connectSessionSignals()
+{
+    // 这些视图级连接在传输层切换时保持不变，避免反复 attach/detach 重复绑定。
     connect(_core, &TerminalCore::titleChanged, this,
             [this](const QString& title) {
         if (title.startsWith(QStringLiteral("NOVATERM_CWD_"))) {
             // 内部路径探针借用 OSC 2 传递结果；解析后立即恢复用户原有标题。
-            // 同批中的 shell 提示符可能已发布新标题，不能用旧标题盖回去。
+            // 同批 shell 提示符可能已发布新标题；仅标题未变时才恢复旧标题。
             if (_core->title() == title)
                 _core->writeInput(terminalTitleSequence(_lastTerminalTitle));
             if (!_workingDirectoryRequestPending
@@ -263,7 +249,6 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
                     && !title.startsWith(_workingDirectoryMarker))) {
                 return;
             }
-
             _workingDirectoryRequestPending = false;
             const QString path = title.mid(_workingDirectoryMarker.size());
             _workingDirectoryMarker.clear();
@@ -273,19 +258,21 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
                 emit workingDirectoryRequestFailed();
             return;
         }
-
         _lastTerminalTitle = title;
         emit titleChanged(title);
     });
     connect(_renderer, &TerminalRenderer::activityDetected,
             this, &TerminalView::activityDetected);
+    connect(_renderer, &TerminalRenderer::linkOpenFailed, this,
+            [this](const QString& link) {
+        NovaTerm::Ui::warn(this, tr("Open Link Failed"),
+                           tr("Could not open link: %1").arg(link));
+    });
     connect(_session, &TerminalSession::connected, this,
             [this](ITransport* transport) {
         if (!_session || _session->transport() != transport)
             return;
-
-        // 重连成功后恢复显示层对同一 transport 的跟踪；否则第二次断连
-        // 会被误认为不属于当前视图，无法再次显示重连提示。
+        // 重连后恢复对同一 transport 的跟踪，否则第二次断连不再显示重连提示。
         _displayTransport = transport;
         _serialReconnectPromptActive = false;
         if (_session->runtimeConfig().transportKind == TransportKind::LocalShell) {
@@ -304,7 +291,6 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
             emit shellFinished();
         }
         if (_core && belongsToView) {
-            // 状态提示写入终端流而非控件文本，仍走 tr() 使文案跟随界面语言。
             const QString message = _session && _session->canReconnect()
                 ? tr("[Disconnected] Press Enter to reconnect.")
                 : tr("[Disconnected].");
@@ -318,8 +304,9 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
         // 串口详细打开错误只在新会话首次连接阶段显示，重连使用等待提示。
         if (_session && _session->runtimeConfig().transportKind == TransportKind::Serial
             && (_session->statistics().connectedAt.isValid()
-                || _session->statistics().reconnectCount > 0))
+                || _session->statistics().reconnectCount > 0)) {
             return;
+        }
         if (_core && !error.isEmpty()) {
             _core->writeInput(
                 QStringLiteral("\r\n\x1b[0;31m%1\x1b[0m\r\n")
@@ -329,10 +316,10 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     connect(_session, &TerminalSession::warningOccurred, this,
             [this](ITransport* transport, const QString& warning) {
         if (!_session || _session->transport() != transport
-            || !_core || warning.isEmpty())
+            || !_core || warning.isEmpty()) {
             return;
-        // 能力或容量核验警告在每次连接后仍需可见，不套用详细打开错误的
-        // 去重规则；黄色由终端方案提供，不改变 Session 或文件传输状态。
+        }
+        // 传输警告每次连接都需可见，不套用详细打开错误的去重规则。
         _core->writeInput(
             QStringLiteral("\r\n\x1b[0;33m%1\x1b[0m\r\n")
                 .arg(tr("[Transport warning] %1").arg(warning)).toUtf8());
@@ -340,7 +327,7 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     connect(_session, &TerminalSession::automaticReconnectAttemptStarted, this, [this] {
         if (!_core)
             return;
-        // 每次新连接都会重置 Parser 并清屏，因此等待提示也须重新显示。
+        // 每次新连接都会重置 Parser 并清屏，等待提示须重新显示。
         _serialReconnectPromptActive = true;
         _core->writeInput(QStringLiteral("\r\n\x1b[0;33m%1\x1b[0m")
             .arg(tr("[Reconnecting] Waiting for the serial port")).toUtf8());
@@ -357,14 +344,53 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     connect(_session, &TerminalSession::automaticReconnectSucceeded, this, [this] {
         if (!_core)
             return;
-        // ANSI 绿色由当前终端方案的调色板解析，深浅不跟随程序主题。
         _core->writeInput(QStringLiteral("\r\n\x1b[0;32m%1\x1b[0m\r\n")
             .arg(tr("[Reconnected] Automatic reconnection succeeded.")).toUtf8());
     });
+}
 
-    // PTY 尺寸变更去抖：拖动窗口会产生密集的 resize 事件，每个都触发
-    // 一次 SIGWINCH → shell 重绘，连续拖动即重绘风暴。合并为尺寸稳定后
-    // 的单次通知。
+void TerminalView::connectResizeAndScrollSignals()
+{
+    const auto historyChanged = [this] {
+        if (_historyStatusPending)
+            return;
+        _historyStatusPending = true;
+        QTimer::singleShot(0, this, [this] {
+            _historyStatusPending = false;
+            updateHistoryStatus();
+        });
+    };
+    connect(_core, &TerminalCore::scrollbackChanged, this, historyChanged);
+    connect(_core, &TerminalCore::historyDataReady, this, historyChanged);
+    connect(_core, &TerminalCore::historyPolicyChanged, this, historyChanged);
+    connect(_renderer, &TerminalRenderer::historyReadMessage, this,
+            [this](const QString& message) {
+        _historyStatus->setText(message);
+        _historyStatus->show();
+    });
+
+    // 终端自身选择深浅分类，窗口的 ElaTheme 变化不改变终端颜色。
+    connect(&ConfigManager::instance(), &ConfigManager::configChanged, this,
+            [this](const QString& path) {
+        if (path == QStringLiteral("terminal.historyCompression.enabled")) {
+            applyHistoryPolicy();
+            return;
+        }
+        if (path != QStringLiteral("schemes")
+            && path != QStringLiteral("terminal.appearance")
+            && path != QStringLiteral("terminal.colorScheme")) {
+            return;
+        }
+        if (_colorSchemeUpdatePending)
+            return;
+        _colorSchemeUpdatePending = true;
+        QTimer::singleShot(0, this, [this] {
+            _colorSchemeUpdatePending = false;
+            applyColorScheme();
+        });
+    });
+
+    // PTY 尺寸变更去抖，合并拖动窗口期间的密集 SIGWINCH。
     _resizeDebounce = new QTimer(this);
     _resizeDebounce->setSingleShot(true);
     _resizeDebounce->setInterval(80);
@@ -378,38 +404,20 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
             this, [this](int columns, int rows) {
         _latestResizeColumns = columns;
         _latestResizeRows = rows;
-        // 页步即可见行数：决定滑块长度与点击空白处的翻页幅度。
         _scrollBar->setPageStep(rows);
         _resizeDebounce->start();
     });
 
-    // ── 右侧滚动条 ⇄ 渲染器回看偏移 ──────────────────────────
-    // 渲染器是唯一的滚动状态来源：它在滚轮、键盘回底、历史追加/淘汰与重排
-    // 完成后发布 scrollStateChanged，此处只做坐标换算并写入滚动条。
+    // 渲染器是滚动状态的唯一来源，这里只做坐标换算；滚动条 0 为最旧历史，
+    // maximum 为实时底部。
     connect(_renderer, &TerminalRenderer::scrollStateChanged,
             this, &TerminalView::syncScrollBar);
     connect(_scrollBar, &QAbstractSlider::valueChanged, this, [this](int value) {
         if (_scrollBarSyncing)
             return;
-        // 反向换算：滚动条顶部（0）是最旧历史，底部（maximum）是实时底部。
         _renderer->scrollToLine(_scrollBar->maximum() - value);
     });
     syncScrollBar(_renderer->maximumScrollOffset(), _renderer->scrollOffset());
-
-    if (_ownsSession) {
-        // QObject 按插入顺序销毁子对象。renderer 与 session 均持有 Core 的非拥有
-        // 指针，故仅在所有依赖者都已 parent 到 View 之后才 adopt Core —— 这样它们
-        // 会先于 Core 销毁。优化构建中此前的顺序在 TerminalView 拆卸时造成确定性
-        // UAF，并破坏随后 QLineEdit/QWidgetLineControl 的析构。
-        _core->setParent(this);
-        static_cast<void>(ownedCore.release());
-    }
-
-    // 运行时语言切换：搜索栏占位符等常驻文本需重新应用 tr() 结果。
-    // 右键菜单每次弹出时重建（setupContextMenu），其文本在弹出瞬间已取当前语言。
-    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
-            this, [this](const QString&) { retranslateUi(); });
-    retranslateUi();
 }
 
 TerminalView::~TerminalView()

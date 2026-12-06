@@ -41,6 +41,38 @@ QJsonObject schema(const QJsonObject& properties, const QJsonArray& required)
     return {{"type", "object"}, {"properties", properties}, {"required", required},
         {"additionalProperties", false}};
 }
+// 单遍扫描 UTF-16：同时校验 NUL、孤立代理项与精确 UTF-8 字节上界，避免临时 toUtf8() 堆分配。
+bool validSchemaString(const QString& text, int minLength, int maxLength)
+{
+    const qsizetype length = text.size();
+    if (length < minLength || length > maxLength)
+        return false;
+    const QChar* data = text.constData();
+    qsizetype utf8Bytes = 0;
+    for (qsizetype i = 0; i < length; ++i) {
+        const char16_t unit = data[i].unicode();
+        if (unit == 0)
+            return false;
+        if (unit <= 0x7Fu) {
+            utf8Bytes += 1;
+        } else if (unit <= 0x7FFu) {
+            utf8Bytes += 2;
+        } else if (QChar::isHighSurrogate(unit)) {
+            // Reject lone UTF-16 surrogates instead of silently replacing input during encoding.
+            if (++i >= length || !QChar::isLowSurrogate(data[i].unicode()))
+                return false;
+            utf8Bytes += 4;
+        } else if (QChar::isLowSurrogate(unit)) {
+            return false;
+        } else {
+            utf8Bytes += 3;
+        }
+        if (utf8Bytes > maxLength)
+            return false;
+    }
+    return true;
+}
+
 bool validSchemaValue(const QJsonValue& value, const QJsonObject& rule)
 {
     if (rule.contains("oneOf")) {
@@ -54,17 +86,9 @@ bool validSchemaValue(const QJsonValue& value, const QJsonObject& rule)
     const auto type = rule.value("type").toString();
     if (type == "string") {
         if (!value.isString()) return false;
-        const auto text = value.toString();
-        if (text.contains(QChar::Null) || text.size() < rule.value("minLength").toInt()
-            || text.size() > rule.value("maxLength").toInt(1024)
-            || text.toUtf8().size() > rule.value("maxLength").toInt(1024)) return false;
-        // Reject lone UTF-16 surrogates instead of silently replacing input during encoding.
-        for (qsizetype i = 0; i < text.size(); ++i) {
-            if (text[i].isHighSurrogate()) {
-                if (++i >= text.size() || !text[i].isLowSurrogate()) return false;
-            } else if (text[i].isLowSurrogate()) return false;
-        }
-        return true;
+        return validSchemaString(value.toString(),
+                                 rule.value("minLength").toInt(),
+                                 rule.value("maxLength").toInt(1024));
     }
     if (type == "integer") {
         const auto number = value.toDouble();

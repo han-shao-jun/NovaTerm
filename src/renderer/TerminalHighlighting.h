@@ -29,7 +29,9 @@ enum class TerminalHighlightRole
     Path
 };
 
-// 单条高亮规则：正则 + 角色 + 可选数据驱动前置过滤字面量。
+// 单条高亮规则：正则 + 角色 + 可选数据驱动字面量前置过滤。
+// prefilterLiterals 为空时始终直接运行正则（保证零漏判）；非空时仅当行文本
+// 包含其中任意一项（沿用 pattern 的大小写敏感选项）才执行正则匹配。
 struct TerminalHighlightRule
 {
     QRegularExpression pattern;
@@ -38,17 +40,19 @@ struct TerminalHighlightRule
     /// Renderer 不再自动从正则推导字面量：规则提供方须自行填写，否则该规则
     /// 会在每帧每个可见行上执行正则（热路径开销）。字面量必须是所有可能匹配
     /// 的必要子串，否则会漏判。
-    QStringList prefilterLiterals;
+    QVector<QString> prefilterLiterals;
 };
 
-inline bool highlightRuleMayMatch(const TerminalHighlightRule& rule, const QString& text)
+[[nodiscard]] inline bool ruleMatchesPrefilter(
+    const TerminalHighlightRule& rule, const QString& text)
 {
     if (rule.prefilterLiterals.isEmpty())
         return true;
     const Qt::CaseSensitivity sensitivity =
-        rule.pattern.patternOptions().testFlag(QRegularExpression::CaseInsensitiveOption)
-        ? Qt::CaseInsensitive
-        : Qt::CaseSensitive;
+        rule.pattern.patternOptions().testFlag(
+            QRegularExpression::CaseInsensitiveOption)
+            ? Qt::CaseInsensitive
+            : Qt::CaseSensitive;
     for (const QString& literal : rule.prefilterLiterals) {
         if (text.contains(literal, sensitivity))
             return true;
@@ -68,7 +72,7 @@ inline QVector<TerminalHighlightSpan> terminalHighlightSpans(
 {
     QVector<TerminalHighlightSpan> spans;
     for (qsizetype i = 0; i < rules.size(); ++i) {
-        if (!highlightRuleMayMatch(rules[i], text))
+        if (!ruleMatchesPrefilter(rules[i], text))
             continue;
         auto matches = rules[i].pattern.globalMatch(text);
         while (matches.hasNext()) {
@@ -97,10 +101,10 @@ inline std::optional<TerminalHighlightRole> matchTerminalHighlight(
     const QString& text)
 {
     for (const TerminalHighlightRule& rule : rules) {
-        if (highlightRuleMayMatch(rule, text)
-            && rule.pattern.isValid() && rule.pattern.match(text).hasMatch()) {
+        if (!ruleMatchesPrefilter(rule, text))
+            continue;
+        if (rule.pattern.isValid() && rule.pattern.match(text).hasMatch())
             return rule.role;
-        }
     }
     return std::nullopt;
 }
