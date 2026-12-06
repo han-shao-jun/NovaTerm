@@ -66,6 +66,27 @@ void codecTests() {
     source[0].cells[0].foreground.type = ColorType(9);
     require(!ScrollbackBlockCodec::encode(source), "bad enum accepted");
     require(bool(ScrollbackBlockCodec::decode(ScrollbackBlockCodec::encode({}).block)), "empty block failed");
+
+    // 独立构造 v1 小端原始块，避免编解码同步改错后往返测试仍通过。
+    EncodedHistoryBlock raw;
+    raw.encoding = HistoryEncoding::Raw;
+    raw.index = {{1, 1, 0, true}};
+    raw.payload = {0x2d, 0x4e, 0, 0, 0x42, '\xf6', 1, 0};
+    raw.payload.resize(38);
+    raw.payload[24] = 2;
+    raw.payload[25] = 1;
+    raw.payloadBytes = raw.serializedBytes = raw.payload.size();
+    raw.decodedBytes = ScrollbackBlockCodec::decodedCharge(raw.index);
+    const auto fixture = ScrollbackBlockCodec::decode(raw);
+    require(bool(fixture), "valid raw cell rejected");
+    const auto& restored = fixture.lines.at(0).cells.at(0);
+    require(restored.chars[0] == 0x4e2d && restored.chars[1] == 0x1f642
+        && restored.width == 2 && restored.attributes.bold, "raw cell layout changed");
+    raw.payload[28] = '\xff';
+    require(!ScrollbackBlockCodec::decode(raw), "invalid raw color accepted");
+    raw.payload.pop_back();
+    raw.payloadBytes = raw.payload.size();
+    require(!ScrollbackBlockCodec::decode(raw), "short raw cell accepted");
 }
 void storageTests() {
     ChunkedScrollback storage(-1, 1024 * 1024, 2);
@@ -157,6 +178,64 @@ void cachePressureTests() {
     resources.trim();
     require(resources.statistics().decodedBytes == 0, "recovered block leaked a cache charge");
 }
+void decodedCacheLruTests() {
+    LogicalLine row;
+    row.id = 1;
+    row.cells.resize(1000);
+    const auto encoded = ScrollbackBlockCodec::encode({row});
+    require(bool(encoded), "cache fixture encode failed");
+    const auto a = std::make_shared<const EncodedHistoryBlock>(encoded.block);
+    const auto b = std::make_shared<const EncodedHistoryBlock>(encoded.block);
+    const auto c = std::make_shared<const EncodedHistoryBlock>(encoded.block);
+
+    // 可同时解压并保留两块；载入第三块需要淘汰其中一块。
+    HistoryResourceLimits limits;
+    limits.storeDecodedBytes = 2 * std::size_t(a->decodedBytes + a->serializedBytes + 512);
+    limits.processDecodedBytes = 2 * limits.storeDecodedBytes;
+    HistoryResources resources(limits);
+    const auto reader = resources.createContext();
+    const auto other = resources.createContext();
+    require(reader && other, "cache contexts unavailable");
+    require(bool(other->read(a, 0, HistoryReadMode::Synchronous)), "second store seed failed");
+    for (int repeat = 0; repeat < 100; ++repeat) {
+        for (const auto& block : {a, b, a, c})
+            require(bool(reader->read(block, 0, HistoryReadMode::Synchronous)), "LRU read failed");
+    }
+    require(resources.statistics().cacheHits == 199, "hot block evicted before oldest block");
+    require(bool(other->read(a, 0, HistoryReadMode::CacheOnly)), "store pressure evicted another store");
+
+    // 驻留额度通过公开统计取得，只容纳常驻数据时不能受理解压峰值。
+    const auto resident = other->statistics().decodedBytes;
+    require(resident >= a->decodedBytes && resident < a->decodedBytes + a->serializedBytes,
+        "decoded cache retained scratch charge");
+    limits.processDecodedBytes = limits.storeDecodedBytes = resident + std::size_t(a->serializedBytes) - 1;
+    HistoryResources constrained(limits);
+    const auto tight = constrained.createContext();
+    require(tight->read(a, 0, HistoryReadMode::Synchronous).status() == HistoryReadStatus::Busy,
+        "temporary decode peak exceeded limit");
+
+    ++limits.storeDecodedBytes;
+    ++limits.processDecodedBytes;
+    HistoryResources exactPeak(limits);
+    const auto sequential = exactPeak.createContext();
+    auto pin = sequential->read(a, 0, HistoryReadMode::Sequential);
+    require(bool(pin) && exactPeak.statistics().decodedBytes == resident, "exact peak decode failed");
+    pin = {};
+    require(exactPeak.statistics().decodedBytes == 0, "sequential read leaked a charge");
+
+    // 只有进程总额度不足时，跳过正在使用的旧块，回收另一终端最旧的可用块。
+    limits.processDecodedBytes += resident;
+    limits.storeDecodedBytes = limits.processDecodedBytes;
+    HistoryResources shared(limits);
+    const auto first = shared.createContext();
+    const auto second = shared.createContext();
+    auto retained = first->read(a, 0, HistoryReadMode::Synchronous);
+    require(bool(retained) && bool(second->read(b, 0, HistoryReadMode::Synchronous)), "global LRU setup failed");
+    require(bool(first->read(c, 0, HistoryReadMode::Synchronous)), "global pressure prevented eviction");
+    require(second->statistics().decodedBytes == 0 && shared.statistics().decodedBytes == 2 * resident,
+        "global LRU did not reclaim the unpinned block");
+    require(bool(first->read(a, 0, HistoryReadMode::CacheOnly)), "global LRU evicted a pinned block");
+}
 void multiStoreAndCancellationTests() {
     auto runtime = std::make_shared<HistoryCompressionService>();
     std::vector<std::shared_ptr<HistoryRegistration>> stores;
@@ -224,6 +303,6 @@ void allocationLifetimeTests() {
     require(runtime->statistics().resources.payloadResidentBytes == 0, "released snapshot charge leaked");
 }
 int main() {
-    try { codecTests(); storageTests(); compressionTests(); cachePressureTests(); multiStoreAndCancellationTests(); coldReadDedupAndLifetimeTests(); allocationLifetimeTests(); std::cout << "history: codec/storage/cache/service PASS\n"; return 0; }
+    try { codecTests(); storageTests(); compressionTests(); cachePressureTests(); decodedCacheLruTests(); multiStoreAndCancellationTests(); coldReadDedupAndLifetimeTests(); allocationLifetimeTests(); std::cout << "history: codec/storage/cache/service PASS\n"; return 0; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

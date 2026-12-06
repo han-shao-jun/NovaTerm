@@ -16,20 +16,32 @@ struct DecodedEntry {
     std::weak_ptr<const EncodedHistoryBlock> block;
     std::vector<LogicalLine> lines;
     std::size_t bytes{0};
-    std::shared_ptr<std::atomic<u64>> released;
+
+    // 仅在发布共享句柄之前或析构期间归还额度。
+    void releaseBytes(std::size_t amount)
+    {
+        process->fetch_sub(amount);
+        store->fetch_sub(amount);
+        bytes -= amount;
+    }
 
     ~DecodedEntry()
     {
         std::vector<LogicalLine>().swap(lines);
-        if (bytes) {
-            process->fetch_sub(bytes);
-            store->fetch_sub(bytes);
-            if (released) {
-                ++*released;
-            }
-        }
+        if (bytes)
+            releaseBytes(bytes);
     }
 };
+
+std::size_t scratchBytes(const EncodedHistoryBlock& block)
+{
+    return block.encoding == HistoryEncoding::Lz4 ? std::size_t(block.serializedBytes) : 0;
+}
+
+std::size_t decodeCharge(const EncodedHistoryBlock& block)
+{
+    return std::size_t(block.decodedBytes) + sizeof(DecodedEntry) + 256 + scratchBytes(block);
+}
 
 // 必须在持有 HistoryResources::State::mutex 时调用：
 // 当 LRU 是唯一持有者（use_count == 1）时，其他线程无法在锁外拿到新的拷贝，
@@ -47,7 +59,6 @@ struct HistoryResources::State {
     Charge payload{std::make_shared<std::atomic<std::size_t>>(0)};
     Charge decoded{std::make_shared<std::atomic<std::size_t>>(0)};
     std::size_t reserved{0};
-    std::shared_ptr<std::atomic<u64>> released{std::make_shared<std::atomic<u64>>(0)};
     u64 hits{0};
     u64 misses{0};
     u64 busy{0};
@@ -70,19 +81,56 @@ struct HistoryResources::State {
         }
     }
 
+    // 在资源锁内评估可回收额度；只有 worker 实际申请时才淘汰。
+    bool canDecodeAfterTrim(const Charge& store, std::size_t bytes) const
+    {
+        if (bytes > limits.processDecodedBytes || bytes > limits.storeDecodedBytes)
+            return false;
+        auto processUsed = decoded->load();
+        auto storeUsed = store->load();
+        const auto fits = [&] {
+            return processUsed <= limits.processDecodedBytes - bytes
+                && storeUsed <= limits.storeDecodedBytes - bytes;
+        };
+        if (fits())
+            return true;
+        for (const auto& entry : lru) {
+            if (isEntryPinnedByCaller(entry))
+                continue;
+            processUsed -= entry->bytes;
+            if (entry->store == store)
+                storeUsed -= entry->bytes;
+            if (fits())
+                return true;
+        }
+        return false;
+    }
+
+    // LRU 表头最旧。单终端额度只回收该终端，进程额度可跨终端回收。
+    void evictTo(const Charge& account, std::size_t target)
+    {
+        for (auto it = lru.begin(); account->load() > target && it != lru.end();) {
+            if ((account == decoded || (*it)->store == account) && !isEntryPinnedByCaller(*it))
+                it = lru.erase(it);
+            else
+                ++it;
+        }
+    }
+
     bool acquire(const Charge& store, std::size_t bytes)
     {
         if (bytes > limits.processDecodedBytes || bytes > limits.storeDecodedBytes) {
             return false;
         }
-        if (decoded->load() + bytes > limits.processDecodedBytes
-            || store->load() + bytes > limits.storeDecodedBytes) {
-            trim();
-        }
-        if (decoded->load() + bytes > limits.processDecodedBytes
-            || store->load() + bytes > limits.storeDecodedBytes) {
-            ++busy;
-            return false;
+        const auto storeTarget = limits.storeDecodedBytes - bytes;
+        const auto processTarget = limits.processDecodedBytes - bytes;
+        if (store->load() > storeTarget || decoded->load() > processTarget) {
+            if (!canDecodeAfterTrim(store, bytes)) {
+                ++busy;
+                return false;
+            }
+            evictTo(store, storeTarget);
+            evictTo(decoded, processTarget);
         }
         decoded->fetch_add(bytes);
         store->fetch_add(bytes);
@@ -108,7 +156,6 @@ struct HistoryReadContext::State {
     struct ColdRead {
         std::weak_ptr<const EncodedHistoryBlock> block;
         HistoryReadStatus status{HistoryReadStatus::Pending};
-        u64 released{0};
         std::string error;
     };
     std::vector<ColdRead> cold;
@@ -227,6 +274,7 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
         return PinnedHistoryChunk(HistoryReadStatus::DecodeError, "history size limit");
     }
     const auto resources = _state->resources;
+    bool canQueue = true;
     {
         std::lock_guard<std::mutex> lock(resources->mutex);
         for (auto it = resources->lru.begin(); it != resources->lru.end(); ++it) {
@@ -240,6 +288,8 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
             }
         }
         ++resources->misses;
+        if (mode == HistoryReadMode::CacheOnly)
+            canQueue = resources->canDecodeAfterTrim(_state->decoded, decodeCharge(*block));
     }
     if (mode == HistoryReadMode::CacheOnly) {
         std::lock_guard<std::mutex> lock(_state->callbacks);
@@ -250,16 +300,12 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
         auto found = std::find_if(_state->cold.begin(), _state->cold.end(),
             [&](const auto& item) { return item.block.lock() == block; });
         if (found != _state->cold.end()) {
-            if (found->status != HistoryReadStatus::Busy
-                || found->released == resources->released->load()) {
-                return PinnedHistoryChunk(found->status, found->error);
-            }
-            _state->cold.erase(found);
+            return PinnedHistoryChunk(found->status, found->error);
         }
-        if (_state->cold.size() >= 32) {
+        if (!canQueue || _state->cold.size() >= 32) {
             return PinnedHistoryChunk(HistoryReadStatus::Busy);
         }
-        _state->cold.push_back({block, HistoryReadStatus::Pending, 0, {}});
+        _state->cold.push_back({block, HistoryReadStatus::Pending, {}});
         const bool queued = _state->coldRequest && _state->coldRequest(block);
         if (!queued) {
             _state->cold.pop_back();
@@ -313,8 +359,7 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
     auto entry = std::make_shared<DecodedEntry>();
     {
         // 同步 worker 的序列化缓冲也计入解码额度；同块并发最终合并进 LRU。
-        const auto charge = std::size_t(block->decodedBytes + block->serializedBytes)
-            + sizeof(DecodedEntry) + 256;
+        const auto charge = decodeCharge(*block);
         std::lock_guard<std::mutex> lock(resources->mutex);
         for (const auto& item : resources->loading) {
             if (item.block.lock() == block && item.store == _state->decoded) {
@@ -327,7 +372,6 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
         entry->process = resources->decoded;
         entry->store = _state->decoded;
         entry->bytes = charge;
-        entry->released = resources->released;
         const auto store = _state->decoded;
         resources->loading.push_back({block, store});
         // 注册成功后只复制已有句柄，避免在持锁期间分配清理对象。
@@ -340,6 +384,9 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
         ++resources->errors;
         return PinnedHistoryChunk(HistoryReadStatus::DecodeError, result.error);
     }
+    // decode 返回时 LZ4 临时缓冲已析构；仅行数据及条目开销随句柄继续计费。
+    if (const auto scratch = scratchBytes(*block))
+        entry->releaseBytes(scratch);
     entry->lines = std::move(result.lines);
     entry->block = std::move(block);
     if (mode == HistoryReadMode::Sequential) {
@@ -387,7 +434,6 @@ PinnedHistoryLine HistoryReadContext::copy(const LogicalLine& line)
         entry->process = resources->decoded;
         entry->store = _state->decoded;
         entry->bytes = charge;
-        entry->released = resources->released;
     }
     entry->lines.push_back(line);
     const auto* ptr = &entry->lines.front();
@@ -409,12 +455,11 @@ void HistoryReadContext::completeCold(
     if (found == _state->cold.end()) {
         return;
     }
-    if (result) {
+    if (result || result.status() == HistoryReadStatus::Busy) {
         _state->cold.erase(found);
     } else {
         found->status = result.status();
         found->error = result.error();
-        found->released = _state->resources->released->load();
     }
 }
 

@@ -4,6 +4,7 @@
 #include "ScrollbackBlockCodec.h"
 #include <lz4.h>
 #include <algorithm>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -15,10 +16,15 @@ constexpr u32 AttributeMask = (1u << 14) - 1;
 void put(char*& bytes, u64 value, unsigned count) {
     for (unsigned n = 0; n < count; ++n) *bytes++ = char((value >> (n * 8)) & 255);
 }
-u64 get(const std::vector<char>& bytes, std::size_t& offset, unsigned count) {
+u64 get(const char*& bytes, unsigned count) {
     u64 value = 0;
-    for (unsigned n = 0; n < count; ++n) value |= u64(static_cast<u8>(bytes.at(offset++))) << (n * 8);
+    for (unsigned n = 0; n < count; ++n) value |= u64(static_cast<u8>(*bytes++)) << (n * 8);
     return value;
+}
+// 仅复制定宽码点数组；大端平台仍按格式逐字段读写。
+bool littleEndian() {
+    const u32 one = 1;
+    return *reinterpret_cast<const unsigned char*>(&one) == 1;
 }
 u32 attributes(const CellAttributes& a) {
     return u32(a.bold) | (u32(a.underline) << 1) | (u32(a.italic) << 2)
@@ -39,14 +45,14 @@ void writeColor(char*& bytes, const TerminalColor& color) {
     put(bytes, u64(u8(color.type)) | (u64(color.index) << 8) | (u64(color.red) << 16)
         | (u64(color.green) << 24) | (u64(color.blue) << 32), 5);
 }
-TerminalColor readColor(const std::vector<char>& bytes, std::size_t& offset) {
+TerminalColor readColor(const char*& bytes) {
     TerminalColor c;
-    c.type = ColorType(get(bytes, offset, 1)); c.index = u8(get(bytes, offset, 1));
-    c.red = u8(get(bytes, offset, 1)); c.green = u8(get(bytes, offset, 1)); c.blue = u8(get(bytes, offset, 1));
+    c.type = ColorType(get(bytes, 1)); c.index = u8(get(bytes, 1));
+    c.red = u8(get(bytes, 1)); c.green = u8(get(bytes, 1)); c.blue = u8(get(bytes, 1));
     if (c.type > ColorType::Rgb) throw std::runtime_error("invalid color type");
     return c;
 }
-void validate(const EncodedHistoryBlock& b, HistoryCodecLimits limits) {
+std::size_t validatedDecodedCharge(const EncodedHistoryBlock& b, HistoryCodecLimits limits) {
     if (b.version != 1 || (b.encoding != HistoryEncoding::Raw && b.encoding != HistoryEncoding::Lz4))
         throw std::runtime_error("unsupported history format");
     if (b.index.size() > limits.lines || b.serializedBytes > limits.serializedBytes
@@ -61,10 +67,12 @@ void validate(const EncodedHistoryBlock& b, HistoryCodecLimits limits) {
             throw std::runtime_error("invalid history index");
         expected += row.cells * CellBytes; previous = row.id;
     }
-    if (expected != b.serializedBytes || b.decodedBytes != ScrollbackBlockCodec::decodedCharge(b.index)
-        || b.decodedBytes > limits.decodedBytes) throw std::runtime_error("invalid decoded allocation bound");
+    const auto charge = ScrollbackBlockCodec::decodedCharge(b.index);
+    if (expected != b.serializedBytes || charge > limits.decodedBytes)
+        throw std::runtime_error("invalid decoded allocation bound");
     if (b.encoding == HistoryEncoding::Raw && b.payloadBytes != expected)
         throw std::runtime_error("raw history length mismatch");
+    return charge;
 }
 } // namespace
 std::size_t EncodedHistoryBlock::byteSize() const {
@@ -96,14 +104,19 @@ HistoryEncodeResult ScrollbackBlockCodec::encode(const std::vector<LogicalLine>&
             b.index.push_back({line.id, u64(line.cells.size()), b.serializedBytes, line.hardBreak});
             b.serializedBytes += u64(line.cells.size()) * CellBytes;
         }
-        b.decodedBytes = decodedCharge(b.index);
-        validate(b, limits);
+        b.decodedBytes = validatedDecodedCharge(b, limits);
         // The validated index fixes the exact byte count; write each field once
         // without a vector capacity check for every serialized byte.
         std::vector<char> bytes(static_cast<std::size_t>(b.serializedBytes));
         char* cursor = bytes.data();
         for (const auto& line : lines) for (const auto& cell : line.cells) {
-            for (auto cp : cell.chars) put(cursor, cp, 4);
+            if (littleEndian()) {
+                constexpr auto bytesPerArray = MaxCharsPerCell * sizeof(u32);
+                std::memcpy(cursor, cell.chars.data(), bytesPerArray);
+                cursor += bytesPerArray;
+            } else {
+                for (auto cp : cell.chars) put(cursor, cp, 4);
+            }
             if (cell.width > 2 || cell.attributes.underlineStyle > UnderlineStyle::Curly)
                 throw std::runtime_error("invalid cell fields");
             put(cursor, cell.width, 1); put(cursor, attributes(cell.attributes), 2);
@@ -124,24 +137,36 @@ HistoryEncodeResult ScrollbackBlockCodec::encode(const std::vector<LogicalLine>&
 HistoryDecodeResult ScrollbackBlockCodec::decode(const EncodedHistoryBlock& b, HistoryCodecLimits limits) {
     HistoryDecodeResult result;
     try {
-        validate(b, limits);
-        std::vector<char> bytes(std::size_t(b.serializedBytes), '\0');
-        if (b.encoding == HistoryEncoding::Raw) std::copy(b.payload.begin(), b.payload.end(), bytes.begin());
-        else if (bytes.empty() || LZ4_decompress_safe(b.payload.data(), bytes.data(), int(b.payload.size()), int(bytes.size())) != int(bytes.size()))
-            throw std::runtime_error("history decompression length mismatch");
+        if (validatedDecodedCharge(b, limits) != b.decodedBytes)
+            throw std::runtime_error("invalid decoded allocation bound");
+        std::vector<char> unpacked;
+        const char* cursor = b.payload.data();
+        if (b.encoding == HistoryEncoding::Lz4) {
+            unpacked.resize(std::size_t(b.serializedBytes));
+            if (unpacked.empty() || LZ4_decompress_safe(b.payload.data(), unpacked.data(),
+                    int(b.payload.size()), int(unpacked.size())) != int(unpacked.size()))
+                throw std::runtime_error("history decompression length mismatch");
+            cursor = unpacked.data();
+        }
         result.lines.reserve(b.index.size());
-        std::size_t offset = 0;
+        // 索引已验证每行长度及总字节数，LZ4 输出也已核对；按固定字段顺序读取。
         for (const auto& row : b.index) {
             LogicalLine line; line.id = row.id; line.hardBreak = row.hardBreak;
             line.cells.resize(std::size_t(row.cells));
             for (auto& cell : line.cells) {
-                for (auto& cp : cell.chars) cp = u32(get(bytes, offset, 4));
-                cell.width = u8(get(bytes, offset, 1));
-                const auto bits = u32(get(bytes, offset, 2)); restore(cell.attributes, bits);
-                cell.attributes.underlineStyle = UnderlineStyle(get(bytes, offset, 1));
+                if (littleEndian()) {
+                    constexpr auto bytesPerArray = MaxCharsPerCell * sizeof(u32);
+                    std::memcpy(cell.chars.data(), cursor, bytesPerArray);
+                    cursor += bytesPerArray;
+                } else {
+                    for (auto& cp : cell.chars) cp = u32(get(cursor, 4));
+                }
+                cell.width = u8(get(cursor, 1));
+                const auto bits = u32(get(cursor, 2)); restore(cell.attributes, bits);
+                cell.attributes.underlineStyle = UnderlineStyle(get(cursor, 1));
                 if (cell.width > 2 || bits > AttributeMask || cell.attributes.underlineStyle > UnderlineStyle::Curly)
                     throw std::runtime_error("invalid decoded cell fields");
-                cell.foreground = readColor(bytes, offset); cell.background = readColor(bytes, offset);
+                cell.foreground = readColor(cursor); cell.background = readColor(cursor);
             }
             result.lines.push_back(std::move(line));
         }
