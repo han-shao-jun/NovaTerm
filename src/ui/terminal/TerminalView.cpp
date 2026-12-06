@@ -29,6 +29,7 @@
 #include "ElaScrollBar.h"
 #include "ElaPushButton.h"
 #include "ElaText.h"
+#include "ElaTheme.h"
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -145,21 +146,28 @@ void TerminalView::buildLayout()
     _searchBar = new QWidget(this);
     // 搜索栏只占内容所需的一行高度，窗口增高时空间全部分配给终端。
     _searchBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    _searchBar->setAutoFillBackground(true);
     auto* searchLayout = new QHBoxLayout(_searchBar);
-    searchLayout->setContentsMargins(4, 4, 4, 4);
-    searchLayout->setSpacing(4);
+    searchLayout->setContentsMargins(8, 5, 8, 5);
+    searchLayout->setSpacing(6);
     _searchLine = new ElaLineEdit(_searchBar);
     _searchLine->setObjectName(QStringLiteral("terminalSearchText"));
     _searchLine->setClearButtonEnabled(true);
+    _searchLine->setFixedHeight(32);
     searchLayout->addWidget(_searchLine, 1);
     _searchStatus = new ElaText(_searchBar);
     _searchStatus->setObjectName(QStringLiteral("terminalSearchStatus"));
+    _searchStatus->setTextStyle(ElaTextType::Body);
+    _searchStatus->setTextPixelSize(12);
+    _searchStatus->setWordWrap(false);
     searchLayout->addWidget(_searchStatus);
     _searchPrevious = new ElaPushButton(_searchBar);
     _searchNext = new ElaPushButton(_searchBar);
     _searchClose = new ElaPushButton(_searchBar);
     for (auto* button : {_searchPrevious, _searchNext, _searchClose}) {
         button->setFocusPolicy(Qt::NoFocus);
+        button->setBorderRadius(5);
+        button->setFixedHeight(32);
         searchLayout->addWidget(button);
     }
     _searchBar->hide();
@@ -181,8 +189,29 @@ void TerminalView::buildLayout()
     _historyStatus = new ElaText(this);
     _historyStatus->setObjectName(QStringLiteral("terminalHistoryStatus"));
     _historyStatus->setTextPixelSize(11);
+    _historyStatus->setWordWrap(false);
+    _historyStatus->setContentsMargins(8, 3, 8, 3);
+    _historyStatus->setAutoFillBackground(true);
     _historyStatus->hide();
     layout->addWidget(_historyStatus);
+
+    // 搜索栏与历史状态栏属于应用 UI 壳层，底色须跟随应用深浅主题，避免与相反明暗的
+    // 终端背景叠加造成黑底黑字或白底白字。
+    const auto syncChromeSurface = [this](ElaThemeType::ThemeMode mode) {
+        const QColor surface = ElaThemeColor(mode, WindowBase);
+        if (_searchBar) {
+            QPalette pal = _searchBar->palette();
+            pal.setColor(QPalette::Window, surface);
+            _searchBar->setPalette(pal);
+        }
+        if (_historyStatus) {
+            QPalette pal = _historyStatus->palette();
+            pal.setColor(QPalette::Window, surface);
+            _historyStatus->setPalette(pal);
+        }
+    };
+    syncChromeSurface(eTheme->getThemeMode());
+    connect(eTheme, &ElaTheme::themeModeChanged, this, syncChromeSurface);
 
     setFocusProxy(_renderer);
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -798,8 +827,9 @@ void TerminalView::showFileTransfer()
     }
     _serialFileTransfer = controller;
     if (!_transferDialog) {
+        QWidget* owner = window();
         _transferDialog = new SerialFileTransferDialog(controller,
-            NovaTerm::FileTransfer::Direction::Send, this);
+            NovaTerm::FileTransfer::Direction::Send, owner ? owner : this);
     }
     _transferDialog->show();
     _transferDialog->raise();

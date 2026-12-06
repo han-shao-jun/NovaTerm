@@ -24,6 +24,7 @@
 #include "ui/pages/SettingsPage.h"
 #include "ui/pages/SessionPage.h"
 #include "ui/pages/AboutPage.h"
+#include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/DraggableDockWidget.h"
 #include "ui/widgets/MessagePrompts.h"
 #include "ui/widgets/SessionPanel.h"
@@ -262,8 +263,11 @@ MainWindow::MainWindow(QWidget* parent, std::shared_ptr<NovaTerm::HistoryCompres
 
     auto* closeCentral = new QWidget(_closeDialog);
     auto* closeLayout = new QVBoxLayout(closeCentral);
-    closeLayout->setContentsMargins(24, 20, 24, 20);
-    _closeLabel = new QLabel(closeCentral);
+    closeLayout->setContentsMargins(24, 20, 24, 16);
+    closeLayout->setSpacing(12);
+    _closeLabel = new ElaText(closeCentral);
+    _closeLabel->setTextStyle(ElaTextType::BodyStrong);
+    _closeLabel->setTextPixelSize(14);
     _closeLabel->setWordWrap(true);
     closeLayout->addWidget(_closeLabel);
     _closeDontAskAgainCheck = new ElaCheckBox(closeCentral);
@@ -1168,10 +1172,12 @@ void MainWindow::runSessionDialog(
     if (!_sessionDialog) {
         _sessionDialog = new ElaDialog(this);
         _sessionDialog->setWindowTitle(tr("Session"));
-        _sessionDialog->resize(1000, 600);
+        _sessionDialog->setIsStayTop(false);
+        _sessionDialog->setMinimumSize(780, 520);
         _sessionDialog->setWindowModality(Qt::ApplicationModal);
         _sessionDialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-        _sessionDialog->setAppBarHeight(30);
+        constexpr int SessionDialogAppBarHeight = 36;
+        _sessionDialog->setAppBarHeight(SessionDialogAppBarHeight);
 
         // SessionPage 属于本次对话框调用。对话框在 exec() 返回后、终端/RHI
         // 控件创建前销毁，二者的字体与图形资源清理不会重叠。
@@ -1180,6 +1186,10 @@ void MainWindow::runSessionDialog(
         sessionPage->selectTransport(initialKind);
         if (initialConfig)
             sessionPage->applyRuntimeConfig(*initialConfig, secret);
+
+        // 按 4 种协议表单最高内容动态设定弹窗高度，确保所有表单项一屏完整可见。
+        const int preferredHeight = sessionPage->requiredContentHeight() + SessionDialogAppBarHeight;
+        NovaTerm::Ui::clampDialogToScreen(_sessionDialog, QSize(940, preferredHeight));
 
         connect(sessionPage, &SessionPage::localSessionRequested, this,
                 [this](TerminalView::LocalShellType type,
@@ -1315,9 +1325,16 @@ void MainWindow::showSettingsDialog()
 {
     auto* dialog = new ElaDialog(this);
     dialog->setWindowTitle(tr("Settings"));
-    dialog->resize(900, 640);
+    dialog->setIsStayTop(false);
+    dialog->setMinimumSize(760, 520);
+    NovaTerm::Ui::clampDialogToScreen(dialog, QSize(900, 660));
     dialog->setWindowModality(Qt::ApplicationModal);
     dialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
+    dialog->setAppBarHeight(36);
+    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
+            dialog, [dialog](const QString&) {
+        dialog->setWindowTitle(MainWindow::tr("Settings"));
+    });
 
     // 以 MainWindow 作为父对象构造，使窗口相关控件
     // （绘制模式 / 窗口特效 / 页面切换模式）仍能定位到它；
@@ -1363,6 +1380,7 @@ void MainWindow::showAboutDialog()
     // ── 使用 AboutPage 构建关于内容 ──
     auto* aboutPage = new AboutPage(dialog);
     aboutPage->setTitleVisible(false);
+    aboutPage->setMinimumWidth(440);
     dialog->setCentralWidget(aboutPage);
 
     // ── 语言切换支持：仅更新对话框外框，内容由 AboutPage 自行管理 ──

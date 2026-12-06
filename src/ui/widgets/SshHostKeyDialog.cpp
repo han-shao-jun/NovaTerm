@@ -1,15 +1,16 @@
 /**
  * @file   SshHostKeyDialog.cpp
- * @brief  主机密钥验证对话框实现：指纹展示与 Accept/Reject。
+ * @brief  主机密钥验证对话框实现：纯 ElaWidgetTools 控件（ElaDialog + ElaScrollPageArea + ElaText + ElaPushButton）。
  */
 #include "SshHostKeyDialog.h"
+#include "DialogThemeHelper.h"
 
 #include "ElaPushButton.h"
 #include "ElaScrollPageArea.h"
 #include "ElaText.h"
-#include "ElaTheme.h"
 
 #include <QFontDatabase>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 
@@ -18,26 +19,25 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
 {
     setWindowTitle(tr("Confirm SSH Host Key"));
     setModal(true);
+    setIsStayTop(false);
     setMinimumWidth(520);
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(32);
+    setAppBarHeight(36);
 
     const bool changed = info.status == SshHostKeyStatus::Changed;
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(24, 44, 24, 16);
-    layout->setSpacing(12);
+    // ElaAppBar 已通过窗口 contentsMargins 预留标题栏高度，此处只留舒适的顶部留白。
+    layout->setContentsMargins(24, 14, 24, 20);
+    layout->setSpacing(14);
 
-    // 标题 + 警告图标
-    auto* titleRow = new QHBoxLayout();
-    titleRow->setSpacing(10);
-    auto* iconLabel = new ElaText(this);
-    iconLabel->setElaIcon(ElaIconType::TriangleExclamation);
-    iconLabel->setTextPixelSize(28);
-    iconLabel->setAlignment(Qt::AlignCenter);
-    iconLabel->setFixedSize(32, 32);
-    iconLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    titleRow->addWidget(iconLabel);
+    // ── 标题 + Ela 图标 ─────────────────────────────────────
+    auto* titleRow = new QHBoxLayout;
+    titleRow->setSpacing(12);
+    auto* iconLabel = NovaTerm::Ui::createIconText(
+        changed ? ElaIconType::TriangleExclamation : ElaIconType::ShieldHalved, 26, this);
+    iconLabel->setFixedSize(34, 34);
+    titleRow->addWidget(iconLabel, 0, Qt::AlignTop);
 
     const QString title = (changed
         ? tr("Warning: the host key for %1:%2 has changed!")
@@ -46,39 +46,50 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
             .arg(info.port);
     auto* titleLabel = new ElaText(title, this);
     titleLabel->setTextStyle(ElaTextType::BodyStrong);
+    titleLabel->setTextPixelSize(15);
     titleLabel->setWordWrap(true);
-    titleRow->addWidget(titleLabel, 1);
+    titleRow->addWidget(titleLabel, 1, Qt::AlignVCenter);
     layout->addLayout(titleRow);
 
     if (changed) {
-        auto* changeNote = new ElaText(
+        layout->addWidget(NovaTerm::Ui::createInfoBannerCard(
+            ElaIconType::CircleExclamation,
             tr("This may indicate a man-in-the-middle attack. Do not continue "
                "unless you have a reason to expect this change."),
-            this);
-        changeNote->setTextStyle(ElaTextType::Body);
-        changeNote->setWordWrap(true);
-        layout->addWidget(changeNote);
+            this));
+    } else {
+        auto* hint = NovaTerm::Ui::createCaptionText(
+            tr("Verify the server fingerprint below before trusting this host."),
+            this, 12);
+        layout->addWidget(hint);
     }
 
-    // 密钥详情
-    auto* detailsArea = new ElaScrollPageArea(this);
+    // ── 密钥详情卡片（原装 ElaScrollPageArea，解除 75px 高度限制）──
+    auto* detailsArea = NovaTerm::Ui::createCardArea(this);
     auto* detailsLayout = new QGridLayout(detailsArea);
-    detailsLayout->setContentsMargins(12, 10, 12, 10);
-    detailsLayout->setHorizontalSpacing(12);
-    detailsLayout->setVerticalSpacing(6);
+    detailsLayout->setContentsMargins(16, 14, 16, 14);
+    detailsLayout->setHorizontalSpacing(16);
+    detailsLayout->setVerticalSpacing(10);
+    detailsLayout->setColumnStretch(1, 1);
 
     const auto addRow = [detailsLayout, detailsArea](const QString& key,
                                                      const QString& value,
                                                      bool mono = false) {
-        auto* keyLabel = new ElaText(key, detailsArea);
-        keyLabel->setTextStyle(ElaTextType::Caption);
-        detailsLayout->addWidget(keyLabel, detailsLayout->rowCount(), 0);
+        const int row = detailsLayout->rowCount();
+        auto* keyLabel = NovaTerm::Ui::createCaptionText(key, detailsArea, 12);
+        keyLabel->setWordWrap(false);
+        detailsLayout->addWidget(keyLabel, row, 0, Qt::AlignLeft | Qt::AlignTop);
+
         auto* valueLabel = new ElaText(value, detailsArea);
         valueLabel->setTextStyle(ElaTextType::Body);
+        valueLabel->setWordWrap(true);
         valueLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        if (mono)
-            valueLabel->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        detailsLayout->addWidget(valueLabel, detailsLayout->rowCount() - 1, 1);
+        if (mono) {
+            QFont monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+            monoFont.setPixelSize(13);
+            valueLabel->setFont(monoFont);
+        }
+        detailsLayout->addWidget(valueLabel, row, 1, Qt::AlignLeft | Qt::AlignTop);
     };
 
     addRow(tr("Server:"), QStringLiteral("%1:%2").arg(info.host).arg(info.port));
@@ -87,37 +98,33 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
 
     layout->addWidget(detailsArea);
 
-    // 按钮行
-    auto* buttonRow = new QHBoxLayout();
+    // ── 按钮行（密钥变更态默认聚焦 Reject 防误触）───────────
+    auto* buttonRow = new QHBoxLayout;
+    buttonRow->setSpacing(10);
     buttonRow->addStretch();
 
     auto* rejectButton = new ElaPushButton(tr("Reject"), this);
-    rejectButton->setMinimumSize(88, 36);
-    rejectButton->setDefault(false);
+    rejectButton->setMinimumSize(96, 36);
+
+    auto* acceptButton = new ElaPushButton(
+        changed ? tr("Update and Connect") : tr("Trust and Connect"), this);
+    acceptButton->setMinimumSize(136, 36);
+
+    if (changed) {
+        NovaTerm::Ui::stylePrimaryButton(rejectButton, 36);
+        rejectButton->setDefault(true);
+        rejectButton->setFocus();
+        NovaTerm::Ui::styleDangerButton(acceptButton, 36);
+        acceptButton->setDefault(false);
+    } else {
+        NovaTerm::Ui::styleSecondaryButton(rejectButton, 36);
+        rejectButton->setDefault(false);
+        NovaTerm::Ui::stylePrimaryButton(acceptButton, 36);
+        acceptButton->setDefault(true);
+    }
+
     buttonRow->addWidget(rejectButton);
-
-    auto* acceptButton =
-        new ElaPushButton(changed ? tr("Update and Connect")
-                                  : tr("Trust and Connect"),
-                          this);
-    acceptButton->setMinimumSize(120, 36);
-    acceptButton->setDefault(true);
-    acceptButton->setLightDefaultColor(
-        ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
-    acceptButton->setLightHoverColor(
-        ElaThemeColor(ElaThemeType::Light, PrimaryHover));
-    acceptButton->setLightPressColor(
-        ElaThemeColor(ElaThemeType::Light, PrimaryPress));
-    acceptButton->setLightTextColor(Qt::white);
-    acceptButton->setDarkDefaultColor(
-        ElaThemeColor(ElaThemeType::Dark, PrimaryNormal));
-    acceptButton->setDarkHoverColor(
-        ElaThemeColor(ElaThemeType::Dark, PrimaryHover));
-    acceptButton->setDarkPressColor(
-        ElaThemeColor(ElaThemeType::Dark, PrimaryPress));
-    acceptButton->setDarkTextColor(Qt::black);
     buttonRow->addWidget(acceptButton);
-
     layout->addLayout(buttonRow);
 
     connect(rejectButton, &QPushButton::clicked, this, &QDialog::reject);

@@ -3,6 +3,7 @@
  * @brief Ela 风格配色编辑器，支持终端深浅分类、命名方案和保存后热更新。
  */
 #include "TerminalSchemeSettings.h"
+#include "DialogThemeHelper.h"
 
 #include "ElaColorDialog.h"
 #include "ElaComboBox.h"
@@ -101,10 +102,11 @@ protected:
         painter.drawText(width() / 2, y, QStringLiteral("M  README.md"));
         y += line;
         const QString selection = QStringLiteral("Selected text / 选中文本");
-        painter.setPen(_scheme.foreground);
-        painter.drawText(16, y, selection);
+        // 先绘制选区背景再绘制前景文字，避免高不透明度选区遮盖文字。
         painter.fillRect(QRect(14, y - painter.fontMetrics().ascent(),
             painter.fontMetrics().horizontalAdvance(selection) + 4, line - 4), _scheme.selectionColor);
+        painter.setPen(_scheme.foreground);
+        painter.drawText(16, y, selection);
         painter.fillRect(QRect(width() - 30, y - painter.fontMetrics().ascent(), 9, line - 4), _scheme.cursorColor);
         const int swatchWidth = qMax(1, (width() - 32) / 16);
         const int swatchY = qMax(y + 12, height() - 38);
@@ -159,10 +161,13 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
     addRow(_nameLabel, _name);
 
     auto* actions = new QHBoxLayout;
+    actions->setSpacing(8);
     _duplicate = new ElaPushButton(this);
     _duplicate->setObjectName(QStringLiteral("duplicateTerminalScheme"));
+    NovaTerm::Ui::styleSecondaryButton(_duplicate, 34);
     _delete = new ElaPushButton(this);
     _delete->setObjectName(QStringLiteral("deleteTerminalScheme"));
+    NovaTerm::Ui::styleSecondaryButton(_delete, 34);
     actions->addWidget(_duplicate);
     actions->addWidget(_delete);
     actions->addStretch();
@@ -193,10 +198,13 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
     _status->setWordWrap(true);
     layout->addWidget(_status);
     auto* footer = new QHBoxLayout;
+    footer->setSpacing(10);
     _revert = new ElaPushButton(this);
     _revert->setObjectName(QStringLiteral("discardTerminalSchemeChanges"));
+    NovaTerm::Ui::styleSecondaryButton(_revert, 34);
     _apply = new ElaPushButton(this);
     _apply->setObjectName(QStringLiteral("applyTerminalSchemes"));
+    NovaTerm::Ui::stylePrimaryButton(_apply, 34);
     footer->addStretch();
     footer->addWidget(_revert);
     footer->addWidget(_apply);
@@ -275,10 +283,12 @@ void TerminalSchemeSettings::refreshEditor()
         button->setText(color.name().toUpper());
         button->setLightDefaultColor(color);
         button->setDarkDefaultColor(color);
-        button->setLightHoverColor(color.lighter(115));
-        button->setDarkHoverColor(color.lighter(115));
-        button->setLightPressColor(color.darker(115));
-        button->setDarkPressColor(color.darker(115));
+        const QColor hover = color.value() < 24 ? QColor(42, 42, 42) : color.lighter(115);
+        const QColor press = color.value() < 24 ? QColor(24, 24, 24) : color.darker(115);
+        button->setLightHoverColor(hover);
+        button->setDarkHoverColor(hover);
+        button->setLightPressColor(press);
+        button->setDarkPressColor(press);
         const QColor text = color.lightnessF() > 0.55 ? Qt::black : Qt::white;
         button->setLightTextColor(text);
         button->setDarkTextColor(text);

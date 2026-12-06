@@ -922,9 +922,11 @@ private slots:
         McpSettingsDialog dialog(&f.service, &owner);
         auto* tree = dialog.findChild<ElaTreeWidget*>();
         QVERIFY(tree && tree->topLevelItemCount() == 1);
-        auto* credentials = qobject_cast<QPushButton*>(tree->itemWidget(tree->topLevelItem(0),
+        auto* credentialsCell = tree->itemWidget(tree->topLevelItem(0),
             NovaTerm::Ui::SessionPermissionModel::index(
-                NovaTerm::Ui::SessionPermissionModel::Column::Credentials)));
+                NovaTerm::Ui::SessionPermissionModel::Column::Credentials));
+        auto* credentials = credentialsCell ? credentialsCell->findChild<QPushButton*>(
+            QStringLiteral("mcpElevationCredentials")) : nullptr;
         QVERIFY(credentials && credentials->isEnabled());
         credentials->click();
         auto* status = dialog.findChild<QLabel*>("mcpElevationCredentialStorageStatus");

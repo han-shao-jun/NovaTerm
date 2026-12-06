@@ -42,6 +42,7 @@ private:
     void startTransfer();
     void updateProgress(const SerialTransferProgress& progress);
     void retranslateUi();
+    void updateMinimumWindowSize();
     void showError(const QString& message);
 
     QPointer<SerialFileTransferController> _controller;
@@ -57,6 +58,8 @@ private:
     ElaPushButton* _cancel{nullptr};
     ElaPushButton* _close{nullptr};
     ElaProgressBar* _progressBar{nullptr};
+    ElaText* _settingsTitle{nullptr};
+    ElaText* _progressTitle{nullptr};
     ElaText* _protocolLabel{nullptr};
     ElaText* _directionLabel{nullptr};
     ElaText* _pathLabel{nullptr};
@@ -64,6 +67,7 @@ private:
     ElaText* _instructions{nullptr};
     ElaText* _note{nullptr};
     ElaText* _status{nullptr};
+    ElaText* _percentLabel{nullptr};
     ElaText* _currentFile{nullptr};
     ElaText* _details{nullptr};
 };

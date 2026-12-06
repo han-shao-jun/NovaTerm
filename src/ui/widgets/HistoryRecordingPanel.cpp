@@ -1,20 +1,42 @@
+/**
+ * @file   HistoryRecordingPanel.cpp
+ * @brief  终端历史录制、保留策略与本地日志导入弹窗实现。
+ */
 #include "HistoryRecordingPanel.h"
+#include "DialogThemeHelper.h"
+#include "MessagePrompts.h"
 #include "ui/models/HistoryCaptureModel.h"
 #include <ElaPushButton.h>
+#include <ElaScrollPageArea.h>
 #include <ElaSpinBox.h>
 #include <ElaTableView.h>
+#include <ElaText.h>
 #include <QFileDialog>
-#include <QFormLayout>
+#include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
-#include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
+#include <algorithm>
 
 using namespace NovaTerm::Recording;
+
+/** @brief 按“前缀 + 最长取值 + 后缀”设定数值框宽度，避免中文后缀被截断。 */
+static void fitSpinBoxToText(ElaSpinBox* spin)
+{
+    const QFontMetrics metrics(spin->font());
+    int widest = 0;
+    for (const int value : {spin->minimum(), spin->maximum()}) {
+        widest = std::max(widest, metrics.horizontalAdvance(
+            spin->prefix() + QString::number(value) + spin->suffix()));
+    }
+    // ElaSpinBox Inline 模式：文本左侧 10px 内边距，右侧并排两个与控件等高的方形按钮。
+    const int buttons = 2 * std::max(0, spin->minimumHeight() - 2);
+    spin->setFixedWidth(widest + 10 + 12 + buttons);
+}
 
 HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* parent)
     : ElaDialog(parent), _model(new HistoryCaptureModel(service, this))
@@ -24,98 +46,147 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     setIsStayTop(false);
     setIsDefaultClosed(false);
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    resize(1000, 640);
-    setMinimumSize(760, 500);
+    setAppBarHeight(36);
+    setMinimumSize(760, 520);
+    NovaTerm::Ui::clampDialogToScreen(this, QSize(980, 680));
     // 面板由终端页复用；关闭只隐藏窗口，不停止录制或销毁界面状态。
     connect(this, &ElaDialog::closeButtonClicked, this, &QDialog::reject);
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(24, 16, 24, 16);
+    layout->setContentsMargins(20, 12, 20, 18);
+    layout->setSpacing(12);
 
-    auto* note = new QLabel(
+    // ── 顶部隐私与共享提示卡片（原装 ElaScrollPageArea + ElaText）──
+    layout->addWidget(NovaTerm::Ui::createInfoBannerCard(
+        ElaIconType::CircleInfo,
         tr("Recording starts only when you choose Start. Enabling MCP access makes existing recordings readable and searchable by all AI connections. "
            "Remote output may contain passwords or other secrets; automatic masking is unavailable. File transfers are omitted and marked as gaps."),
-        this);
-    note->setWordWrap(true);
-    layout->addWidget(note);
+        this));
 
-    _targetLabel = new QLabel(this);
-    layout->addWidget(_targetLabel);
+    // ── 当前终端目标与录制操作栏 ────────────────────────────
+    auto* toolbar = new QHBoxLayout;
+    toolbar->setSpacing(8);
 
+    toolbar->addWidget(NovaTerm::Ui::createIconText(ElaIconType::Terminal, 15, this));
+
+    _targetLabel = new ElaText(this);
+    _targetLabel->setTextStyle(ElaTextType::BodyStrong);
+    _targetLabel->setTextPixelSize(13);
+    _targetLabel->setWordWrap(false);
+    toolbar->addWidget(_targetLabel, 1);
+
+    _start = new ElaPushButton(tr("Start for current terminal"), this);
+    _start->setProperty("historyCaptureRole", "historyStart");
+    NovaTerm::Ui::stylePrimaryButton(_start, 34);
+
+    _stop = new ElaPushButton(tr("Stop selected"), this);
+    _stop->setProperty("historyCaptureRole", "historyStop");
+    NovaTerm::Ui::styleSecondaryButton(_stop, 34);
+
+    _keep = new ElaPushButton(tr("Keep / release selected"), this);
+    NovaTerm::Ui::styleSecondaryButton(_keep, 34);
+    // 文案随选中项在“保留 / 取消保留”间切换，按最长文案固定最小宽度，避免工具栏横向跳动。
+    NovaTerm::Ui::fitButtonToText(_keep, {tr("Release selected"), tr("Keep selected")});
+
+    _remove = new ElaPushButton(tr("Delete selected"), this);
+    _remove->setProperty("historyCaptureRole", "historyDelete");
+    NovaTerm::Ui::styleDangerButton(_remove, 34);
+
+    for (auto* button : {_start, _stop, _keep, _remove})
+        toolbar->addWidget(button);
+    layout->addLayout(toolbar);
+
+    // ── 录制目录表格 ────────────────────────────────────────
     _table = new ElaTableView(this);
     _table->setProperty("historyCaptureRole", "historyCaptures");
     _table->setModel(_model);
     _table->setSelectionBehavior(QAbstractItemView::SelectRows);
     _table->setSelectionMode(QAbstractItemView::SingleSelection);
     _table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    _table->setAlternatingRowColors(true);
+    _table->setShowGrid(false);
+    _table->verticalHeader()->setVisible(false);
+    _table->verticalHeader()->setDefaultSectionSize(52);
     _table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     _table->horizontalHeader()->setStretchLastSection(true);
-    _table->verticalHeader()->setDefaultSectionSize(54);
+    _table->horizontalHeader()->setMinimumSectionSize(84);
     layout->addWidget(_table, 1);
 
-    auto* actions = new QHBoxLayout;
-    _start = new ElaPushButton(tr("Start for current terminal"), this);
-    _start->setProperty("historyCaptureRole", "historyStart");
-    _stop = new ElaPushButton(tr("Stop selected"), this);
-    _stop->setProperty("historyCaptureRole", "historyStop");
-    _keep = new ElaPushButton(tr("Keep / release selected"), this);
-    _remove = new ElaPushButton(tr("Delete selected"), this);
-    _remove->setProperty("historyCaptureRole", "historyDelete");
-    for (auto* button : {_start, _stop, _keep, _remove})
-        actions->addWidget(button);
-    layout->addLayout(actions);
-
-    auto* limits = new QHBoxLayout;
-    _global = new ElaSpinBox(this);
-    _global->setRange(1, 65536);
-    _global->setSuffix(tr(" MiB total"));
-    _global->setFixedWidth(180);
-
-    _capture = new ElaSpinBox(this);
-    _capture->setRange(1, 16384);
-    _capture->setSuffix(tr(" MiB / capture"));
-    _capture->setFixedWidth(190);
-
-    _days = new ElaSpinBox(this);
-    _days->setRange(1, 365);
-    _days->setSuffix(tr(" days"));
-    _days->setFixedWidth(115);
-
-    _apply = new ElaPushButton(tr("Apply retention limits"), this);
-    for (auto* spin : {_global, _capture, _days})
-        limits->addWidget(spin);
-    limits->addWidget(_apply);
-    layout->addLayout(limits);
-
-    auto* retentionNote = new QLabel(
-        tr("Kept captures are excluded from automatic cleanup and still count toward the total limit. "
-           "If space cannot be reclaimed, recording stops with an unknown tail."),
-        this);
-    retentionNote->setWordWrap(true);
-    layout->addWidget(retentionNote);
-
-    _status = new QLabel(this);
-    _status->setWordWrap(true);
+    _status = NovaTerm::Ui::createCaptionText(QString{}, this, 12);
+    _status->hide();
     layout->addWidget(_status);
 
-    _sharingPanel = new QWidget(this);
+    // ── 保留策略设置卡片（原装 ElaScrollPageArea + 图标标题）──
+    auto* retentionCard = NovaTerm::Ui::createCardArea(this);
+    auto* retentionLayout = new QVBoxLayout(retentionCard);
+    retentionLayout->setContentsMargins(16, 12, 16, 12);
+    retentionLayout->setSpacing(10);
+
+    retentionLayout->addLayout(NovaTerm::Ui::createSectionHeader(
+        ElaIconType::Database, tr("Retention limits"), retentionCard));
+
+    auto* limits = new QHBoxLayout;
+    limits->setSpacing(10);
+
+    _global = new ElaSpinBox(retentionCard);
+    _global->setRange(1, 65536);
+    _global->setSuffix(tr(" MiB total"));
+    fitSpinBoxToText(_global);
+
+    _capture = new ElaSpinBox(retentionCard);
+    _capture->setRange(1, 16384);
+    _capture->setSuffix(tr(" MiB / capture"));
+    fitSpinBoxToText(_capture);
+
+    _days = new ElaSpinBox(retentionCard);
+    _days->setRange(1, 365);
+    _days->setSuffix(tr(" days"));
+    fitSpinBoxToText(_days);
+
+    _apply = new ElaPushButton(tr("Apply retention limits"), retentionCard);
+    NovaTerm::Ui::styleSecondaryButton(_apply, 34);
+
+    for (auto* spin : {_global, _capture, _days})
+        limits->addWidget(spin);
+    limits->addStretch();
+    limits->addWidget(_apply);
+    retentionLayout->addLayout(limits);
+
+    auto* retentionNote = NovaTerm::Ui::createCaptionText(
+        tr("Kept captures are excluded from automatic cleanup and still count toward the total limit. "
+           "If space cannot be reclaimed, recording stops with an unknown tail."),
+        retentionCard, 12);
+    retentionLayout->addWidget(retentionNote);
+    layout->addWidget(retentionCard);
+
+    // ── AI 共享与本地日志导入卡片 ──────────────────────────
+    _sharingPanel = NovaTerm::Ui::createCardArea(this);
     auto* sharing = new QVBoxLayout(_sharingPanel);
-    sharing->setContentsMargins(0, 8, 0, 0);
-    auto* sharingNote = new QLabel(
-        tr("Existing recordings are available to all AI connections while MCP access is enabled, including after closing a terminal. Import a local log to create an independent resource for this run."),
-        _sharingPanel);
-    sharingNote->setWordWrap(true);
+    sharing->setContentsMargins(16, 12, 16, 12);
+    sharing->setSpacing(8);
+
+    sharing->addLayout(NovaTerm::Ui::createSectionHeader(
+        ElaIconType::Robot, tr("AI access & local log import"), _sharingPanel));
+
+    auto* sharingNote = NovaTerm::Ui::createCaptionText(
+        // MCP 可读取既有录制的说明已在顶部横幅给出，此处只说明导入用途，避免同一段话重复出现。
+        tr("Import a local log file to create an independent resource for this run. Recordings stay readable after their terminal closes."),
+        _sharingPanel, 12);
     sharing->addWidget(sharingNote);
 
-    _shareStatus = new QLabel(_sharingPanel);
-    _shareStatus->setWordWrap(true);
+    _shareStatus = NovaTerm::Ui::createCaptionText(QString{}, _sharingPanel, 12);
     sharing->addWidget(_shareStatus);
 
     auto* imports = new QHBoxLayout;
+    imports->setSpacing(8);
     _importFile = new ElaPushButton(tr("Import local log file…"), _sharingPanel);
     _importFile->setProperty("historyCaptureRole", "historyImportFile");
+    NovaTerm::Ui::styleSecondaryButton(_importFile, 34);
+
     _clearImports = new ElaPushButton(tr("Clear imported files"), _sharingPanel);
     _clearImports->setProperty("historyCaptureRole", "historyClearImports");
+    NovaTerm::Ui::styleSecondaryButton(_clearImports, 34);
+
     imports->addWidget(_importFile);
     imports->addWidget(_clearImports);
     imports->addStretch();
@@ -123,6 +194,7 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     layout->addWidget(_sharingPanel);
     _sharingPanel->hide();
 
+    // ── 信号连接 ────────────────────────────────────────────
     connect(_importFile, &ElaPushButton::clicked, this, [this] {
         if (!_sharing.importFile || !sharingCurrent())
             return;
@@ -136,7 +208,9 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
             || _sharing.identityVersion != currentSharing.identityVersion
             || (currentSharing.isCurrent && !currentSharing.isCurrent())) {
             updateActions();
+            _hasCustomShareFeedback = true;
             _shareStatus->setText(tr("MCP access changed. Select the file again to import it."));
+            _shareStatus->show();
             return;
         }
         currentSharing.importFile(currentSharing.principalId, selected,
@@ -144,18 +218,23 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
                 if (self && self->sharingCurrent()
                     && self->_sharing.principalId == principal
                     && self->_sharing.identityVersion == identity) {
+                    self->_hasCustomShareFeedback = true;
                     self->_shareStatus->setText(std::move(message));
+                    self->_shareStatus->setVisible(!self->_shareStatus->text().isEmpty());
                 }
             });
     });
     connect(_clearImports, &ElaPushButton::clicked, this, [this] {
         if (_sharing.clearImports && sharingCurrent()) {
             _sharing.clearImports(_sharing.principalId);
+            _hasCustomShareFeedback = true;
             _shareStatus->setText(tr("Imported resources have been cleared."));
+            _shareStatus->show();
         }
     });
     connect(_model, &HistoryCaptureModel::statusChanged, this, [this](const QString& message) {
         _status->setText(message);
+        _status->setVisible(!message.trimmed().isEmpty());
         syncSettings();
     });
     connect(_model, &QAbstractItemModel::modelReset, this, &HistoryRecordingPanel::updateActions);
@@ -194,11 +273,11 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
         const auto d = _model->capture(selectedRow());
         if (!d || d->active)
             return;
-        const auto answer = QMessageBox::question(
+        const bool confirmed = NovaTerm::Ui::confirm(
             this, tr("Delete recording"),
             tr("Delete this recording and its derived files?\n%1").arg(d->id.text()));
-        if (answer == QMessageBox::Yes) {
-            // A modal event loop may refresh/sort the catalog; resolve the immutable id again.
+        if (confirmed) {
+            // 模态事件循环期间目录可能刷新或重排，按不可变 id 重新定位行。
             for (int row = 0; row < _model->rowCount(); ++row) {
                 if (_model->capture(row)->id == d->id) {
                     _model->remove(row);
@@ -224,6 +303,7 @@ int HistoryRecordingPanel::selectedRow() const { return _table->currentIndex().r
 void HistoryRecordingPanel::setSharingActions(HistorySharingActions actions)
 {
     _sharing = std::move(actions);
+    _hasCustomShareFeedback = false;
     _sharingPanel->setVisible(bool(_sharing.importFile));
     updateActions();
 }
@@ -239,7 +319,8 @@ void HistoryRecordingPanel::setRecordingTarget(RecordingIntent intent, bool conn
 {
     _target = intent;
     _connected = connected;
-    _targetLabel->setText(tr("Current terminal: %1").arg(title));
+    const QString display = title.trimmed().isEmpty() ? tr("None") : title.trimmed();
+    _targetLabel->setText(tr("Current terminal: %1").arg(display));
     updateActions();
 }
 
@@ -257,13 +338,23 @@ void HistoryRecordingPanel::updateActions()
     _stop->setEnabled(selected && selected->active);
     _remove->setEnabled(selected && !selected->active && !_model->busy());
     _keep->setEnabled(bool(selected) && !_model->busy());
+    if (selected) {
+        _keep->setText(selected->retained ? tr("Release selected") : tr("Keep selected"));
+    } else {
+        _keep->setText(tr("Keep / release selected"));
+    }
 
     const bool current = sharingCurrent();
     _importFile->setEnabled(current && bool(_sharing.importFile));
     _clearImports->setEnabled(current && bool(_sharing.clearImports));
-    _shareStatus->setText(current
-        ? tr("Existing recordings are readable and searchable by AI connections. Recording starts only when you choose Start.")
-        : tr("Enable MCP access to read existing recordings or import files."));
+    if (!_hasCustomShareFeedback || current != _lastSharingCurrent) {
+        _lastSharingCurrent = current;
+        _hasCustomShareFeedback = false;
+        // 可用状态的说明已由顶部横幅与卡片说明给出，这里只在不可用时提示下一步。
+        _shareStatus->setText(current ? QString{}
+            : tr("Enable MCP access to read existing recordings or import files."));
+    }
+    _shareStatus->setVisible(!_shareStatus->text().isEmpty());
 }
 
 void HistoryRecordingPanel::syncSettings()

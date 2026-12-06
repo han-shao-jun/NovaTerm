@@ -269,6 +269,7 @@ void TerminalPage::emitCurrentSessionContext()
     emit currentSftpContextChanged(
         label, sshTransport && sshTransport->isConnected()
             ? sshTransport : nullptr);
+
 }
 
 TerminalView* TerminalPage::addTerminalTab(const QString& title,
@@ -367,6 +368,17 @@ void TerminalPage::registerTerminalView(TerminalView* terminalView)
 }
 
 namespace {
+/** @brief 录制面板显示的终端名称：优先会话配置标题，未设置时使用标签页显示名。 */
+QString recordingTargetTitle(const TerminalView* view, const TerminalSession* session)
+{
+    if (!session)
+        return {};
+    const QString title = session->runtimeConfig().title.trimmed();
+    if (!title.isEmpty() || !view)
+        return title;
+    return view->property("novatermSessionLabel").toString();
+}
+
 void refreshHistorySharing(HistoryRecordingPanel* panel)
 {
     auto* mcp = Application::instance().mcpService();
@@ -411,12 +423,12 @@ void TerminalPage::showHistoryRecording()
         connect(this, &TerminalPage::currentSessionContextChanged, panel, [this, panel] {
             const auto* view = currentTerminal(); const auto* session = view ? view->session() : nullptr;
             panel->setRecordingTarget(session ? NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation} : NovaTerm::Recording::RecordingIntent{},
-                session && session->state() == SessionState::Running, session ? session->runtimeConfig().title : QString{});
+                session && session->state() == SessionState::Running, recordingTargetTitle(view, session));
         });
     }
     const auto* view = currentTerminal(); const auto* session = view ? view->session() : nullptr;
     panel->setRecordingTarget(session ? NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation} : NovaTerm::Recording::RecordingIntent{},
-        session && session->state() == SessionState::Running, session ? session->runtimeConfig().title : QString{});
+        session && session->state() == SessionState::Running, recordingTargetTitle(view, session));
     refreshHistorySharing(panel);
     panel->show(); panel->raise(); panel->activateWindow();
 }

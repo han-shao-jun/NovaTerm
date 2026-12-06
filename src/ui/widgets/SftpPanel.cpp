@@ -18,6 +18,7 @@
 #include "service/LanguageManager.h"
 #include "session/SftpSession.h"
 #include "transport/SshTransport.h"
+#include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/MessagePrompts.h"
 
 #include <QAbstractButton>
@@ -118,50 +119,47 @@ public:
         : ElaDialog(parent)
         , _permissions(permissions & 07777u)
     {
-        setWindowTitle(SftpPanel::tr("Permissions"));
+        // 标题栏直接说明操作，正文不再重复一个大标题。
+        setWindowTitle(SftpPanel::tr("Modify file permissions"));
         setWindowModality(Qt::ApplicationModal);
+        setIsStayTop(false);
         setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-        setAppBarHeight(30);
-        setIsFixedSize(true);
-        // 收紧垂直空间，避免权限项下方出现过多空白。
-        setFixedSize(560, 400);
+        setAppBarHeight(34);
+        setMinimumWidth(520);
+        resize(540, 410);
 
         auto* rootLayout = new QVBoxLayout(this);
-        // 内容标题紧贴自定义标题栏下方，释放更多垂直空间给权限选项。
-        rootLayout->setContentsMargins(32, 16, 32, 24);
-        rootLayout->setSpacing(10);
-
-        auto* title = new ElaText(
-            SftpPanel::tr("Modify file permissions"), this);
-        title->setTextStyle(ElaTextType::Title);
-        // 权限对话框空间紧凑，缩小标题字号以优先展示下方操作项。
-        title->setTextPixelSize(24);
-        rootLayout->addWidget(title);
+        rootLayout->setContentsMargins(24, 14, 24, 20);
+        rootLayout->setSpacing(12);
 
         auto* fileNameLabel = new ElaText(fileName, this);
-        fileNameLabel->setTextStyle(ElaTextType::Body);
+        fileNameLabel->setTextStyle(ElaTextType::BodyStrong);
+        fileNameLabel->setTextPixelSize(14);
         fileNameLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         rootLayout->addWidget(fileNameLabel);
-        rootLayout->addSpacing(4);
 
-        auto* permissionsLayout = new QGridLayout;
+        auto* permCard = NovaTerm::Ui::createCardArea(this);
+        auto* permissionsLayout = new QGridLayout(permCard);
+        permissionsLayout->setContentsMargins(16, 14, 16, 14);
         permissionsLayout->setHorizontalSpacing(24);
-        permissionsLayout->setVerticalSpacing(4);
+        permissionsLayout->setVerticalSpacing(6);
         addPermissionGroup(permissionsLayout, 0,
-                           SftpPanel::tr("Owner"), 0);
+                           SftpPanel::tr("Owner"), 0, permCard);
         addPermissionGroup(permissionsLayout, 2,
-                           SftpPanel::tr("Group"), 3);
+                           SftpPanel::tr("Group"), 3, permCard);
         addPermissionGroup(permissionsLayout, 4,
-                           SftpPanel::tr("Others"), 6);
-        rootLayout->addLayout(permissionsLayout);
-        rootLayout->addSpacing(8);
+                           SftpPanel::tr("Others"), 6, permCard);
+        rootLayout->addWidget(permCard);
 
-        auto* octalLayout = new QHBoxLayout;
+        auto* octalCard = NovaTerm::Ui::createCardArea(this);
+        auto* octalLayout = new QHBoxLayout(octalCard);
+        octalLayout->setContentsMargins(16, 10, 16, 10);
         octalLayout->setSpacing(16);
         auto* octalLabel = new ElaText(
-            SftpPanel::tr("Octal (&O)"), this);
-        octalLabel->setTextStyle(ElaTextType::Body);
-        _octalEdit = new ElaLineEdit(this);
+            SftpPanel::tr("Octal (&O)"), octalCard);
+        octalLabel->setTextStyle(ElaTextType::BodyStrong);
+        octalLabel->setWordWrap(false);
+        _octalEdit = new ElaLineEdit(octalCard);
         _octalEdit->setMaxLength(4);
         _octalEdit->setAlignment(Qt::AlignLeft);
         _octalEdit->setValidator(new QRegularExpressionValidator(
@@ -170,33 +168,21 @@ public:
         octalLabel->setBuddy(_octalEdit);
         octalLayout->addWidget(octalLabel);
         octalLayout->addWidget(_octalEdit, 1);
-        rootLayout->addLayout(octalLayout);
+        rootLayout->addWidget(octalCard);
         rootLayout->addStretch();
 
         auto* buttonLayout = new QHBoxLayout;
-        buttonLayout->setSpacing(12);
+        buttonLayout->setSpacing(10);
         buttonLayout->addStretch();
         auto* cancelButton = new ElaPushButton(
             SftpPanel::tr("Cancel"), this);
-        cancelButton->setMinimumSize(88, 40);
+        NovaTerm::Ui::styleSecondaryButton(cancelButton, 36);
+        cancelButton->setMinimumWidth(92);
         _confirmButton = new ElaPushButton(
             SftpPanel::tr("Confirm"), this);
-        _confirmButton->setMinimumSize(88, 40);
-        // 确认按钮使用主题主色，与项目其他确认对话框保持一致。
-        _confirmButton->setLightDefaultColor(
-            ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
-        _confirmButton->setLightHoverColor(
-            ElaThemeColor(ElaThemeType::Light, PrimaryHover));
-        _confirmButton->setLightPressColor(
-            ElaThemeColor(ElaThemeType::Light, PrimaryPress));
-        _confirmButton->setLightTextColor(Qt::white);
-        _confirmButton->setDarkDefaultColor(
-            ElaThemeColor(ElaThemeType::Dark, PrimaryNormal));
-        _confirmButton->setDarkHoverColor(
-            ElaThemeColor(ElaThemeType::Dark, PrimaryHover));
-        _confirmButton->setDarkPressColor(
-            ElaThemeColor(ElaThemeType::Dark, PrimaryPress));
-        _confirmButton->setDarkTextColor(Qt::black);
+        NovaTerm::Ui::stylePrimaryButton(_confirmButton, 36);
+        _confirmButton->setMinimumWidth(96);
+        _confirmButton->setDefault(true);
         buttonLayout->addWidget(cancelButton);
         buttonLayout->addWidget(_confirmButton);
         rootLayout->addLayout(buttonLayout);
@@ -229,18 +215,22 @@ public:
 
 private:
     void addPermissionGroup(QGridLayout* layout, int row,
-                            const QString& groupName, int firstCheckBox)
+                            const QString& groupName, int firstCheckBox,
+                            QWidget* container)
     {
-        auto* groupLabel = new ElaText(groupName, this);
-        groupLabel->setTextStyle(ElaTextType::Body);
+        auto* groupLabel = new ElaText(groupName, container);
+        groupLabel->setTextStyle(ElaTextType::BodyStrong);
+        // 除第一组外，组标题上方留出间距，使所有者 / 组 / 其他三组在视觉上分开。
+        if (row > 0)
+            groupLabel->setContentsMargins(0, 10, 0, 0);
         layout->addWidget(groupLabel, row, 0, 1, 3);
 
-        static const std::array<QString, 3> labels{
+        const std::array<QString, 3> labels{
             SftpPanel::tr("Read"),
             SftpPanel::tr("Write"),
             SftpPanel::tr("Execute")};
         for (int column = 0; column < 3; ++column) {
-            auto* checkBox = new ElaCheckBox(labels[column], this);
+            auto* checkBox = new ElaCheckBox(labels[column], container);
             _checkBoxes[static_cast<size_t>(firstCheckBox + column)] =
                 checkBox;
             layout->addWidget(checkBox, row + 1, column);
@@ -322,47 +312,38 @@ std::optional<QString> requestRemoteName(QWidget* parent,
     ElaDialog dialog(parent);
     dialog.setWindowTitle(title);
     dialog.setWindowModality(Qt::ApplicationModal);
+    dialog.setIsStayTop(false);
     dialog.setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    dialog.setAppBarHeight(30);
-    dialog.setIsFixedSize(true);
-    dialog.setFixedSize(440, 190);
+    dialog.setAppBarHeight(34);
+    dialog.setMinimumWidth(420);
+    dialog.resize(440, 196);
 
     auto* rootLayout = new QVBoxLayout(&dialog);
-    rootLayout->setContentsMargins(24, 44, 24, 20);
+    // ElaAppBar 已预留标题栏高度，避免再次叠加 44px 顶部空白。
+    rootLayout->setContentsMargins(24, 14, 24, 18);
     rootLayout->setSpacing(10);
 
     auto* promptText = new ElaText(prompt, &dialog);
-    promptText->setTextStyle(ElaTextType::Body);
+    promptText->setTextStyle(ElaTextType::BodyStrong);
     rootLayout->addWidget(promptText);
 
     auto* nameEdit = new ElaLineEdit(&dialog);
     nameEdit->setText(initialValue);
+    nameEdit->setMinimumHeight(34);
     promptText->setBuddy(nameEdit);
     rootLayout->addWidget(nameEdit);
     rootLayout->addStretch();
 
     auto* buttonLayout = new QHBoxLayout;
-    buttonLayout->setSpacing(12);
+    buttonLayout->setSpacing(10);
     buttonLayout->addStretch();
     auto* cancelButton = new ElaPushButton(SftpPanel::tr("Cancel"), &dialog);
     auto* confirmButton = new ElaPushButton(SftpPanel::tr("Confirm"), &dialog);
-    cancelButton->setMinimumSize(88, 36);
-    confirmButton->setMinimumSize(88, 36);
+    NovaTerm::Ui::styleSecondaryButton(cancelButton, 36);
+    cancelButton->setMinimumWidth(88);
+    NovaTerm::Ui::stylePrimaryButton(confirmButton, 36);
+    confirmButton->setMinimumWidth(92);
     confirmButton->setDefault(true);
-    confirmButton->setLightDefaultColor(
-        ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
-    confirmButton->setLightHoverColor(
-        ElaThemeColor(ElaThemeType::Light, PrimaryHover));
-    confirmButton->setLightPressColor(
-        ElaThemeColor(ElaThemeType::Light, PrimaryPress));
-    confirmButton->setLightTextColor(Qt::white);
-    confirmButton->setDarkDefaultColor(
-        ElaThemeColor(ElaThemeType::Dark, PrimaryNormal));
-    confirmButton->setDarkHoverColor(
-        ElaThemeColor(ElaThemeType::Dark, PrimaryHover));
-    confirmButton->setDarkPressColor(
-        ElaThemeColor(ElaThemeType::Dark, PrimaryPress));
-    confirmButton->setDarkTextColor(Qt::black);
     buttonLayout->addWidget(cancelButton);
     buttonLayout->addWidget(confirmButton);
     rootLayout->addLayout(buttonLayout);

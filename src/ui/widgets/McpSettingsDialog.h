@@ -12,6 +12,7 @@ namespace NovaTerm::Mcp { class Service; }
 namespace NovaTerm::Ui { class SettingsController; }
 class ElaCheckBox;
 class ElaComboBox;
+class ElaPushButton;
 class ElaText;
 class ElaTreeWidget;
 class QTreeWidgetItem;
@@ -24,6 +25,11 @@ public:
     ~McpSettingsDialog() override;
 private:
     void refresh();
+    void updateTakeOverState();
+    /** @brief 按当前主题为阻止实际提权的状态单元格设置警示色图标。 */
+    void updateElevationWarningIcons();
+    /** @brief 提权列标记“需要警示图标”的数据角色；Qt::UserRole 已用于可编辑标记。 */
+    static constexpr int ElevationWarningRole = Qt::UserRole + 1;
     void reportFailure();
     void applyListenAddress(const QString& address);
     void editElevationCredentials(const QString& sessionId);
@@ -38,6 +44,7 @@ private:
     ElaCheckBox* _enabled{nullptr};
     ElaCheckBox* _lanAccess{nullptr};
     ElaComboBox* _listenAddress{nullptr};
+    ElaPushButton* _takeOver{nullptr};
     ElaText* _status{nullptr};
     ElaTreeWidget* _sessions{nullptr};
     quint64 _accessIdentity{0};

@@ -7,7 +7,7 @@
 namespace NovaTerm::Recording { class HistoryService; }
 class HistoryCaptureModel;
 class QTableView;
-class QLabel;
+class ElaText;
 class ElaPushButton;
 class ElaSpinBox;
 class QLineEdit;
@@ -28,8 +28,8 @@ public:
 private:
     HistoryCaptureModel* _model;
     QTableView* _table;
-    QLabel* _status;
-    QLabel* _targetLabel;
+    ElaText* _status;
+    ElaText* _targetLabel;
     ElaPushButton* _start;
     ElaPushButton* _stop;
     ElaPushButton* _remove;
@@ -39,13 +39,15 @@ private:
     ElaSpinBox* _days;
     ElaPushButton* _apply;
     QWidget* _sharingPanel;
-    QLabel* _shareStatus;
+    ElaText* _shareStatus;
     ElaPushButton* _importFile;
     ElaPushButton* _clearImports;
     HistorySharingActions _sharing;
     NovaTerm::Recording::RecordingIntent _target;
     bool _connected{false};
     bool _settingsEdited{false};
+    bool _hasCustomShareFeedback{false};
+    bool _lastSharingCurrent{false};
     std::function<NovaTerm::Recording::RecordingIntent()> _resolveTarget;
     int selectedRow() const;
     bool sharingCurrent() const;

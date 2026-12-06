@@ -10,12 +10,14 @@
 #include "ElaComboBox.h"
 #include "ElaPushButton.h"
 #include "ElaScrollArea.h"
+#include "ElaScrollPageArea.h"
 #include "ElaText.h"
 #include "transport/serialport_info.h"
+#include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/MessagePrompts.h"
-#include "ElaTabWidget.h"
 #include <QFileDialog>
 #include <QDir>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIntValidator>
 #include <QLineEdit>
@@ -30,9 +32,30 @@ namespace {
 // QComboBox 默认 UserRole 保存 Shell 类型，额外角色保存 WSL 发行版名称。
 constexpr int WslDistributionRole = Qt::UserRole + 1;
 
-void addScrollableSessionTab(VerticalTabWidget* tabs, QWidget* page,
-                             const QString& label)
+constexpr int CompactFormFieldHeight = 35;
+constexpr int CompactFormCheckHeight = 28;
+
+void applyCompactFormHeights(QWidget* page)
 {
+    for (auto* edit : page->findChildren<ElaLineEdit*>())
+        edit->setFixedHeight(CompactFormFieldHeight);
+    for (auto* combo : page->findChildren<ElaComboBox*>())
+        combo->setFixedHeight(CompactFormFieldHeight);
+    for (auto* multiCombo : page->findChildren<ElaMultiSelectComboBox*>())
+        multiCombo->setFixedHeight(CompactFormFieldHeight);
+    for (auto* spin : page->findChildren<ElaSpinBox*>())
+        spin->setFixedHeight(CompactFormFieldHeight);
+    for (auto* button : page->findChildren<ElaPushButton*>())
+        button->setFixedHeight(CompactFormFieldHeight);
+    for (auto* check : page->findChildren<ElaCheckBox*>())
+        check->setFixedHeight(CompactFormCheckHeight);
+}
+
+void addScrollableSessionTab(VerticalTabWidget* tabs, QWidget* page,
+                             const QString& label,
+                             ElaIconType::IconName icon = ElaIconType::None)
+{
+    applyCompactFormHeights(page);
     auto* scroll = new ElaScrollArea(tabs);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -40,16 +63,60 @@ void addScrollableSessionTab(VerticalTabWidget* tabs, QWidget* page,
     scroll->viewport()->setAutoFillBackground(false);
     scroll->setWidget(page);
     page->setAutoFillBackground(false);
-    tabs->addTab(scroll, label);
+    tabs->addTab(scroll, label, icon);
 }
 
-void setIpv4Validator(QLineEdit* lineEdit)
+void setHostValidator(QLineEdit* lineEdit)
 {
-    static const QRegularExpression ipv4Pattern(QStringLiteral(
-        R"(^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$)"));
+    // 允许域名、主机名、IPv4 与 IPv6 字面量，仅禁止空白与控制字符；
+    // 方括号形式的 IPv6 由 normalizedHost() 在提交前剥离。
+    static const QRegularExpression hostPattern(QStringLiteral(R"(^[^\s]{0,255}$)"));
+    lineEdit->setMaxLength(255);
+    lineEdit->setValidator(new QRegularExpressionValidator(hostPattern, lineEdit));
+}
 
-    lineEdit->setMaxLength(15);
-    lineEdit->setValidator(new QRegularExpressionValidator(ipv4Pattern, lineEdit));
+/** @brief 去除首尾空白及 URL 风格的 IPv6 方括号（libssh 与 QTcpSocket 均不接受 "[::1]"）。 */
+QString normalizedHost(const QString& text)
+{
+    QString host = text.trimmed();
+    if (host.size() > 2 && host.startsWith(QLatin1Char('['))
+        && host.endsWith(QLatin1Char(']')))
+        host = host.mid(1, host.size() - 2);
+    return host;
+}
+
+// Ela 下拉框的可见边框左右各内缩 6px（为弹出阴影预留），ElaLineEdit / ElaSpinBox
+// 只内缩 1px，ElaPushButton 内缩 3px。表单中的输入类控件统一补齐差值，
+// 使同一列各行控件的左右边缘对齐。
+constexpr int ComboFaceInset = 6;
+constexpr int EditFaceInset = 1;
+constexpr int ButtonFaceInset = 3;
+constexpr int EditAlignMargin = ComboFaceInset - EditFaceInset;
+constexpr int ButtonAlignMargin = ComboFaceInset - ButtonFaceInset;
+
+/** @brief 把输入框类控件加入表单第 1 列，左右补齐到下拉框边框位置。 */
+void addFormField(QGridLayout* grid, int row, QWidget* field,
+                  Qt::Alignment alignment = {})
+{
+    auto* box = new QHBoxLayout;
+    box->setContentsMargins(EditAlignMargin, 0, EditAlignMargin, 0);
+    box->setSpacing(0);
+    box->addWidget(field, alignment ? 0 : 1, alignment);
+    if (alignment)
+        box->addStretch(1);
+    grid->addLayout(box, row, 1);
+}
+
+/**
+ * @brief 把“输入框 + 按钮”等组合行加入表单第 1 列。
+ * @param endsWithButton 末尾控件为 ElaPushButton 时右侧按按钮边框补齐。
+ */
+void addFormRow(QGridLayout* grid, int row, QHBoxLayout* rowLayout,
+                bool endsWithButton)
+{
+    rowLayout->setContentsMargins(EditAlignMargin, 0,
+                                  endsWithButton ? ButtonAlignMargin : EditAlignMargin, 0);
+    grid->addLayout(rowLayout, row, 1);
 }
 
 ElaText* addFormLabel(QGridLayout* grid, int row, const QString& text,
@@ -57,15 +124,39 @@ ElaText* addFormLabel(QGridLayout* grid, int row, const QString& text,
 {
     auto* label = new ElaText(text, parent);
     label->setWordWrap(false);
-    label->setTextPixelSize(15);
-    grid->addWidget(label, row, 0, Qt::AlignVCenter);
+    label->setTextPixelSize(13);
+    label->setMinimumWidth(148);
+    grid->addWidget(label, row, 0, Qt::AlignVCenter | Qt::AlignLeft);
     return label;
+}
+
+QGridLayout* addSectionCard(QVBoxLayout* pageLayout,
+                            ElaIconType::IconName icon,
+                            const QString& title,
+                            QWidget* parent)
+{
+    auto* card = NovaTerm::Ui::createCardArea(parent);
+    auto* cardLayout = new QVBoxLayout(card);
+    cardLayout->setContentsMargins(14, 10, 14, 10);
+    cardLayout->setSpacing(6);
+    cardLayout->addLayout(NovaTerm::Ui::createSectionHeader(icon, title, card));
+
+    auto* grid = new QGridLayout;
+    grid->setContentsMargins(0, 2, 0, 0);
+    grid->setHorizontalSpacing(12);
+    grid->setVerticalSpacing(8);
+    grid->setColumnStretch(1, 1);
+    cardLayout->addLayout(grid);
+
+    pageLayout->addWidget(card);
+    return grid;
 }
 
 void configurePortSpinBox(ElaSpinBox* spinBox, int defaultPort)
 {
     spinBox->setRange(1, 65535);
     spinBox->setValue(defaultPort);
+    spinBox->setMinimumWidth(130);
     spinBox->setAlignment(Qt::AlignLeft);
 }
 
@@ -83,12 +174,14 @@ SessionPage::SessionPage(QWidget* parent)
     : ElaScrollPage(parent)
 {
     setWindowTitle(tr("Session"));
+    // 消除 ElaScrollPage 默认 (20, 20, 0, 0) 外边距，使左右双栏与底部操作栏贴合对称。
+    setContentsMargins(0, 0, 0, 0);
 
     // ── 主容器 ────────────────────────────────────────
     _centralWidget = new QWidget(this);
 
     // 滚动内容只包含协议选择与表单，按钮栏单独固定在页面底部。
-    auto* centralLayout = new QVBoxLayout(_centralWidget); // 垂直布局
+    auto* centralLayout = new QVBoxLayout(_centralWidget);
     centralLayout->setContentsMargins(0, 0, 0, 0);
     centralLayout->setSpacing(0);
 
@@ -102,19 +195,25 @@ SessionPage::SessionPage(QWidget* parent)
     initSerialUi();
     initTelnetUi();
 
-    // ── 底部按钮行（靠右）──────────────────────────────
-    auto* buttonBar = new QWidget(this);
-    buttonBar->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    auto* btnLayout = new QHBoxLayout(buttonBar);
-    btnLayout->setContentsMargins(12, 8, 12, 8);
-    btnLayout->setSpacing(8);
+    // ── 底部按钮行（左取消右主确认）──────────────────────
+    auto* footerContainer = new QWidget(this);
+    _footerWidget = footerContainer;
+    footerContainer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    auto* btnLayout = new QHBoxLayout(footerContainer);
+    btnLayout->setContentsMargins(20, 10, 20, 14);
+    btnLayout->setSpacing(10);
     btnLayout->addStretch();
 
-    auto* cancelBtn = new ElaPushButton(tr("Cancel"), buttonBar);
+    auto* cancelBtn = new ElaPushButton(tr("Cancel"), footerContainer);
+    NovaTerm::Ui::styleSecondaryButton(cancelBtn, 36);
+    cancelBtn->setMinimumWidth(92);
     btnLayout->addWidget(cancelBtn);
 
-    auto* confirmBtn = new ElaPushButton(tr("Confirm"), buttonBar);
+    auto* confirmBtn = new ElaPushButton(tr("Confirm"), footerContainer);
     confirmBtn->setObjectName(QStringLiteral("sessionConfirmButton"));
+    NovaTerm::Ui::stylePrimaryButton(confirmBtn, 36);
+    confirmBtn->setMinimumWidth(104);
+    confirmBtn->setDefault(true);
     btnLayout->addWidget(confirmBtn);
 
     // ── 信号连接 ──
@@ -140,7 +239,7 @@ SessionPage::SessionPage(QWidget* parent)
             config.flowControl = static_cast<QSerialPort::FlowControl>(
                 _flowControlCombo->currentData().toInt());
             config.label = _serialLabel->text().trimmed();
-            config.reconnectSeconds = _serialReconnectTime->text().toInt();
+            config.reconnectSeconds = _serialReconnectTime->value();
             config.lfImpliesCr = _serialLfImpliesCr->isChecked();
             config.interactivePromptPattern = _serialPromptPattern->text();
             config.interactiveLineEnding = _serialCommandLineEnding->currentData().toString();
@@ -169,7 +268,7 @@ SessionPage::SessionPage(QWidget* parent)
         if (_tabWidget->currentIndex() == 1) {
             // ── SSH 标签页（local shell=0, ssh=1, serial=2, telnet=3）──
             SshConfig config;
-            config.host = _sshIp->text().trimmed();
+            config.host = normalizedHost(_sshIp->text());
             config.port = static_cast<quint16>(_sshPort->value());
             config.username = _sshUserName->text().trimmed();
             config.authMethod = _sshAuthMethod->currentData().toString();
@@ -193,7 +292,7 @@ SessionPage::SessionPage(QWidget* parent)
 
         if (_tabWidget->currentIndex() == 3) {
             TelnetConfig config;
-            config.host = _telnetIp->text().trimmed();
+            config.host = normalizedHost(_telnetIp->text());
             config.port = static_cast<quint16>(_telnetPort->value());
             config.terminalType = _telnetTerminalType->currentText().trimmed();
             config.naws = _telnetNaws->isChecked();
@@ -221,7 +320,7 @@ SessionPage::SessionPage(QWidget* parent)
     });
 
     addCentralWidget(_centralWidget, true, false, 0);
-    layout()->addWidget(buttonBar);
+    layout()->addWidget(footerContainer);
 }
 
 void SessionPage::selectTransport(TransportKind kind)
@@ -242,6 +341,42 @@ void SessionPage::selectTransport(TransportKind kind)
         break;
     }
     _tabWidget->setCurrentIndex(index);
+}
+
+int SessionPage::requiredContentHeight() const
+{
+    int maxFormHeight = 0;
+    if (_tabWidget) {
+        for (int index = 0; index < _tabWidget->count(); ++index) {
+            auto* scroll = qobject_cast<ElaScrollArea*>(_tabWidget->widget(index));
+            QWidget* form = scroll ? scroll->widget() : _tabWidget->widget(index);
+            if (!form)
+                continue;
+            if (form->layout())
+                form->layout()->activate();
+            int formHeight = form->sizeHint().height();
+            // 串口页包含可折叠的 MCP 抽屉，将其展开后的内容高度也一并计入，
+            // 确保展开时仍可完整显示全部表单项而无需滚动。
+            if (_serialMcpContent && form->isAncestorOf(_serialMcpContent)
+                && !_serialMcpContent->isVisibleTo(form)) {
+                if (_serialMcpContent->layout())
+                    _serialMcpContent->layout()->activate();
+                formHeight += _serialMcpContent->sizeHint().height();
+            }
+            maxFormHeight = std::max(maxFormHeight, formHeight);
+        }
+    }
+    int footerHeight = 60;
+    if (_footerWidget) {
+        if (_footerWidget->layout())
+            _footerWidget->layout()->activate();
+        footerHeight = std::max(footerHeight, _footerWidget->sizeHint().height());
+    }
+    // 加上 VerticalTabWidget 上下留白（20px）与少量安全余量（16px），
+    // 使四个协议页均无需出现垂直滚动条。
+    constexpr int TabVerticalChrome = 20;
+    constexpr int SafetyMargin = 16;
+    return maxFormHeight + footerHeight + TabVerticalChrome + SafetyMargin;
 }
 
 void SessionPage::applyRuntimeConfig(const RuntimeConfig& runtime,
@@ -334,7 +469,7 @@ void SessionPage::applyRuntimeConfig(const RuntimeConfig& runtime,
         setCurrentData(_parityCombo, static_cast<int>(config.parity));
         setCurrentData(_stopBitsCombo, static_cast<int>(config.stopBits));
         setCurrentData(_flowControlCombo, static_cast<int>(config.flowControl));
-        _serialReconnectTime->setText(QString::number(config.reconnectSeconds));
+        _serialReconnectTime->setValue(config.reconnectSeconds);
         _serialLfImpliesCr->setChecked(config.lfImpliesCr);
         _serialPromptPattern->setText(config.interactivePromptPattern);
         const int endingIndex = _serialCommandLineEnding->findData(config.interactiveLineEnding);
@@ -364,20 +499,17 @@ void SessionPage::initShellUi()
 {
     // ── 右侧 Stacked 页面：本地 Shell 配置 ──────────────
     auto* page = new QWidget(_tabWidget);
+    auto* pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(14, 10, 16, 10);
+    pageLayout->setSpacing(8);
 
-    auto* grid = new QGridLayout(page);
-    grid->setContentsMargins(16, 16, 16, 16);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(12);
-    grid->setColumnStretch(1, 1);   // 输入控件列撑满
+    auto* grid = addSectionCard(pageLayout, ElaIconType::Terminal, tr("Local Shell"), page);
+    auto* card = grid->parentWidget();
 
     // ── Shell 类型选择 ─────────────────────────────────
-    auto* localTypeLabel = new ElaText(tr("Type"), page);
-    localTypeLabel->setWordWrap(false);
-    localTypeLabel->setTextPixelSize(15);
-    grid->addWidget(localTypeLabel, 0, 0, Qt::AlignVCenter);
+    addFormLabel(grid, 0, tr("Type"), card);
 
-    _shellTypeCombo = new ElaComboBox(page);
+    _shellTypeCombo = new ElaComboBox(card);
 #ifdef Q_OS_WIN
     // Windows：cmd / PowerShell / 已安装的 WSL 发行版。
     _shellTypeCombo->addItem(
@@ -405,127 +537,149 @@ void SessionPage::initShellUi()
             tr("WSL is enabled, but no distribution is installed."));
     }
 #else
-    // Unix：始终启动登录 shell（$SHELL，回退 /bin/bash）。LocalShellType 在
-    // Unix 下被 TerminalView::startLocalShell() 忽略，此处仅展示实际将启动
-    // 的 shell 路径，类型固定为 Cmd（枚举占位，保持 Confirm 逻辑一致）。
     const auto defaultShell = LocalShellProfiles::platformDefault();
     _shellTypeCombo->addItem(
         QStringLiteral("%1 (%2)").arg(defaultShell.name,
                                       defaultShell.executable),
         static_cast<int>(TerminalView::LocalShellType::Cmd));
 #endif
-    _shellTypeCombo->setMinimumWidth(160);
+    _shellTypeCombo->setMinimumWidth(180);
     grid->addWidget(_shellTypeCombo, 0, 1);
 
-    // 启动目录行
-    addFormLabel(grid, 1, tr("Startup Directory"), page);
-    _shellWorkingDirectory = new ElaLineEdit(page);
+    // 启动目录行（支持手动输入与目录浏览）
+    addFormLabel(grid, 1, tr("Startup Directory"), card);
+    auto* dirRow = new QHBoxLayout;
+    dirRow->setContentsMargins(0, 0, 0, 0);
+    dirRow->setSpacing(8);
+    _shellWorkingDirectory = new ElaLineEdit(card);
     _shellWorkingDirectory->setText(QDir::homePath());
     _shellWorkingDirectory->setPlaceholderText(QDir::homePath());
     _shellWorkingDirectory->setClearButtonEnabled(true);
-    grid->addWidget(_shellWorkingDirectory, 1, 1);
+    auto* browseDirButton = new ElaPushButton(tr("Browse..."), card);
+    NovaTerm::Ui::styleSecondaryButton(browseDirButton, CompactFormFieldHeight);
+    dirRow->addWidget(_shellWorkingDirectory, 1);
+    dirRow->addWidget(browseDirButton);
+    addFormRow(grid, 1, dirRow, true);
+
+    connect(browseDirButton, &QPushButton::clicked, this, [this, page]() {
+        const QString dir = QFileDialog::getExistingDirectory(
+            page, tr("Select Startup Directory"),
+            _shellWorkingDirectory->text().trimmed().isEmpty()
+                ? QDir::homePath() : _shellWorkingDirectory->text().trimmed());
+        if (!dir.isEmpty())
+            _shellWorkingDirectory->setText(QDir::toNativeSeparators(dir));
+    });
 
     // 标签行
-    auto* localLabel = new ElaText(tr("Label"), page);
-    localLabel->setWordWrap(false);
-    localLabel->setTextPixelSize(15);
-    grid->addWidget(localLabel, 2, 0, Qt::AlignVCenter);
-
-    _shellLabel = new ElaLineEdit(page);
+    addFormLabel(grid, 2, tr("Label"), card);
+    _shellLabel = new ElaLineEdit(card);
     _shellLabel->setPlaceholderText(tr("Optional session name"));
-    grid->addWidget(_shellLabel, 2, 1);
+    addFormField(grid, 2, _shellLabel);
 
-    grid->setRowStretch(3, 1);      // 尾部留白
+    pageLayout->addStretch();
 
-    addScrollableSessionTab(_tabWidget, page, tr("local shell"));
+    addScrollableSessionTab(_tabWidget, page, tr("Local Shell"), ElaIconType::Terminal);
 }
 
 void SessionPage::initSshUi()
 {
-    // ── 右侧 Stacked 页面：本地 ssh 配置 ──────────────
+    // ── 右侧 Stacked 页面：SSH 配置 ──────────────────────
     auto* page = new QWidget(_tabWidget);
+    auto* pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(14, 10, 16, 10);
+    pageLayout->setSpacing(8);
 
-    auto* grid = new QGridLayout(page);
-    grid->setContentsMargins(16, 16, 16, 16);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(12);
-    grid->setColumnStretch(1, 1);
+    // 卡片 1：连接
+    auto* connGrid = addSectionCard(pageLayout, ElaIconType::NetworkWired, tr("Connection"), page);
+    auto* connCard = connGrid->parentWidget();
 
-    // 连接
-    addFormLabel(grid, 0, tr("IPv4 Address"), page);
-    _sshIp = new ElaLineEdit(page);
-    _sshIp->setPlaceholderText(tr("IPv4 address, e.g. 192.168.0.1"));
+    addFormLabel(connGrid, 0, tr("Host"), connCard);
+    _sshIp = new ElaLineEdit(connCard);
+    _sshIp->setPlaceholderText(tr("Hostname or IP address, e.g. 192.168.0.1"));
     _sshIp->setClearButtonEnabled(true);
-    setIpv4Validator(_sshIp);
-    grid->addWidget(_sshIp, 0, 1);
+    setHostValidator(_sshIp);
+    addFormField(connGrid, 0, _sshIp);
 
-    addFormLabel(grid, 1, tr("Port"), page);
-    _sshPort = new ElaSpinBox(page);
+    addFormLabel(connGrid, 1, tr("Port"), connCard);
+    _sshPort = new ElaSpinBox(connCard);
     configurePortSpinBox(_sshPort, 22);
-    grid->addWidget(_sshPort, 1, 1);
+    addFormField(connGrid, 1, _sshPort, Qt::AlignLeft);
 
-    // 认证
-    addFormLabel(grid, 2, tr("User Name"), page);
-    _sshUserName = new ElaLineEdit(page);
+    // 卡片 2：认证
+    auto* authGrid = addSectionCard(pageLayout, ElaIconType::Key, tr("Authentication"), page);
+    auto* authCard = authGrid->parentWidget();
+
+    addFormLabel(authGrid, 0, tr("User Name"), authCard);
+    _sshUserName = new ElaLineEdit(authCard);
     _sshUserName->setPlaceholderText(tr("User name"));
     _sshUserName->setClearButtonEnabled(true);
-    grid->addWidget(_sshUserName, 2, 1);
+    addFormField(authGrid, 0, _sshUserName);
 
-    addFormLabel(grid, 3, tr("Authentication"), page);
-    _sshAuthMethod = new ElaComboBox(page);
+    addFormLabel(authGrid, 1, tr("Authentication"), authCard);
+    _sshAuthMethod = new ElaComboBox(authCard);
     _sshAuthMethod->addItem(tr("Password"), QStringLiteral("password"));
     _sshAuthMethod->addItem(tr("Private Key"), QStringLiteral("publickey"));
-    grid->addWidget(_sshAuthMethod, 3, 1);
+    authGrid->addWidget(_sshAuthMethod, 1, 1);
 
-    addFormLabel(grid, 4, tr("Password"), page);
-    _sshPassword = new ElaLineEdit(page);
+    auto* passwordLabel = addFormLabel(authGrid, 2, tr("Password"), authCard);
+    _sshPassword = new ElaLineEdit(authCard);
     _sshPassword->setPlaceholderText(tr("Password"));
     _sshPassword->setEchoMode(QLineEdit::Password);
-    grid->addWidget(_sshPassword, 4, 1);
+    addFormField(authGrid, 2, _sshPassword);
 
-    addFormLabel(grid, 5, tr("Private Key"), page);
-    auto* privateKeyLayout = new QHBoxLayout();
+    auto* privateKeyLabel = addFormLabel(authGrid, 3, tr("Private Key"), authCard);
+    auto* privateKeyLayout = new QHBoxLayout;
     privateKeyLayout->setContentsMargins(0, 0, 0, 0);
     privateKeyLayout->setSpacing(8);
-    _sshPrivateKey = new ElaLineEdit(page);
+    _sshPrivateKey = new ElaLineEdit(authCard);
     _sshPrivateKey->setPlaceholderText(tr("Private key file"));
     _sshPrivateKey->setClearButtonEnabled(true);
-    auto* browseKeyButton = new ElaPushButton(tr("Browse..."), page);
+    auto* browseKeyButton = new ElaPushButton(tr("Browse..."), authCard);
+    NovaTerm::Ui::styleSecondaryButton(browseKeyButton, CompactFormFieldHeight);
     privateKeyLayout->addWidget(_sshPrivateKey, 1);
     privateKeyLayout->addWidget(browseKeyButton);
-    grid->addLayout(privateKeyLayout, 5, 1);
+    addFormRow(authGrid, 3, privateKeyLayout, true);
 
-    addFormLabel(grid, 6, tr("Key Passphrase"), page);
-    _sshKeyPassphrase = new ElaLineEdit(page);
+    auto* passphraseLabel = addFormLabel(authGrid, 4, tr("Key Passphrase"), authCard);
+    _sshKeyPassphrase = new ElaLineEdit(authCard);
     _sshKeyPassphrase->setPlaceholderText(tr("Optional passphrase"));
     _sshKeyPassphrase->setEchoMode(QLineEdit::Password);
-    grid->addWidget(_sshKeyPassphrase, 6, 1);
+    addFormField(authGrid, 4, _sshKeyPassphrase);
 
-    // 终端行为
-    addFormLabel(grid, 7, tr("Terminal Type"), page);
-    _sshTerminalType = new ElaComboBox(page);
+    // 卡片 3：终端与会话
+    auto* termGrid = addSectionCard(pageLayout, ElaIconType::Sliders, tr("Terminal & Session"), page);
+    auto* termCard = termGrid->parentWidget();
+
+    addFormLabel(termGrid, 0, tr("Terminal Type"), termCard);
+    _sshTerminalType = new ElaComboBox(termCard);
     populateTerminalTypes(_sshTerminalType);
-    grid->addWidget(_sshTerminalType, 7, 1);
+    termGrid->addWidget(_sshTerminalType, 0, 1);
 
-    addFormLabel(grid, 8, tr("Keep Alive"), page);
-    _sshKeepAlive = new ElaSpinBox(page);
+    addFormLabel(termGrid, 1, tr("Keep Alive"), termCard);
+    _sshKeepAlive = new ElaSpinBox(termCard);
     _sshKeepAlive->setRange(0, 3600);
     _sshKeepAlive->setValue(30);
+    _sshKeepAlive->setMinimumWidth(130);
     _sshKeepAlive->setSuffix(tr(" s"));
     _sshKeepAlive->setSpecialValueText(tr("Disabled"));
-    grid->addWidget(_sshKeepAlive, 8, 1);
+    addFormField(termGrid, 1, _sshKeepAlive, Qt::AlignLeft);
 
-    addFormLabel(grid, 9, tr("Label"), page);
-    _sshLabel = new ElaLineEdit(page);
+    addFormLabel(termGrid, 2, tr("Label"), termCard);
+    _sshLabel = new ElaLineEdit(termCard);
     _sshLabel->setPlaceholderText(tr("Optional session name"));
-    grid->addWidget(_sshLabel, 9, 1);
+    addFormField(termGrid, 2, _sshLabel);
 
-    const auto updateAuthenticationFields = [this, browseKeyButton](int index) {
+    const auto updateAuthenticationFields = [this, browseKeyButton,
+                                             passwordLabel, privateKeyLabel, passphraseLabel](int index) {
+        // 只显示当前认证方式需要的字段；隐藏行在网格中不占空间也不留间距。
         const bool usePrivateKey = index == 1;
-        _sshPassword->setEnabled(!usePrivateKey);
-        _sshPrivateKey->setEnabled(usePrivateKey);
-        _sshKeyPassphrase->setEnabled(usePrivateKey);
-        browseKeyButton->setEnabled(usePrivateKey);
+        passwordLabel->setVisible(!usePrivateKey);
+        _sshPassword->setVisible(!usePrivateKey);
+        privateKeyLabel->setVisible(usePrivateKey);
+        _sshPrivateKey->setVisible(usePrivateKey);
+        passphraseLabel->setVisible(usePrivateKey);
+        _sshKeyPassphrase->setVisible(usePrivateKey);
+        browseKeyButton->setVisible(usePrivateKey);
     };
     connect(_sshAuthMethod, qOverload<int>(&QComboBox::currentIndexChanged),
             this, updateAuthenticationFields);
@@ -538,28 +692,28 @@ void SessionPage::initSshUi()
     });
     updateAuthenticationFields(_sshAuthMethod->currentIndex());
 
-    grid->setRowStretch(10, 1);
+    pageLayout->addStretch();
 
-    addScrollableSessionTab(_tabWidget, page, tr("ssh"));
+    addScrollableSessionTab(_tabWidget, page, tr("SSH"), ElaIconType::NetworkWired);
 }
 
 
 void SessionPage::initSerialUi()
 {
-    // ── 右侧 Stacked 页面：本地 serial 配置 ──────────────
+    // ── 右侧 Stacked 页面：串口配置 ──────────────────────
     auto* page = new QWidget(_tabWidget);
+    auto* pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(14, 10, 16, 10);
+    pageLayout->setSpacing(8);
 
-    auto* grid = new QGridLayout(page);
-    grid->setContentsMargins(16, 16, 16, 16);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(12);
-    grid->setColumnStretch(1, 1);
+    // 卡片 1：串口设备与帧格式
+    auto* portGrid = addSectionCard(pageLayout, ElaIconType::UsbDrive, tr("Serial port & framing"), page);
+    auto* portCard = portGrid->parentWidget();
 
-    // 串口设备与帧格式
-    addFormLabel(grid, 0, tr("Port"), page);
-    _portCombo = new ElaMultiSelectComboBox(page);
+    addFormLabel(portGrid, 0, tr("Port"), portCard);
+    _portCombo = new ElaMultiSelectComboBox(portCard);
     _portCombo->setToolTip(tr("Select one or more serial ports"));
-    grid->addWidget(_portCombo, 0, 1);
+    portGrid->addWidget(_portCombo, 0, 1);
 
     const auto refreshSerialPorts = [this](const QStringList& ports,
                                            bool preserveSelection) {
@@ -612,8 +766,8 @@ void SessionPage::initSerialUi()
             });
     refreshSerialPorts(SerialPortInfo::availablePorts(), false);
 
-    addFormLabel(grid, 1, tr("Baud Rate"), page);
-    _baudRateCombo = new ElaComboBox(page);
+    addFormLabel(portGrid, 1, tr("Baud Rate"), portCard);
+    _baudRateCombo = new ElaComboBox(portCard);
     _baudRateCombo->setEditable(true);
     _baudRateCombo->setInsertPolicy(QComboBox::NoInsert);
     _baudRateCombo->addItems({QStringLiteral("110"), QStringLiteral("300"),
@@ -626,150 +780,176 @@ void SessionPage::initSerialUi()
     _baudRateCombo->lineEdit()->setValidator(
         new QIntValidator(1, 4000000, _baudRateCombo));
     _baudRateCombo->setCurrentText(QStringLiteral("115200"));
-    grid->addWidget(_baudRateCombo, 1, 1);
+    portGrid->addWidget(_baudRateCombo, 1, 1);
 
-    addFormLabel(grid, 2, tr("Parity"), page);
-    _parityCombo = new ElaComboBox(page);
+    addFormLabel(portGrid, 2, tr("Parity"), portCard);
+    _parityCombo = new ElaComboBox(portCard);
     _parityCombo->addItem(tr("None"), QSerialPort::NoParity);
     _parityCombo->addItem(tr("Even"), QSerialPort::EvenParity);
     _parityCombo->addItem(tr("Odd"), QSerialPort::OddParity);
     _parityCombo->addItem(tr("Mark"), QSerialPort::MarkParity);
     _parityCombo->addItem(tr("Space"), QSerialPort::SpaceParity);
-    grid->addWidget(_parityCombo, 2, 1);
+    portGrid->addWidget(_parityCombo, 2, 1);
 
-    addFormLabel(grid, 3, tr("Data Bits"), page);
-    _dataBitsCombo = new ElaComboBox(page);
+    addFormLabel(portGrid, 3, tr("Data Bits"), portCard);
+    _dataBitsCombo = new ElaComboBox(portCard);
     _dataBitsCombo->addItem(QStringLiteral("5"), QSerialPort::Data5);
     _dataBitsCombo->addItem(QStringLiteral("6"), QSerialPort::Data6);
     _dataBitsCombo->addItem(QStringLiteral("7"), QSerialPort::Data7);
     _dataBitsCombo->addItem(QStringLiteral("8"), QSerialPort::Data8);
     _dataBitsCombo->setCurrentIndex(3);
-    grid->addWidget(_dataBitsCombo, 3, 1);
+    portGrid->addWidget(_dataBitsCombo, 3, 1);
 
-    addFormLabel(grid, 4, tr("Stop Bits"), page);
-    _stopBitsCombo = new ElaComboBox(page);
+    addFormLabel(portGrid, 4, tr("Stop Bits"), portCard);
+    _stopBitsCombo = new ElaComboBox(portCard);
     _stopBitsCombo->addItem(QStringLiteral("1"), QSerialPort::OneStop);
     _stopBitsCombo->addItem(QStringLiteral("1.5"), QSerialPort::OneAndHalfStop);
     _stopBitsCombo->addItem(QStringLiteral("2"), QSerialPort::TwoStop);
-    grid->addWidget(_stopBitsCombo, 4, 1);
+    portGrid->addWidget(_stopBitsCombo, 4, 1);
 
-    addFormLabel(grid, 5, tr("Flow Control"), page);
-    _flowControlCombo = new ElaComboBox(page);
+    addFormLabel(portGrid, 5, tr("Flow Control"), portCard);
+    _flowControlCombo = new ElaComboBox(portCard);
     _flowControlCombo->addItem(tr("None"), QSerialPort::NoFlowControl);
     _flowControlCombo->addItem(tr("Hardware (RTS/CTS)"),
                                QSerialPort::HardwareControl);
     _flowControlCombo->addItem(tr("Software (XON/XOFF)"),
                                QSerialPort::SoftwareControl);
-    grid->addWidget(_flowControlCombo, 5, 1);
+    portGrid->addWidget(_flowControlCombo, 5, 1);
 
-    addFormLabel(grid, 6, tr("Reconnect Time"), page);
-    auto* reconnectTime = new ElaLineEdit(page);
-    _serialReconnectTime = reconnectTime;
-    auto* reconnectValidator = new QIntValidator(reconnectTime);
-    reconnectValidator->setBottom(0);
-    reconnectTime->setValidator(reconnectValidator);
-    reconnectTime->setText(QStringLiteral("0"));
-    const QString reconnectHint =
-        tr("Optional reconnect interval in whole seconds; 0 disables reconnection");
-    reconnectTime->setPlaceholderText(reconnectHint);
-    reconnectTime->setToolTip(reconnectHint);
-    grid->addWidget(reconnectTime, 6, 1);
+    // 卡片 2：会话与重连
+    auto* sessionGrid = addSectionCard(pageLayout, ElaIconType::Sliders, tr("Session & Reconnect"), page);
+    auto* sessionCard = sessionGrid->parentWidget();
 
-    addFormLabel(grid, 7, tr("Label"), page);
-    _serialLabel = new ElaLineEdit(page);
+    addFormLabel(sessionGrid, 0, tr("Reconnect Time"), sessionCard);
+    // 与 SSH / Telnet 的“保持连接”一致：整秒数值框，0 显示为“禁用”。
+    _serialReconnectTime = new ElaSpinBox(sessionCard);
+    _serialReconnectTime->setRange(0, 86400);
+    _serialReconnectTime->setValue(0);
+    _serialReconnectTime->setMinimumWidth(130);
+    _serialReconnectTime->setSuffix(tr(" s"));
+    _serialReconnectTime->setSpecialValueText(tr("Disabled"));
+    _serialReconnectTime->setToolTip(
+        tr("Optional reconnect interval in whole seconds; 0 disables reconnection"));
+    addFormField(sessionGrid, 0, _serialReconnectTime, Qt::AlignLeft);
+
+    addFormLabel(sessionGrid, 1, tr("Label"), sessionCard);
+    _serialLabel = new ElaLineEdit(sessionCard);
     _serialLabel->setPlaceholderText(tr("Optional session name"));
-    grid->addWidget(_serialLabel, 7, 1);
+    addFormField(sessionGrid, 1, _serialLabel);
 
-    _serialLfImpliesCr = new ElaCheckBox(tr("LF automatic carriage return (LF → CRLF)"), page);
+    _serialLfImpliesCr = new ElaCheckBox(tr("LF automatic carriage return (LF → CRLF)"), sessionCard);
     _serialLfImpliesCr->setChecked(false);
-    grid->addWidget(_serialLfImpliesCr, 8, 0, 1, 2);
+    addFormField(sessionGrid, 2, _serialLfImpliesCr);
 
-    addFormLabel(grid, 9, tr("MCP command prompt (regex)"), page);
-    _serialPromptPattern = new ElaLineEdit(page);
+    // 卡片 3：MCP 交互命令（使用原装 ElaDrawerArea Fluent 折叠抽屉卡片）
+    auto* mcpDrawer = NovaTerm::Ui::createDrawerCard(
+        ElaIconType::Robot,
+        tr("MCP interactive commands"),
+        tr("Optional prompt regex, line ending and echo settings for AI tools"),
+        page);
+    mcpDrawer->setHeaderHeight(48);
+    auto* mcpCard = new QWidget(mcpDrawer);
+    _serialMcpContent = mcpCard;
+    auto* mcpGrid = new QGridLayout(mcpCard);
+    mcpGrid->setContentsMargins(14, 8, 14, 10);
+    mcpGrid->setHorizontalSpacing(12);
+    mcpGrid->setVerticalSpacing(8);
+    mcpGrid->setColumnStretch(1, 1);
+
+    addFormLabel(mcpGrid, 0, tr("MCP command prompt (regex)"), mcpCard);
+    _serialPromptPattern = new ElaLineEdit(mcpCard);
     _serialPromptPattern->setObjectName(QStringLiteral("serialMcpPromptPattern"));
     _serialPromptPattern->setMaxLength(256);
     _serialPromptPattern->setPlaceholderText(tr("Leave empty to finish by idle detection"));
     _serialPromptPattern->setToolTip(tr("Optional. Leave empty to finish commands by idle silence without exit status; set a prompt regex such as ^device> $ for verified completion. Commands also require separate MCP permission."));
-    grid->addWidget(_serialPromptPattern, 9, 1);
+    addFormField(mcpGrid, 0, _serialPromptPattern);
 
-    addFormLabel(grid, 10, tr("MCP command line ending"), page);
-    _serialCommandLineEnding = new ElaComboBox(page);
+    addFormLabel(mcpGrid, 1, tr("MCP command line ending"), mcpCard);
+    _serialCommandLineEnding = new ElaComboBox(mcpCard);
     _serialCommandLineEnding->setObjectName(QStringLiteral("serialMcpLineEnding"));
     _serialCommandLineEnding->addItem(QStringLiteral("CR"), QStringLiteral("cr"));
     _serialCommandLineEnding->addItem(QStringLiteral("LF"), QStringLiteral("lf"));
     _serialCommandLineEnding->addItem(QStringLiteral("CRLF"), QStringLiteral("crlf"));
-    grid->addWidget(_serialCommandLineEnding, 10, 1);
+    mcpGrid->addWidget(_serialCommandLineEnding, 1, 1);
 
-    _serialRemoteEcho = new ElaCheckBox(tr("Device echoes command input"), page);
+    _serialRemoteEcho = new ElaCheckBox(tr("Device echoes command input"), mcpCard);
     _serialRemoteEcho->setObjectName(QStringLiteral("serialMcpRemoteEcho"));
     _serialRemoteEcho->setChecked(true);
-    grid->addWidget(_serialRemoteEcho, 11, 0, 1, 2);
-    grid->setRowStretch(12, 1);
+    addFormField(mcpGrid, 2, _serialRemoteEcho);
 
-    addScrollableSessionTab(_tabWidget, page, tr("serial port"));
+    mcpDrawer->addDrawer(mcpCard);
+    pageLayout->addWidget(mcpDrawer);
+
+    pageLayout->addStretch();
+
+    addScrollableSessionTab(_tabWidget, page, tr("Serial Port"), ElaIconType::UsbDrive);
 }
 
 
 void SessionPage::initTelnetUi()
 {
-    // ── 右侧 Stacked 页面：本地 telnet 配置 ──────────────
+    // ── 右侧 Stacked 页面：Telnet 配置 ───────────────────
     auto* page = new QWidget(_tabWidget);
+    auto* pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(14, 10, 16, 10);
+    pageLayout->setSpacing(8);
 
-    auto* grid = new QGridLayout(page);
-    grid->setContentsMargins(16, 16, 16, 16);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(12);
-    grid->setColumnStretch(1, 1);
+    pageLayout->addWidget(NovaTerm::Ui::createWarningBannerCard(
+        ElaIconType::TriangleExclamation,
+        tr("Warning: Telnet sends all data without encryption."), page));
 
-    auto* securityWarning = new ElaText(
-        tr("Warning: Telnet sends all data without encryption."), page);
-    securityWarning->setWordWrap(true);
-    securityWarning->setTextPixelSize(14);
-    grid->addWidget(securityWarning, 0, 0, 1, 2);
+    // 卡片 1：连接
+    auto* connGrid = addSectionCard(pageLayout, ElaIconType::Globe, tr("Connection"), page);
+    auto* connCard = connGrid->parentWidget();
 
-    addFormLabel(grid, 1, tr("IPv4 Address"), page);
-    _telnetIp = new ElaLineEdit(page);
-    _telnetIp->setPlaceholderText(tr("IPv4 address, e.g. 192.168.0.1"));
+    addFormLabel(connGrid, 0, tr("Host"), connCard);
+    _telnetIp = new ElaLineEdit(connCard);
+    _telnetIp->setPlaceholderText(tr("Hostname or IP address, e.g. 192.168.0.1"));
     _telnetIp->setClearButtonEnabled(true);
-    setIpv4Validator(_telnetIp);
-    grid->addWidget(_telnetIp, 1, 1);
+    setHostValidator(_telnetIp);
+    addFormField(connGrid, 0, _telnetIp);
 
-    addFormLabel(grid, 2, tr("Port"), page);
-    _telnetPort = new ElaSpinBox(page);
+    addFormLabel(connGrid, 1, tr("Port"), connCard);
+    _telnetPort = new ElaSpinBox(connCard);
     configurePortSpinBox(_telnetPort, 23);
-    grid->addWidget(_telnetPort, 2, 1);
+    addFormField(connGrid, 1, _telnetPort, Qt::AlignLeft);
 
-    addFormLabel(grid, 3, tr("Terminal Type"), page);
-    _telnetTerminalType = new ElaComboBox(page);
+    // 卡片 2：协议与会话
+    auto* protoGrid = addSectionCard(pageLayout, ElaIconType::Sliders, tr("Protocol & Session"), page);
+    auto* protoCard = protoGrid->parentWidget();
+
+    addFormLabel(protoGrid, 0, tr("Terminal Type"), protoCard);
+    _telnetTerminalType = new ElaComboBox(protoCard);
     populateTerminalTypes(_telnetTerminalType);
-    grid->addWidget(_telnetTerminalType, 3, 1);
+    protoGrid->addWidget(_telnetTerminalType, 0, 1);
 
-    addFormLabel(grid, 4, tr("Negotiation"), page);
-    auto* negotiationLayout = new QHBoxLayout();
-    negotiationLayout->setContentsMargins(0, 0, 0, 0);
+    addFormLabel(protoGrid, 1, tr("Negotiation"), protoCard);
+    auto* negotiationLayout = new QHBoxLayout;
+    negotiationLayout->setContentsMargins(EditAlignMargin, 0, 0, 0);
     negotiationLayout->setSpacing(16);
-    _telnetNaws = new ElaCheckBox(tr("Window size (NAWS)"), page);
+    _telnetNaws = new ElaCheckBox(tr("Window size (NAWS)"), protoCard);
     _telnetNaws->setChecked(true);
-    _telnetBinaryMode = new ElaCheckBox(tr("Binary mode"), page);
+    _telnetBinaryMode = new ElaCheckBox(tr("Binary mode"), protoCard);
     negotiationLayout->addWidget(_telnetNaws);
     negotiationLayout->addWidget(_telnetBinaryMode);
     negotiationLayout->addStretch();
-    grid->addLayout(negotiationLayout, 4, 1);
+    protoGrid->addLayout(negotiationLayout, 1, 1);
 
-    addFormLabel(grid, 5, tr("Keep Alive"), page);
-    _telnetKeepAlive = new ElaSpinBox(page);
+    addFormLabel(protoGrid, 2, tr("Keep Alive"), protoCard);
+    _telnetKeepAlive = new ElaSpinBox(protoCard);
     _telnetKeepAlive->setRange(0, 3600);
     _telnetKeepAlive->setValue(0);
+    _telnetKeepAlive->setMinimumWidth(130);
     _telnetKeepAlive->setSuffix(tr(" s"));
     _telnetKeepAlive->setSpecialValueText(tr("Disabled"));
-    grid->addWidget(_telnetKeepAlive, 5, 1);
+    addFormField(protoGrid, 2, _telnetKeepAlive, Qt::AlignLeft);
 
-    addFormLabel(grid, 6, tr("Label"), page);
-    _telnetLabel = new ElaLineEdit(page);
+    addFormLabel(protoGrid, 3, tr("Label"), protoCard);
+    _telnetLabel = new ElaLineEdit(protoCard);
     _telnetLabel->setPlaceholderText(tr("Optional session name"));
-    grid->addWidget(_telnetLabel, 6, 1);
+    addFormField(protoGrid, 3, _telnetLabel);
 
-    grid->setRowStretch(7, 1);
+    pageLayout->addStretch();
 
-    addScrollableSessionTab(_tabWidget, page, tr("telnet"));
+    addScrollableSessionTab(_tabWidget, page, tr("Telnet"), ElaIconType::Globe);
 }

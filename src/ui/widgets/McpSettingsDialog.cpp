@@ -2,6 +2,7 @@
  *  @brief 本机MCP接入、统一接入与独立会话授权。
  */
 #include "McpSettingsDialog.h"
+#include "DialogThemeHelper.h"
 #include "mcp/McpService.h"
 #include "mcp/CapabilityAdapter.h"
 #include "ui/models/SettingsController.h"
@@ -9,6 +10,7 @@
 #include "service/ConfigManager.h"
 #include "ElaCheckBox.h"
 #include "ElaComboBox.h"
+#include "ElaIcon.h"
 #include "ElaLineEdit.h"
 #include "ElaPushButton.h"
 #include "ElaText.h"
@@ -146,45 +148,73 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
       _controller(std::make_unique<NovaTerm::Ui::SettingsController>(service))
 {
     setAttribute(Qt::WA_DeleteOnClose);
+    setIsStayTop(false);
     setWindowTitle(tr("AI MCP access"));
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    resize(1050, 680);
+    setAppBarHeight(36);
+    setMinimumSize(820, 520);
+    NovaTerm::Ui::clampDialogToScreen(this, QSize(1060, 680));
+
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 8, 16, 16);
-    layout->setSpacing(10);
-    _enabled = new ElaCheckBox(tr("Enable local MCP access"), this);
+    layout->setContentsMargins(20, 12, 20, 18);
+    layout->setSpacing(12);
+
+    // ── 顶部 MCP 服务配置与接入操作卡片 ─────────────────────
+    auto* serviceCard = NovaTerm::Ui::createCardArea(this);
+    auto* serviceLayout = new QVBoxLayout(serviceCard);
+    serviceLayout->setContentsMargins(16, 14, 16, 14);
+    serviceLayout->setSpacing(10);
+
+    _enabled = new ElaCheckBox(tr("Enable local MCP access"), serviceCard);
     // 顶部单行：总开关、局域网开关和监听地址选择。
     auto* topRow = new QHBoxLayout;
+    topRow->setSpacing(12);
     topRow->addWidget(_enabled);
-    topRow->addSpacing(24);
-    _lanAccess = new ElaCheckBox(tr("允许局域网访问"), this);
+    topRow->addSpacing(12);
+    _lanAccess = new ElaCheckBox(tr("允许局域网访问"), serviceCard);
     _lanAccess->setObjectName("mcpLanAccess");
     topRow->addWidget(_lanAccess);
-    topRow->addSpacing(16);
-    _listenAddress = new ElaComboBox(this);
+    _listenAddress = new ElaComboBox(serviceCard);
     _listenAddress->setObjectName("mcpListenAddress");
-    _listenAddress->setMinimumWidth(240);
+    _listenAddress->setMinimumWidth(220);
     _listenAddress->setToolTip(tr("监听地址"));
     _listenAddress->setAccessibleName(tr("监听地址"));
     topRow->addWidget(_listenAddress);
     topRow->addStretch();
-    layout->addLayout(topRow);
-    _status = new ElaText(this);
-    _status->setWordWrap(true);
-    _status->setTextPixelSize(12);
-    layout->addWidget(_status);
+    serviceLayout->addLayout(topRow);
+
+    _status = NovaTerm::Ui::createCaptionText(QString{}, serviceCard, 12);
+    _status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    serviceLayout->addWidget(_status);
+
     auto* actions = new QHBoxLayout;
-    auto* copy = new ElaPushButton(tr("Copy MCP configuration"), this);
-    auto* copyForCcSwitch = new ElaPushButton(tr("Copy for CC Switch"), this);
-    auto* rotate = new ElaPushButton(tr("Reset access token"), this);
+    actions->setSpacing(8);
+    auto* copy = new ElaPushButton(tr("Copy MCP configuration"), serviceCard);
+    NovaTerm::Ui::stylePrimaryButton(copy, 34);
+    auto* copyForCcSwitch = new ElaPushButton(tr("Copy for CC Switch"), serviceCard);
+    NovaTerm::Ui::styleSecondaryButton(copyForCcSwitch, 34);
+    auto* rotate = new ElaPushButton(tr("Reset access token"), serviceCard);
     rotate->setObjectName("mcpRotateAccessToken");
-    auto* takeOver = new ElaPushButton(tr("接管选中会话"), this);
+    NovaTerm::Ui::styleSecondaryButton(rotate, 34);
+    auto* forgetUploads = new ElaPushButton(tr("清除上传确认记忆"), serviceCard);
+    forgetUploads->setObjectName("mcpClearUploadMemory");
+    NovaTerm::Ui::styleSecondaryButton(forgetUploads, 34);
     actions->addWidget(copy);
     actions->addWidget(copyForCcSwitch);
-    actions->addWidget(rotate);
-    actions->addWidget(takeOver);
     actions->addStretch();
-    layout->addLayout(actions);
+    actions->addWidget(forgetUploads);
+    actions->addWidget(rotate);
+    serviceLayout->addLayout(actions);
+    layout->addWidget(serviceCard);
+
+    // ── 会话授权区域标题行 ──────────────────────────────────
+    auto* sessionsHeader = NovaTerm::Ui::createSectionHeader(
+        ElaIconType::ShieldHalved, tr("会话授权"), this);
+    _takeOver = new ElaPushButton(tr("接管选中会话"), this);
+    NovaTerm::Ui::styleSecondaryButton(_takeOver, 32);
+    sessionsHeader->addWidget(_takeOver);
+    layout->addLayout(sessionsHeader);
+
     _sessions = new ElaTreeWidget(this);
     _sessions->setColumnCount(NovaTerm::Ui::SessionPermissionModel::ColumnCount);
     _sessions->setHeaderLabels({tr("Session"), tr("State"), tr("Read output"),
@@ -202,11 +232,12 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
             _sessions->setItemDelegateForColumn(column, permissionDelegate);
     }
     _sessions->setRootIsDecorated(false);
-    _sessions->setItemHeight(30);
+    _sessions->setItemHeight(38);
     connect(eTheme, &ElaTheme::themeModeChanged, _sessions,
-        [this] { _sessions->viewport()->update(); });
+        [this] { updateElevationWarningIcons(); });
     auto* sessionHeader = _sessions->header();
     sessionHeader->setStretchLastSection(false);
+    sessionHeader->setMinimumSectionSize(68);
     sessionHeader->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1;
          column < NovaTerm::Ui::SessionPermissionModel::index(
@@ -214,9 +245,8 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         sessionHeader->setSectionResizeMode(column, QHeaderView::ResizeToContents);
     sessionHeader->setSectionResizeMode(NovaTerm::Ui::SessionPermissionModel::index(
         NovaTerm::Ui::SessionPermissionModel::Column::Operation), QHeaderView::ResizeToContents);
-    layout->addWidget(_sessions, 2);
-    auto* forgetUploads = new ElaPushButton(tr("清除上传确认记忆"), this);
-    forgetUploads->setObjectName("mcpClearUploadMemory"); layout->addWidget(forgetUploads);
+    layout->addWidget(_sessions, 1);
+
     connect(forgetUploads, &QPushButton::clicked, this, [this] {
         if (!_service || !_service->clearUploadMemory()) { reportFailure(); return; }
         _status->setText(tr("已清除上传确认记忆，下次上传时会在 AI 对话中确认一次。"));
@@ -261,7 +291,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(configuration).toJson()));
         _status->setText(tr("CC Switch configuration copied. It contains an access token; keep it private."));
     });
-    connect(takeOver, &QPushButton::clicked, this, [this] {
+    connect(_takeOver, &QPushButton::clicked, this, [this] {
         if (!_service || !_sessions->currentItem()) return;
         const auto* item = _sessions->currentItem();
         const auto entry = _service->directory().find(item->data(0, Qt::UserRole).toString());
@@ -269,6 +299,8 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
             entry->session->terminalController()->release({}, QStringLiteral("preempted"));
         refresh();
     });
+    connect(_sessions, &QTreeWidget::currentItemChanged, this,
+        [this](QTreeWidgetItem*, QTreeWidgetItem*) { updateTakeOverState(); });
     connect(_sessions, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (_refreshing || !_service || !_model || !_controller
             || !NovaTerm::Ui::SessionPermissionModel::isPermissionColumn(column)) {
@@ -353,43 +385,60 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
     auto* dialog = new ElaDialog(this);
     dialog->setObjectName(QStringLiteral("mcpElevationCredentialsDialog"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setIsStayTop(false);
     dialog->setWindowTitle(tr("提权凭据 — %1").arg(entry->title));
     dialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    dialog->resize(560, 330);
+    dialog->setAppBarHeight(36);
+    dialog->setMinimumSize(500, 360);
+    NovaTerm::Ui::clampDialogToScreen(dialog, QSize(580, 410));
+
     auto* layout = new QVBoxLayout(dialog);
-    layout->setContentsMargins(16, 8, 16, 16);
-    auto* explanation = new ElaText(tr("sudo 认证密码和 su root 密码分别保存，不使用 SSH 登录密码。保存后不回填。只有明确授权且可信适配器可用时才能托管认证；当前适配器不可用。撤销授权不会退出已经获得的 root Shell。"), dialog);
-    explanation->setWordWrap(true);
-    explanation->setTextPixelSize(12);
-    layout->addWidget(explanation);
+    layout->setContentsMargins(20, 12, 20, 18);
+    layout->setSpacing(12);
+
+    layout->addWidget(NovaTerm::Ui::createInfoBannerCard(
+        ElaIconType::ShieldHalved,
+        tr("sudo 认证密码和 su root 密码分别保存，不使用 SSH 登录密码。保存后不回填。只有明确授权且可信适配器可用时才能托管认证；当前适配器不可用。撤销授权不会退出已经获得的 root Shell。"),
+        dialog));
+
     const auto storagePersistent = _controller->elevationCredentialsPersistent();
-    auto* status = new ElaText(!storagePersistent.has_value()
+    auto* status = NovaTerm::Ui::createCaptionText(!storagePersistent.has_value()
         ? tr("存储：尚未确认。保存密码后显示实际存储方式。密码仅在本机设置，不对 MCP 客户端开放。")
         : *storagePersistent ? tr("存储：系统凭据库。密码仅在本机设置，不对 MCP 客户端开放。")
-        : tr("存储：仅本次运行。密码仅在本机设置，不对 MCP 客户端开放。"), dialog);
+        : tr("存储：仅本次运行。密码仅在本机设置，不对 MCP 客户端开放。"), dialog, 12);
     status->setObjectName(QStringLiteral("mcpElevationCredentialStorageStatus"));
-    status->setWordWrap(true);
-    status->setTextPixelSize(12);
     layout->addWidget(status);
+
     for (const auto& method : {QStringLiteral("sudo"), QStringLiteral("su")}) {
-        auto* title = new ElaText(method == "sudo" ? tr("sudo 认证密码") : tr("su root 密码"), dialog);
-        title->setTextPixelSize(13);
-        layout->addWidget(title);
+        auto* methodCard = NovaTerm::Ui::createCardArea(dialog);
+        auto* cardLayout = new QVBoxLayout(methodCard);
+        cardLayout->setContentsMargins(16, 12, 16, 12);
+        cardLayout->setSpacing(8);
+
+        cardLayout->addLayout(NovaTerm::Ui::createSectionHeader(
+            ElaIconType::Key,
+            method == "sudo" ? tr("sudo 认证密码") : tr("su root 密码"),
+            methodCard));
         auto* row = new QHBoxLayout;
-        auto* password = new ElaLineEdit(dialog);
+        row->setSpacing(8);
+        auto* password = new ElaLineEdit(methodCard);
         password->setObjectName(QStringLiteral("mcpElevationPassword_") + method);
         password->setEchoMode(QLineEdit::Password);
         password->setMaxLength(1024);
+        password->setMinimumHeight(34);
         password->setPlaceholderText(tr("输入新密码；留空不会删除"));
-        auto* save = new ElaPushButton(tr("保存 / 替换"), dialog);
-        auto* remove = new ElaPushButton(tr("删除"), dialog);
+        auto* save = new ElaPushButton(tr("保存 / 替换"), methodCard);
+        NovaTerm::Ui::stylePrimaryButton(save, 34);
+        auto* remove = new ElaPushButton(tr("删除"), methodCard);
+        NovaTerm::Ui::styleDangerButton(remove, 34);
         save->setObjectName(QStringLiteral("mcpElevationSave_") + method);
         remove->setObjectName(QStringLiteral("mcpElevationRemove_") + method);
         remove->setEnabled(_controller->hasElevationCredential(*entry, method));
         row->addWidget(password, 1);
         row->addWidget(save);
         row->addWidget(remove);
-        layout->addLayout(row);
+        cardLayout->addLayout(row);
+        layout->addWidget(methodCard);
         const auto update = [this, sessionId, binding, matchesBinding, method, password, save, remove, status,
                              guard = QPointer<ElaDialog>(dialog)](bool deleting) {
             if (!guard || !_service || !_controller) return;
@@ -414,7 +463,7 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
                 if (!active || !matchesBinding(*active)) {
                     save->setEnabled(false);
                     remove->setEnabled(false);
-                    status->setText(QObject::tr("会话连接或目标已变化；凭据操作针对打开窗口时的原目标。请关闭并重新打开设置。"));
+                    status->setText(McpSettingsDialog::tr("会话连接或目标已变化；凭据操作针对打开窗口时的原目标。请关闭并重新打开设置。"));
                     return;
                 }
                 save->setEnabled(true);
@@ -422,10 +471,10 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
                 const auto persistent = controller->elevationCredentialsPersistent();
                 status->setText(ok
                     ? (!persistent.has_value()
-                        ? QObject::tr("已更新，存储方式尚未确认。托管提权授权已撤销，请按需重新授权。")
-                        : *persistent ? QObject::tr("已更新系统凭据库。托管提权授权已撤销，请按需重新授权。")
-                        : QObject::tr("已更新，仅本次运行保存。托管提权授权已撤销，请按需重新授权。"))
-                    : QObject::tr("凭据操作失败；请检查会话身份、密码是否为空及凭据库权限。"));
+                        ? McpSettingsDialog::tr("已更新，存储方式尚未确认。托管提权授权已撤销，请按需重新授权。")
+                        : *persistent ? McpSettingsDialog::tr("已更新系统凭据库。托管提权授权已撤销，请按需重新授权。")
+                        : McpSettingsDialog::tr("已更新，仅本次运行保存。托管提权授权已撤销，请按需重新授权。"))
+                    : McpSettingsDialog::tr("凭据操作失败；请检查会话身份、密码是否为空及凭据库权限。"));
             };
             if (!controller->configureElevationCredentialAsync(
                     binding, method, std::move(secret), deleting, completed)) completed(false);
@@ -433,6 +482,17 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
         connect(save, &QPushButton::clicked, dialog, [update] { update(false); });
         connect(remove, &QPushButton::clicked, dialog, [update] { update(true); });
     }
+    layout->addStretch();
+
+    auto* footer = new QHBoxLayout;
+    footer->addStretch();
+    auto* closeButton = new ElaPushButton(tr("关闭"), dialog);
+    NovaTerm::Ui::styleSecondaryButton(closeButton, 34);
+    closeButton->setMinimumWidth(88);
+    connect(closeButton, &QPushButton::clicked, dialog, &QDialog::close);
+    footer->addWidget(closeButton);
+    layout->addLayout(footer);
+
     dialog->open();
 }
 
@@ -591,6 +651,7 @@ void McpSettingsDialog::refresh()
         const auto& elevationDisabled = row.capability.elevationGrantDisabledReason;
         const auto& elevationUnavailable = row.capability.elevationDisabledReason;
         QString elevationStatus, elevationReason;
+        bool elevationWarning = false;
         if (elevationDisabled == "SESSION_NOT_READY") {
             elevationStatus = tr("未连接");
             elevationReason = tr("会话未连接，暂不能授权托管提权。");
@@ -602,28 +663,62 @@ void McpSettingsDialog::refresh()
             elevationReason = tr("正在更新提权凭据，请稍后重新授权。");
         } else if (elevationUnavailable == "TARGET_IDENTITY_UNVERIFIED") {
             elevationStatus = tr("身份未验证");
+            elevationWarning = true;
             elevationReason = tr("可以保存提权授权，但目标身份尚未验证，不能绑定凭据或实际提权。");
         } else if (elevationUnavailable == "ELEVATION_ADAPTER_UNAVAILABLE") {
             elevationStatus = tr("适配器不可用");
+            elevationWarning = true;
             elevationReason = tr("可以保存提权授权，但当前没有可信认证适配器，不会读取或发送密码。");
         }
         item->setText(elevationColumn, elevationStatus);
+        // 阻止实际提权的状态加警示图标；Ela 表格样式忽略文字前景色，只能用图标区分。
+        item->setData(elevationColumn, ElevationWarningRole, elevationWarning);
         const auto elevationHelp = tr("须先允许执行命令；勾选仅保存授权。实际提权还需要可信目标身份及认证适配器，保存密码不会自动启用提权。");
         item->setToolTip(elevationColumn, elevationReason.isEmpty() ? elevationHelp
             : elevationReason + '\n' + elevationHelp);
+        // 单元格控件会被拉伸到整行高度；放入居中布局的容器，使按钮在行内垂直居中且不被裁切。
+        auto* credentialsCell = new QWidget(_sessions);
+        auto* credentialsLayout = new QHBoxLayout(credentialsCell);
+        credentialsLayout->setContentsMargins(4, 0, 4, 0);
         auto* credentials = new ElaPushButton(row.sudoSaved && row.suSaved ? tr("sudo / su")
-            : row.sudoSaved ? tr("sudo") : row.suSaved ? tr("su") : tr("未配置"), _sessions);
-        credentials->setEnabled(elevationUnavailable != "TARGET_IDENTITY_UNVERIFIED");
+            : row.sudoSaved ? tr("sudo") : row.suSaved ? tr("su") : tr("未配置"), credentialsCell);
+        credentials->setObjectName(QStringLiteral("mcpElevationCredentials"));
+        QFont credentialsFont = credentials->font();
+        credentialsFont.setPixelSize(13);
+        credentials->setFont(credentialsFont);
+        credentials->setBorderRadius(5);
+        credentials->setFixedHeight(30);
+        NovaTerm::Ui::fitButtonToText(credentials);
+        credentialsLayout->addWidget(credentials, 0, Qt::AlignCenter);
+        credentialsCell->setEnabled(elevationUnavailable != "TARGET_IDENTITY_UNVERIFIED");
         credentials->setToolTip(!row.credentialsPersistent.has_value()
             ? tr("密码存储方式尚未确认；保存后显示实际存储方式。保存不代表授权使用，也不启用认证适配器。")
             : *row.credentialsPersistent ? tr("密码保存在系统凭据库；保存不代表授权使用，也不启用认证适配器。")
             : tr("密码仅本次运行保留；保存不代表授权使用，也不启用认证适配器。"));
         connect(credentials, &QPushButton::clicked, this,
             [this, id = row.key.sessionId] { editElevationCredentials(id); });
-        _sessions->setItemWidget(item, credentialsColumn, credentials);
+        _sessions->setItemWidget(item, credentialsColumn, credentialsCell);
+        // 会话与命令状态来自协议层的英文标识（SessionDirectory::stateName 等），界面显示译文。
+        QString sessionState = row.state;
+        if (row.state == "created") sessionState = tr("Created");
+        else if (row.state == "connecting") sessionState = tr("Connecting");
+        else if (row.state == "running") sessionState = tr("Connected");
+        else if (row.state == "reconnecting") sessionState = tr("Reconnecting");
+        else if (row.state == "failed") sessionState = tr("Failed");
+        else if (row.state == "closing") sessionState = tr("Closing");
+        else if (row.state == "closed") sessionState = tr("Closed");
+        item->setText(Model::index(Model::Column::State), sessionState);
         QString operation = row.terminalOwner.isEmpty() ? tr("空闲") : tr("Agent 操作");
         if (row.controlState == "preempted") operation = tr("用户接管");
-        if (!row.commandState.isEmpty()) operation += " / " + row.commandState;
+        // "none" 表示没有命令，不再拼接；其余命令状态显示译文，未知标识原样保留。
+        if (!row.commandState.isEmpty() && row.commandState != "none") {
+            QString command = row.commandState;
+            if (command == "submitted") command = tr("Command submitted");
+            else if (command == "running") command = tr("Command running");
+            else if (command == "finished") command = tr("Command finished");
+            else if (command == "unknown") command = tr("Command state unknown");
+            operation += " / " + command;
+        }
         item->setText(operationColumn, operation);
     }
     _sessions->setEnabled(!clientId.isEmpty() && _controller->enabled());
@@ -638,4 +733,31 @@ void McpSettingsDialog::refresh()
     }
     _sessions->verticalScrollBar()->setValue(scrollPosition);
     _refreshing = false;
+    updateElevationWarningIcons();
+    updateTakeOverState();
+}
+
+void McpSettingsDialog::updateElevationWarningIcons()
+{
+    if (!_sessions)
+        return;
+    const int elevationColumn = NovaTerm::Ui::SessionPermissionModel::index(
+        NovaTerm::Ui::SessionPermissionModel::Column::Elevation);
+    const QIcon warning = ElaIcon::getInstance()->getElaIcon(
+        ElaIconType::TriangleExclamation, NovaTerm::Ui::cautionColor(eTheme->getThemeMode()));
+    // 只改图标，不触发 itemChanged 的授权写回。
+    const QSignalBlocker blocker(_sessions);
+    for (int i = 0; i < _sessions->topLevelItemCount(); ++i) {
+        auto* item = _sessions->topLevelItem(i);
+        item->setIcon(elevationColumn, item->data(elevationColumn, ElevationWarningRole).toBool()
+            ? warning : QIcon{});
+    }
+    _sessions->viewport()->update();
+}
+
+void McpSettingsDialog::updateTakeOverState()
+{
+    if (!_takeOver)
+        return;
+    _takeOver->setEnabled(_sessions && _sessions->isEnabled() && _sessions->currentItem() != nullptr);
 }

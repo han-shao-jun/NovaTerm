@@ -23,6 +23,7 @@
 #include <QHideEvent>
 #include <QHBoxLayout>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPaintEvent>
 #include <QSignalBlocker>
 #include <QShowEvent>
@@ -126,26 +127,42 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
 
         const QRectF track = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath trackPath;
+        trackPath.addRoundedRect(track, 5, 5);
         painter.setPen(Qt::NoPen);
         const auto trackRole = isEnabled()
             ? ElaThemeType::BasicBaseAlpha : ElaThemeType::BasicDisable;
-        painter.setBrush(eTheme->getThemeColor(mode, trackRole));
-        painter.drawRoundedRect(track, 5, 5);
+        painter.fillPath(trackPath, eTheme->getThemeColor(mode, trackRole));
 
+        QRectF fill;
         if (isEnabled() && value() > minimum()) {
             const qreal ratio = static_cast<qreal>(value() - minimum())
                 / static_cast<qreal>(maximum() - minimum());
-            QRectF fill = track;
+            fill = track;
             fill.setWidth(std::max<qreal>(4.0, track.width() * ratio));
+            painter.save();
+            painter.setClipPath(trackPath);
             painter.setBrush(eTheme->getThemeColor(mode, _accentRole));
             painter.drawRoundedRect(fill, 5, 5);
+            painter.restore();
         }
 
-        const auto textRole = isEnabled()
+        const QRectF textRect = track.adjusted(10, 0, -6, 0);
+        const auto baseTextRole = isEnabled()
             ? ElaThemeType::BasicText : ElaThemeType::BasicTextDisable;
-        painter.setPen(eTheme->getThemeColor(mode, textRole));
-        painter.drawText(track.adjusted(10, 0, -6, 0),
-                         Qt::AlignVCenter | Qt::AlignLeft, text());
+        painter.setPen(eTheme->getThemeColor(mode, baseTextRole));
+        painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, text());
+
+        // 在强调色填充条覆盖区域使用高对比反色重绘文字，避免浅/深主题下黑压深蓝或白压亮蓝。
+        if (!fill.isEmpty()) {
+            const QColor accent = eTheme->getThemeColor(mode, _accentRole);
+            const QColor onAccent = accent.lightnessF() > 0.55 ? Qt::black : Qt::white;
+            painter.save();
+            painter.setClipRect(fill);
+            painter.setPen(onAccent);
+            painter.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, text());
+            painter.restore();
+        }
     }
 
 private:
@@ -233,36 +250,53 @@ protected:
         painter.setRenderHint(QPainter::Antialiasing);
 
         const QRectF canvas = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath canvasClip;
+        canvasClip.addRoundedRect(canvas, 6, 6);
         painter.setPen(Qt::NoPen);
-        painter.setBrush(ElaThemeColor(mode, BasicBaseAlpha));
-        painter.drawRoundedRect(canvas, 6, 6);
-        if (_samples.isEmpty())
-            return;
+        painter.fillPath(canvasClip, ElaThemeColor(mode, BasicBaseAlpha));
 
+        painter.save();
+        painter.setClipPath(canvasClip);
+
+        // 50% 水平参考虚线
+        QColor guideColor = ElaThemeColor(mode, BasicBorder);
+        guideColor.setAlpha(mode == ElaThemeType::Dark ? 90 : 120);
+        painter.setPen(QPen(guideColor, 1.0, Qt::DashLine));
+        const qreal midY = canvas.center().y();
+        painter.drawLine(QPointF(canvas.left() + 4.0, midY), QPointF(canvas.right() - 4.0, midY));
+        painter.setPen(Qt::NoPen);
+
+        if (_samples.isEmpty()) {
+            painter.restore();
+            return;
+        }
+
+        const QRectF plot = canvas.adjusted(4.0, 4.0, -4.0, -2.0);
         double peak = 1.0;
         for (const auto& sample : _samples)
             peak = std::max({peak, sample.first, sample.second});
 
-        const qreal slotWidth = canvas.width() / NetworkHistoryCapacity;
+        const qreal slotWidth = plot.width() / NetworkHistoryCapacity;
         const qreal seriesWidth = std::max<qreal>(1.0, slotWidth * 0.42);
         const int offset = NetworkHistoryCapacity - _samples.size();
         for (int index = 0; index < _samples.size(); ++index) {
             const auto& sample = _samples[index];
-            const qreal x = canvas.left() + (offset + index) * slotWidth;
-            const qreal receiveHeight = canvas.height() * sample.first / peak;
-            const qreal sendHeight = canvas.height() * sample.second / peak;
+            const qreal x = plot.left() + (offset + index) * slotWidth;
+            const qreal receiveHeight = plot.height() * sample.first / peak;
+            const qreal sendHeight = plot.height() * sample.second / peak;
 
             painter.setBrush(ElaThemeColor(mode, PrimaryNormal));
             painter.drawRoundedRect(
-                QRectF(x, canvas.bottom() - receiveHeight,
+                QRectF(x, plot.bottom() - receiveHeight,
                        seriesWidth, receiveHeight),
                 1.5, 1.5);
             painter.setBrush(ElaThemeColor(mode, PrimaryPress));
             painter.drawRoundedRect(
-                QRectF(x + seriesWidth, canvas.bottom() - sendHeight,
+                QRectF(x + seriesWidth, plot.bottom() - sendHeight,
                        seriesWidth, sendHeight),
                 1.5, 1.5);
         }
+        painter.restore();
     }
 
 private:

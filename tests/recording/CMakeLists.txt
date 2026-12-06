@@ -13,7 +13,9 @@ qt_add_executable(novaterm_history_recording_ui_tests HistoryRecordingUiTests.cp
     ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.h
     ${PROJECT_SOURCE_DIR}/src/ui/widgets/HistoryRecordingPanel.cpp
-    ${PROJECT_SOURCE_DIR}/src/ui/widgets/HistoryRecordingPanel.h)
+    ${PROJECT_SOURCE_DIR}/src/ui/widgets/HistoryRecordingPanel.h
+    ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.cpp
+    ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.h)
 target_link_libraries(novaterm_history_recording_ui_tests PRIVATE novaterm_history_recording Qt6::Test Qt6::Widgets ElaWidgetTools)
 set_target_properties(novaterm_history_recording_ui_tests PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME novaterm_history_recording_ui_tests COMMAND novaterm_history_recording_ui_tests

@@ -3,6 +3,7 @@
  * @brief  SSH 远端系统详细信息窗口实现。
  */
 #include "SystemInformationDialog.h"
+#include "DialogThemeHelper.h"
 
 #include "ElaScrollArea.h"
 #include "ElaScrollPageArea.h"
@@ -139,6 +140,7 @@ ElaText* createText(const QString& text, QWidget* parent,
     font.setBold(bold);
     label->setFont(font);
     label->setWordWrap(true);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return label;
 }
 
@@ -294,13 +296,16 @@ SystemInformationDialog::SystemInformationDialog(
     , _widgets(std::make_unique<Widgets>())
 {
     setAttribute(Qt::WA_DeleteOnClose);
+    setIsStayTop(false);
     setWindowTitle(tr("System information — %1").arg(_sessionName));
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(32);
-    resize(1100, 760);
+    setAppBarHeight(36);
+    setMinimumSize(640, 420);
+    NovaTerm::Ui::clampDialogToScreen(this, QSize(1100, 760));
 
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 32, 0, 0);
+    // ElaAppBar 已通过窗口 contentsMargins 预留标题栏高度，此处无需重复加顶边距。
+    root->setContentsMargins(0, 0, 0, 0);
     auto* scroll = new ElaScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

@@ -1,17 +1,18 @@
 /**
  * @file   VerticalTabWidget.h
- * @brief  垂直选项卡复合控件。
+ * @brief  垂直选项卡复合控件（纯 ElaWidgetTools：ElaScrollPageArea + ElaToolButton + ElaCentralStackedWidget）。
  *
- * 左侧垂直选项卡 + 右侧堆栈页面。API 对齐 QTabWidget，但选项卡栏固定于左侧。
+ * 左侧垂直导航栏 + 右侧堆栈页面。API 对齐 QTabWidget，但选项卡栏固定于左侧。
  */
 #pragma once
 
+#include "ElaDef.h"
 #include <QWidget>
 
 class QButtonGroup;
 class QVBoxLayout;
 class ElaCentralStackedWidget;
-class ElaPushButton;
+class ElaToolButton;
 
 /// 左侧垂直选项卡 + 右侧堆栈页面的复合控件。
 /// API 对齐 QTabWidget，但选项卡栏固定于左侧。
@@ -22,8 +23,9 @@ class VerticalTabWidget : public QWidget
 public:
     explicit VerticalTabWidget(QWidget* parent = nullptr);
 
-    /// 添加一个选项卡，返回索引。
-    int addTab(QWidget* page, const QString& label);
+    /// 添加一个选项卡（可选 Ela 图标），返回索引。
+    int addTab(QWidget* page, const QString& label,
+               ElaIconType::IconName icon = ElaIconType::None);
 
     int count() const;
     int currentIndex() const;
@@ -45,9 +47,9 @@ signals:
 private:
     void updateButtonSelection();
 
-    QButtonGroup*           _buttonGroup  = nullptr;
+    QButtonGroup*            _buttonGroup   = nullptr;
     ElaCentralStackedWidget* _stackedWidget = nullptr;
-    QVBoxLayout*            _buttonLayout = nullptr;
-    QList<ElaPushButton*>   _buttons;
-    int                     _currentIndex = -1;
+    QVBoxLayout*             _buttonLayout  = nullptr;
+    QList<ElaToolButton*>    _buttons;
+    int                      _currentIndex  = -1;
 };

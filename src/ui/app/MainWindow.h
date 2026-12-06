@@ -20,6 +20,7 @@
 
 class ElaDialog;
 class ElaCheckBox;
+class ElaText;
 class QCloseEvent;
 class QDockWidget;
 class QHBoxLayout;
@@ -142,7 +143,7 @@ private:
     // 构造期创建一次并复用（与 _aboutDialog 相同模式）；切换语言时由
     // applyCloseDialogTexts() 重设文案，避免构造时 tr() 的一次性文本残留旧语言。
     ElaContentDialog* _closeDialog{nullptr};
-    QLabel* _closeLabel{nullptr};
+    ElaText* _closeLabel{nullptr};
     ElaCheckBox* _closeDontAskAgainCheck{nullptr};
 
     ElaDialog* _sessionDialog{nullptr};

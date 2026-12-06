@@ -16,13 +16,17 @@
 #include "ElaApplication.h"
 #include "ElaComboBox.h"
 #include "ElaRadioButton.h"
+#include "ElaToggleSwitch.h"
 #include "ElaScrollPageArea.h"
 #include "ElaText.h"
 #include "ElaTheme.h"
 #include "ElaWindow.h"
 #include "service/LanguageManager.h"
 #include "service/ConfigManager.h"
+#include "ui/widgets/DialogThemeHelper.h"
+#include "ui/widgets/MessagePrompts.h"
 #include "ui/widgets/TerminalSchemeSettings.h"
+#include <QPointer>
 #include "ElaCheckBox.h"
 #include <QSignalBlocker>
 
@@ -133,10 +137,10 @@ SettingsPage::SettingsPage(QWidget* parent)
     : ElaScrollPage(parent)
 {
     setWindowTitle(tr("Settings"));
-    // 弹窗已为标题栏留出空间，页面只保留紧凑的内容上边距。
-    setContentsMargins(20, 8, 0, 0);
+    // 弹窗已为标题栏留出空间，页面左右对称留白并为右侧滚动条预留安全距离。
+    setContentsMargins(20, 8, 20, 12);
 
-    ElaWindow* window = dynamic_cast<ElaWindow*>(parent);
+    QPointer<ElaWindow> window = dynamic_cast<ElaWindow*>(parent);
 
     // ── 语言 ───────────────────────────────────────────
     _langSectionText = new ElaText(tr("Language"), this);
@@ -144,6 +148,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     _langSectionText->setTextPixelSize(18);
 
     _languageComboBox = new ElaComboBox(this);
+    _languageComboBox->setMinimumWidth(180);
     _languageComboBox->addItem(tr("English"), "en");
     _languageComboBox->addItem(tr("简体中文"), "zh_CN");
     // 选择当前语言
@@ -156,7 +161,10 @@ SettingsPage::SettingsPage(QWidget* parent)
     }
     ElaScrollPageArea* langArea = new ElaScrollPageArea(this);
     QHBoxLayout* langLayout = new QHBoxLayout(langArea);
-    _langLabel = new ElaText(tr("Language"), this);
+    langLayout->setContentsMargins(16, 0, 16, 0);
+    langLayout->setSpacing(12);
+    langLayout->addWidget(NovaTerm::Ui::createIconText(ElaIconType::Language, 16, langArea));
+    _langLabel = new ElaText(tr("Language"), langArea);
     _langLabel->setWordWrap(false);
     _langLabel->setTextPixelSize(15);
     langLayout->addWidget(_langLabel);
@@ -179,29 +187,32 @@ SettingsPage::SettingsPage(QWidget* parent)
     _themeSectionText->setTextPixelSize(18);
 
     _themeComboBox = new ElaComboBox(this);
+    _themeComboBox->setMinimumWidth(180);
     _themeComboBox->addItem(tr("Light"));
     _themeComboBox->addItem(tr("Dark"));
     _themeComboBox->addItem(tr("Auto (System)"));
     _themeAutoComboIndex = 2;
 
-    // 从配置文件读取已保存的主题，使 UI 与 Application::init() 同步
+    // 从配置文件读取已保存的主题，使下拉框与 Application::init() 当前状态保持一致，
+    // 构造期不重复触发全局主题变更或阻塞系统探测。
     QString savedTheme = ConfigManager::get<QString>("ui.theme");
-    if (savedTheme == QStringLiteral("dark")) {
-        _themeAutoMode = false;
-        _themeComboBox->setCurrentIndex(1);
-    } else if (savedTheme == QStringLiteral("light")) {
-        _themeAutoMode = false;
-        _themeComboBox->setCurrentIndex(0);
-    } else {
-        // "auto" 或缺失 → 跟随系统
+    if (savedTheme == QStringLiteral("auto")) {
         _themeAutoMode = true;
         _themeComboBox->setCurrentIndex(_themeAutoComboIndex);
-        applyAutoTheme();
+    } else if (savedTheme == QStringLiteral("dark")) {
+        _themeAutoMode = false;
+        _themeComboBox->setCurrentIndex(1);
+    } else {
+        _themeAutoMode = false;
+        _themeComboBox->setCurrentIndex(0);
     }
 
     ElaScrollPageArea* themeSwitchArea = new ElaScrollPageArea(this);
     QHBoxLayout* themeSwitchLayout = new QHBoxLayout(themeSwitchArea);
-    _themeSwitchText = new ElaText(tr("Theme Mode"), this);
+    themeSwitchLayout->setContentsMargins(16, 0, 16, 0);
+    themeSwitchLayout->setSpacing(12);
+    themeSwitchLayout->addWidget(NovaTerm::Ui::createIconText(ElaIconType::Palette, 16, themeSwitchArea));
+    _themeSwitchText = new ElaText(tr("Theme Mode"), themeSwitchArea);
     _themeSwitchText->setWordWrap(false);
     _themeSwitchText->setTextPixelSize(15);
     themeSwitchLayout->addWidget(_themeSwitchText);
@@ -240,8 +251,12 @@ SettingsPage::SettingsPage(QWidget* parent)
     windowPaintGroup->addButton(_windowNormalButton, 0);
     windowPaintGroup->addButton(_windowPixmapButton, 1);
     windowPaintGroup->addButton(_windowMovieButton, 2);
+    if (window) {
+        if (auto* current = windowPaintGroup->button(static_cast<int>(window->getWindowPaintMode())))
+            current->setChecked(true);
+    }
     connect(windowPaintGroup, QOverload<QAbstractButton*, bool>::of(&QButtonGroup::buttonToggled),
-            this, [=](QAbstractButton* button, bool isToggled) {
+            this, [window, windowPaintGroup](QAbstractButton* button, bool isToggled) {
         if (isToggled && window)
             window->setWindowPaintMode(
                 static_cast<ElaWindowType::PaintMode>(windowPaintGroup->id(button)));
@@ -281,8 +296,10 @@ SettingsPage::SettingsPage(QWidget* parent)
     displayGroup->addButton(_acrylicButton, 4);
     displayGroup->addButton(_dwmBlurButton, 5);
 #endif
+    if (auto* current = displayGroup->button(static_cast<int>(eApp->getWindowDisplayMode())))
+        current->setChecked(true);
     connect(displayGroup, QOverload<QAbstractButton*, bool>::of(&QButtonGroup::buttonToggled),
-            this, [=](QAbstractButton* button, bool isToggled) {
+            this, [displayGroup](QAbstractButton* button, bool isToggled) {
         if (isToggled)
             eApp->setWindowDisplayMode(
                 static_cast<ElaApplicationType::WindowDisplayMode>(displayGroup->id(button)));
@@ -327,8 +344,12 @@ SettingsPage::SettingsPage(QWidget* parent)
     stackGroup->addButton(_scaleButton, 2);
     stackGroup->addButton(_flipButton,  3);
     stackGroup->addButton(_blurButton,  4);
+    if (window) {
+        if (auto* current = stackGroup->button(static_cast<int>(window->getStackSwitchMode())))
+            current->setChecked(true);
+    }
     connect(stackGroup, QOverload<QAbstractButton*, bool>::of(&QButtonGroup::buttonToggled),
-            this, [=](QAbstractButton* button, bool isToggled) {
+            this, [window, stackGroup](QAbstractButton* button, bool isToggled) {
         if (isToggled && window)
             window->setStackSwitchMode(
                 static_cast<ElaWindowType::StackSwitchMode>(stackGroup->id(button)));
@@ -338,29 +359,44 @@ SettingsPage::SettingsPage(QWidget* parent)
     _centralWidget = new QWidget(this);
     _centralWidget->setWindowTitle(tr("Settings"));
     QVBoxLayout* centerLayout = new QVBoxLayout(_centralWidget);
-    centerLayout->setContentsMargins(0, 0, 0, 0);
+    centerLayout->setContentsMargins(0, 0, 10, 16);
+    centerLayout->setSpacing(10);
     centerLayout->addWidget(_langSectionText);
-    centerLayout->addSpacing(10);
     centerLayout->addWidget(langArea);
-    centerLayout->addSpacing(15);
+    centerLayout->addSpacing(6);
     centerLayout->addWidget(_themeSectionText);
-    centerLayout->addSpacing(10);
     centerLayout->addWidget(themeSwitchArea);
-    centerLayout->addSpacing(15);
+    centerLayout->addSpacing(6);
     centerLayout->addWidget(new TerminalSchemeSettings(_centralWidget));
-    _historyCompression = new ElaCheckBox(tr("Compress terminal history (all terminal types, experimental)"), _centralWidget);
+    centerLayout->addSpacing(6);
+
+    auto* historyCard = NovaTerm::Ui::createCardArea(_centralWidget);
+    auto* historyLayout = new QHBoxLayout(historyCard);
+    historyLayout->setContentsMargins(16, 14, 16, 14);
+    historyLayout->setSpacing(12);
+    historyLayout->addWidget(NovaTerm::Ui::createIconText(ElaIconType::BoxArchive, 16, historyCard));
+    _historyCompressionLabel = new ElaText(
+        tr("Compress terminal history (all terminal types, experimental)"), historyCard);
+    _historyCompressionLabel->setTextPixelSize(14);
+    _historyCompressionLabel->setWordWrap(true);
+    historyLayout->addWidget(_historyCompressionLabel, 1);
+
+    _historyCompression = new ElaToggleSwitch(historyCard);
     _historyCompression->setObjectName(QStringLiteral("historyCompressionEnabled"));
-    _historyCompression->setChecked(ConfigManager::get<bool>(QStringLiteral("terminal.historyCompression.enabled")));
-    connect(_historyCompression, &QCheckBox::toggled, this, [this](bool checked) {
+    _historyCompression->setIsToggled(
+        ConfigManager::get<bool>(QStringLiteral("terminal.historyCompression.enabled")));
+    connect(_historyCompression, &ElaToggleSwitch::toggled, this, [this](bool checked) {
         if (!ConfigManager::setValues({{QStringLiteral("terminal.historyCompression.enabled"), checked}})) {
             const QSignalBlocker blocker(_historyCompression);
-            _historyCompression->setChecked(!checked);
+            _historyCompression->setIsToggled(!checked);
+            NovaTerm::Ui::warn(this, tr("Settings"), tr("Failed to save terminal history compression setting."));
         }
     });
-    centerLayout->addWidget(_historyCompression);
-    centerLayout->addSpacing(15);
+    historyLayout->addWidget(_historyCompression, 0, Qt::AlignVCenter);
+    centerLayout->addWidget(historyCard);
+
+    centerLayout->addSpacing(6);
     centerLayout->addWidget(_appSectionText);
-    centerLayout->addSpacing(10);
     centerLayout->addWidget(windowPaintArea);
     centerLayout->addWidget(micaArea);
     centerLayout->addWidget(stackArea);
@@ -373,7 +409,8 @@ void SettingsPage::retranslateUi()
     setWindowTitle(tr("Settings"));
     if (_centralWidget) _centralWidget->setWindowTitle(tr("Settings"));
 
-    if (_historyCompression) _historyCompression->setText(tr("Compress terminal history (all terminal types, experimental)"));
+    if (_historyCompressionLabel)
+        _historyCompressionLabel->setText(tr("Compress terminal history (all terminal types, experimental)"));
     // 段落标题
     if (_langSectionText) _langSectionText->setText(tr("Language"));
     if (_themeSectionText) _themeSectionText->setText(tr("Theme"));

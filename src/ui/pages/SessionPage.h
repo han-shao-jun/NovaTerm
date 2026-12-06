@@ -45,6 +45,11 @@ public:
     void applyRuntimeConfig(const RuntimeConfig& runtime,
                             const QByteArray& secret = {});
 
+    /**
+     * @brief 计算能够完整显示 4 种协议表单所有项（含折叠抽屉展开高度）的推荐内容高度。
+     */
+    [[nodiscard]] int requiredContentHeight() const;
+
 signals:
     /**
      * @brief 用户在本地 Shell 标签页点击了 Confirm。
@@ -72,6 +77,8 @@ private:
     void initTelnetUi();
 
     QWidget* _centralWidget{nullptr};
+    QWidget* _footerWidget{nullptr};
+    QWidget* _serialMcpContent{nullptr};
     VerticalTabWidget* _tabWidget{nullptr};
 
     // ── 本地 Shell：Shell 类型选择（cmd / PowerShell / 可用 WSL 实例）──
@@ -98,7 +105,7 @@ private:
     ElaComboBox* _stopBitsCombo{nullptr};
     ElaComboBox* _flowControlCombo{nullptr};
     ElaLineEdit* _serialLabel{nullptr};
-    ElaLineEdit* _serialReconnectTime{nullptr};
+    ElaSpinBox* _serialReconnectTime{nullptr};
     ElaCheckBox* _serialLfImpliesCr{nullptr};
     ElaLineEdit* _serialPromptPattern{nullptr};
     ElaComboBox* _serialCommandLineEnding{nullptr};

@@ -18,6 +18,7 @@
 #include "credential/CredentialStore.h"
 #include "service/LanguageManager.h"
 #include "session/SessionStore.h"
+#include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/MessagePrompts.h"
 
 #include <QDir>
@@ -324,17 +325,8 @@ SessionPanel::SessionPanel(QWidget* parent, const QString& historyPath)
 
     // 新建会话是面板的主要操作，直接占用原标题位置，减少一行重复的纵向空间。
     _newSessionButton = new ElaPushButton(headerWidget);
-    _newSessionButton->setMinimumHeight(34);
-    _newSessionButton->setBorderRadius(6);
-    // 参考图的紫色主操作，仅应用于新建按钮，不覆盖全局主题。
-    _newSessionButton->setLightDefaultColor(QColor("#8050B8"));
-    _newSessionButton->setLightHoverColor(QColor("#7243AA"));
-    _newSessionButton->setLightPressColor(QColor("#64369A"));
-    _newSessionButton->setDarkDefaultColor(QColor("#9563CD"));
-    _newSessionButton->setDarkHoverColor(QColor("#A273D6"));
-    _newSessionButton->setDarkPressColor(QColor("#8050B8"));
-    _newSessionButton->setLightTextColor(Qt::white);
-    _newSessionButton->setDarkTextColor(Qt::white);
+    // 与各弹窗主按钮共用 Ela 主题强调色，全应用只保留一套主色。
+    NovaTerm::Ui::stylePrimaryButton(_newSessionButton, 34);
     QFont buttonFont = _newSessionButton->font();
     buttonFont.setBold(true);
     _newSessionButton->setFont(buttonFont);
