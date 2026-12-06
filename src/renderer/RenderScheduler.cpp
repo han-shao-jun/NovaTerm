@@ -124,6 +124,18 @@ void RenderScheduler::scheduleOverlay()
     armTimer();
 }
 
+void RenderScheduler::handoffScrollFrame()
+{
+    if (!_timer.isActive() || !_fullFramePending)
+        return;
+    // 给窗口合成保留半帧提前量；连续滚动仍沿用 submitFrame 推进的目标相位。
+    const qint64 leadNanoseconds = 500000000LL / _targetRefreshRate;
+    if (_nextDeadlineNanoseconds - _clock.nsecsElapsed() > leadNanoseconds)
+        return;
+    _timer.stop();
+    submitFrame();
+}
+
 void RenderScheduler::cancel()
 {
     _timer.stop();

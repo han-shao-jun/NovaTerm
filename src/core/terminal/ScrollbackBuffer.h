@@ -52,6 +52,7 @@ public:
 
     // ── 查询 ──
     int lineCount() const;                           // 当前存储行数
+    NovaTerm::u64 version() const { return _storage.version(); }
     int columns() const { return _cols; }
     NovaTerm::PinnedHistoryCells lineAt(int index) const;   // index=0 是最旧的行
     NovaTerm::PinnedHistoryCells lineVectorAt(int index) const;
@@ -70,9 +71,9 @@ public:
     NovaTerm::HistoryLineIndex lineInfoAt(NovaTerm::isize row) const { return _storage.lineInfoAt(row); }
     int maxLines() const { return _maxLines; }
     NovaTerm::ScrollbackSnapshot snapshot();
-    void prepareColdRange(NovaTerm::LineId first, NovaTerm::LineId last,
+    bool prepareColdRange(NovaTerm::LineId first, NovaTerm::LineId last,
                           NovaTerm::isize maxChunks) const
-    { _storage.prepareColdRange(first, last, maxChunks); }
+    { return _storage.prepareColdRange(first, last, maxChunks); }
     // 尾部增量视图（转发到 ChunkedScrollback::tailFrom）。供渲染器增量维护
     // 显示布局，避免每批输出都构造全量快照。
     void tailFrom(NovaTerm::LineId sinceId, NovaTerm::isize maxLines,

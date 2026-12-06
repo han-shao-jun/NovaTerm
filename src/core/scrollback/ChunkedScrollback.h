@@ -92,11 +92,11 @@ public:
     // 已发出的快照保持对应版本数据不变。
     ScrollbackSnapshot snapshot();
 
-    /** @brief Best-effort CacheOnly preparation of at most maxChunks in an ID range.
-     * Does not publish active data, copy the chunk index, or retain pins.
-     * The caller holds the model lock; only sealed encoded blocks are read.
+    /** @brief 持模型锁对 ID 范围内至多 maxChunks 块做 CacheOnly 预读。
+     * 不发布活动块、不复制索引、不保留 pin。返回 true 表示扫描覆盖该范围，
+     * 且访问时遇到的编码块均可读；缓存仍可能在绘制前变化。
      */
-    void prepareColdRange(LineId first, LineId last, isize maxChunks) const;
+    bool prepareColdRange(LineId first, LineId last, isize maxChunks) const;
 
     /**
      * @brief 取尾部增量视图（不封存 active、不复制 ChunkView）。

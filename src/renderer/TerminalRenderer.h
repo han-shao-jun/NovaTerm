@@ -319,7 +319,7 @@ private:
     friend class TerminalRendererTestAccess;
     /** @brief 统一处理隐藏、最小化与恢复时的调度和缓存失效。 */
     void setPaintingEnabled(bool enabled);
-    void prepareHistoryViewport();
+    bool prepareHistoryViewport(qsizetype offset);
     // ── 渲染辅助 ──────────────────────────────────────────────
     void recalculateCellSize();
     void resizeTerminalToViewport();
@@ -370,8 +370,7 @@ private:
                        const FramePlan& plan, bool bufferReallocated);
     void finalizeFrameStatistics(const FramePlan& plan,
                                  const NovaTerm::RendererSnapshot& screen,
-                                 bool hadReadyBitmaps,
-                                 quint64 elapsedNanoseconds);
+                                 bool hadReadyBitmaps);
 
     bool rebuildCommandRows(const NovaTerm::RendererSnapshot& screen,
                             const std::vector<bool>& dirtyRows,
@@ -550,6 +549,8 @@ private:
     bool _cursorBlinkVisible{true};
     bool _paintingEnabled{false}; ///< show/hide 维护，包含自发最小化隐藏
     bool _historyPreparationScheduled{false}; ///< one queued preparation, newest target wins
+    int _historyPageStep{0}; ///< 整页移动后，在当前视口完成绘制时预读同方向一页
+    quint64 _drawnHistoryVersion{0}; ///< 仅完整历史画面有效，Pending 时清零
     QPointer<QWidget> _renderHostWindow; ///< 宿主最小化恢复的状态通知来源
     bool _colorSchemeApplied{false}; ///< 首次配色仍需同步核心默认色
 

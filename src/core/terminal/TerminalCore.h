@@ -189,6 +189,8 @@ public:
     [[nodiscard]] bool historyCompressionAvailable() const;
     // ── 滚动历史 ──
     int scrollbackLineCount() const;
+    /** @brief 历史逻辑内容版本；缓存命中、解压和等价封存不会推进此版本。 */
+    NovaTerm::u64 scrollbackVersion() const;
     bool getScrollbackCell(int lineIndex, int col, NovaTerm::Cell& out) const;
     static constexpr int UnlimitedScrollbackLines = -1;
     /** @brief -1 不限行数，0 临时禁用；字节预算始终生效。 */
@@ -208,8 +210,8 @@ public:
     /** @brief 有序重置新连接的解析状态，保留滚动历史；失败时不可启动连接。 */
     [[nodiscard]] bool resetForConnection();
     NovaTerm::ScrollbackSnapshot scrollbackSnapshot() const;
-    /** @brief Bounded CacheOnly preflight; no snapshot publication or active-tail sealing. */
-    void prepareHistoryRange(NovaTerm::LineId first, NovaTerm::LineId last,
+    /** @brief 有界 CacheOnly 预读，无需封存活动块；返回范围内编码块是否均已就绪。 */
+    bool prepareHistoryRange(NovaTerm::LineId first, NovaTerm::LineId last,
                              NovaTerm::isize maxChunks) const;
 
     /**

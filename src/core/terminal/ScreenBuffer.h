@@ -97,6 +97,7 @@ struct RendererSnapshot
     // Actual first history line in this snapshot, after eviction fallback.
     // Zero for live/empty history; Pending never publishes completion.
     LineId historyAnchor{0};
+    u64 historyVersion{0}; ///< 此历史视口取样时的逻辑版本
 
     u64 revision{0};
     int columns{0};

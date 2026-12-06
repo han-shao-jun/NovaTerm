@@ -1656,6 +1656,7 @@ NovaTerm::RendererSnapshot TerminalCore::rendererSnapshot(
     NovaTerm::ViewportSnapshot historyViewport;
     if (scrollLine > 0) {
         history = _runtime->scrollback.snapshot();
+        snapshot.historyVersion = history.version();
     }
     // 滚动回看时按 anchorLine+anchorWrap 或末尾行 + scrollLine 计算视口。
     // LineLayout::viewport 负责把逻辑行按当前列宽重新折行，输出
@@ -1822,6 +1823,12 @@ void TerminalCore::setDefaultColors(
     _runtime->enqueueCommand(std::move(command));
 }
 
+NovaTerm::u64 TerminalCore::scrollbackVersion() const
+{
+    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
+    return _runtime->scrollback.version();
+}
+
 int TerminalCore::scrollbackLineCount() const
 {
     std::lock_guard<std::mutex> locker(_runtime->modelMutex);
@@ -1906,11 +1913,11 @@ NovaTerm::ScrollbackSnapshot TerminalCore::scrollbackSnapshot() const
     return _runtime->scrollback.snapshot();
 }
 
-void TerminalCore::prepareHistoryRange(NovaTerm::LineId first, NovaTerm::LineId last,
+bool TerminalCore::prepareHistoryRange(NovaTerm::LineId first, NovaTerm::LineId last,
                                        isize maxChunks) const
 {
     std::lock_guard<std::mutex> locker(_runtime->modelMutex);
-    _runtime->scrollback.prepareColdRange(first, last, maxChunks);
+    return _runtime->scrollback.prepareColdRange(first, last, maxChunks);
 }
 
 NovaTerm::ScrollbackTail TerminalCore::scrollbackTail(

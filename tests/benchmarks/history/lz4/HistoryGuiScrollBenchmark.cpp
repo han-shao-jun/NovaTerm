@@ -164,6 +164,13 @@ void selfTest()
     auto* scheduler = renderer.findChild<NovaTerm::RenderScheduler*>();
     require(scheduler != nullptr, "render scheduler missing");
     scheduler->cancel();
+    const auto fullFrames = scheduler->statistics().fullFrames;
+    // 已完成视口收到缓存通知时，直接派发待处理请求，避免依赖定时精度。
+    core.historyDataReady();
+    require(QMetaObject::invokeMethod(scheduler, "submitFrame", Qt::DirectConnection),
+            "cannot dispatch pending frame");
+    require(scheduler->statistics().fullFrames == fullFrames,
+            "cache notification repainted an unchanged completed viewport");
     const auto beforeInterleaving = renderer.renderStatistics();
     // Deliver an already queued sparse frame, then change the viewport before
     // the throttled full-frame request is handed off. Readback renders now,

@@ -58,6 +58,8 @@ public:
      * @brief 请求一次全屏重绘。
      */
     void scheduleFullFrame(quint64 revision = 0);
+    /** 视口预读完成后，在临近截止时间时提前交付全帧，供本轮窗口合成使用。 */
+    void handoffScrollFrame();
 
     /**
      * @brief 请求重绘 overlay（光标、选区等），不触发整屏重绘。

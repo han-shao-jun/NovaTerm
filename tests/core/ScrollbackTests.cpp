@@ -280,7 +280,7 @@ void ScrollbackTests::coldRangePreparationBoundsRequestsAndPreservesActiveTail()
     store.prepareColdRange(snapshot.lineInfoAt(15).id, snapshot.lineInfoAt(32).id, 2);
     QCOMPARE(requests.size(), std::size_t(2));
     QCOMPARE(requests.back(), snapshot.chunks()[1].chunk->encoded);
-    store.prepareColdRange(snapshot.lineInfoAt(32).id, snapshot.lineInfoAt(47).id, 2);
+    QVERIFY(!store.prepareColdRange(snapshot.lineInfoAt(32).id, snapshot.lineInfoAt(47).id, 2));
     QCOMPARE(requests.size(), std::size_t(3));
     QCOMPARE(requests.back(), snapshot.chunks()[2].chunk->encoded);
     // Repeated pending requests and raw/active ranges do not enqueue more work.
@@ -291,13 +291,18 @@ void ScrollbackTests::coldRangePreparationBoundsRequestsAndPreservesActiveTail()
     QCOMPARE(requests.size(), std::size_t(3));
     QCOMPARE(store.statistics().activeLines, before.activeLines);
     QCOMPARE(store.statistics().sealedChunks, before.sealedChunks);
+    const auto decoded = reader->read(requests.back(), 0, NovaTerm::HistoryReadMode::Synchronous);
+    QVERIFY(decoded);
+    reader->completeCold(requests.back(), decoded);
+    QVERIFY(store.prepareColdRange(snapshot.lineInfoAt(32).id, snapshot.lineInfoAt(47).id, 1));
     reader->setColdRequest({});
 
     NovaTerm::ChunkedScrollback raw(-1, 1024 * 1024, 2);
     for (int row = 0; row < 5; ++row)
         raw.append(textLine(QStringLiteral("raw")));
     const auto rawBefore = raw.statistics();
-    raw.prepareColdRange(raw.lineInfoAt(0).id, raw.lineInfoAt(4).id, 5);
+    QVERIFY(!raw.prepareColdRange(raw.lineInfoAt(0).id, raw.lineInfoAt(4).id, 1));
+    QVERIFY(raw.prepareColdRange(raw.lineInfoAt(0).id, raw.lineInfoAt(4).id, 5));
     QCOMPARE(raw.statistics().activeLines, rawBefore.activeLines);
     QCOMPARE(raw.statistics().sealedChunks, rawBefore.sealedChunks);
 }

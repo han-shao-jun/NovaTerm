@@ -212,7 +212,15 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
             scrollToBottom();
         publishScrollState();
     });
-    connect(_core, &TerminalCore::historyDataReady, this, [this] { requestFullFrame(); });
+    connect(_core, &TerminalCore::historyDataReady, this, [this] {
+        if (_drawnHistoryVersion && _scrollLine > 0
+            && _renderStatistics.completedViewportRevision == _viewportMappingRevision
+            && _drawnHistoryVersion == _core->scrollbackVersion())
+            return;
+        requestFullFrame();
+        if (_scrollLine > 0 && !_historyPreparationScheduled)
+            _renderScheduler->handoffScrollFrame();
+    });
     connect(_core, &TerminalCore::cursorMoved, this, [this]() {
         updatePreeditOverlay();
         requestOverlayFrame();
@@ -496,6 +504,7 @@ void TerminalRenderer::scrollToBottom()
 {
     if (_scrollLine == 0)
         return;
+    _historyPageStep = 0;
     _scrollLine = 0;
     _scrollAnchorLine = 0;
     _scrollAnchorWrap = 0;
@@ -547,6 +556,8 @@ void TerminalRenderer::scrollToLine(int line)
     const int maxScroll = maximumScrollOffset();
     const int clamped = std::max(0, std::min(line, maxScroll));
     if (clamped != _scrollLine) {
+        const int step = clamped - _scrollLine;
+        _historyPageStep = clamped > 0 && std::abs(step) == _commandBuffer.rows() ? step : 0;
         _scrollLine = clamped;
         ++_viewportMappingRevision;
         if (_scrollLine > 0 && !_historyLayout.isEmpty()) {
@@ -564,11 +575,12 @@ void TerminalRenderer::scrollToLine(int line)
             _scrollAnchorLine = 0;
             _scrollAnchorWrap = 0;
         }
-        if (_paintingEnabled && _scrollLine > 0 && !_historyPreparationScheduled) {
+        if (_paintingEnabled && !_historyPreparationScheduled) {
             _historyPreparationScheduled = true;
             QMetaObject::invokeMethod(this, [this] {
                 _historyPreparationScheduled = false;
-                prepareHistoryViewport();
+                if (_scrollLine == 0 || prepareHistoryViewport(_scrollLine))
+                    _renderScheduler->handoffScrollFrame();
             }, Qt::QueuedConnection);
         }
         requestFullFrame();
@@ -577,21 +589,18 @@ void TerminalRenderer::scrollToLine(int line)
     publishScrollState();
 }
 
-void TerminalRenderer::prepareHistoryViewport()
+bool TerminalRenderer::prepareHistoryViewport(qsizetype offset)
 {
     // Coalesce to the newest target before the normal frame timer expires.
     // Use the existing display layout, never rewrap long lines per input event.
-    if (!_paintingEnabled || _scrollLine <= 0 || _historyLayout.isEmpty()
+    if (!_paintingEnabled || offset <= 0 || offset > _historyLayout.size()
         || _layoutColumns != _commandBuffer.columns() || _commandBuffer.rows() <= 0)
-        return;
-    const qsizetype first = std::max<qsizetype>(0, _historyLayout.size() - _scrollLine);
-    const qsizetype count = std::min<qsizetype>(
-        std::min(_scrollLine, _commandBuffer.rows()), _historyLayout.size() - first);
-    if (count <= 0) return;
-    _core->prepareHistoryRange(_historyLayout[first].lineId,
+        return false;
+    const qsizetype first = _historyLayout.size() - offset;
+    const qsizetype count = std::min<qsizetype>(offset, _commandBuffer.rows());
+    // 只检查可见块；就绪状态用于提前交付，真正绘制时仍按快照校验。
+    return _core->prepareHistoryRange(_historyLayout[first].lineId,
         _historyLayout[first + count - 1].lineId, count);
-    // O(log(chunks) + visible rows), without copying the full chunk index or
-    // sealing the active tail. Raw blocks need no read; no pin survives preflight.
 }
 
 void TerminalRenderer::scrollLines(int delta)
@@ -959,8 +968,10 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     prepareFrameDirtyState(plan, glyphDrain.glyphsReady);
 
     NovaTerm::RendererSnapshot screen;
-    if (plan.contentPending)
+    if (plan.contentPending) {
+        _drawnHistoryVersion = 0;
         screen = acquireConsistentSnapshot(plan);
+    }
 
     if (screen.historyPending
         && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration)) {
@@ -986,8 +997,13 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     }
 
     submitGpuPass(cb, pixelSize, plan, *bufferReallocated);
-    finalizeFrameStatistics(plan, screen, glyphDrain.hadReadyBitmaps,
-                            quint64(frameTimer.nsecsElapsed()));
+    finalizeFrameStatistics(plan, screen, glyphDrain.hadReadyBitmaps);
+    if (_historyPageStep && plan.contentPending && _drawnHistoryVersion) {
+        const int step = std::exchange(_historyPageStep, 0);
+        if (std::abs(step) == screen.rows && _core->historyCompressionAvailable())
+            prepareHistoryViewport(qsizetype(_scrollLine) + step);
+    }
+    recordCpuFrame(quint64(frameTimer.nsecsElapsed()));
 }
 
 TerminalRenderer::GlyphDrainResult TerminalRenderer::drainReadyGlyphBitmaps()
@@ -1331,7 +1347,7 @@ void TerminalRenderer::submitGpuPass(QRhiCommandBuffer* cb,
 
 void TerminalRenderer::finalizeFrameStatistics(
     const FramePlan& plan, const NovaTerm::RendererSnapshot& screen,
-    bool hadReadyBitmaps, quint64 elapsedNanoseconds)
+    bool hadReadyBitmaps)
 {
     // Recovery/resize can take another model snapshot after the initial anchor
     // check. If eviction raced that second read, wait for a full rebuild too.
@@ -1352,6 +1368,7 @@ void TerminalRenderer::finalizeFrameStatistics(
         _renderStatistics.completedViewportRevision = _viewportMappingRevision;
         _renderStatistics.completedScrollOffset = _scrollLine;
         _renderStatistics.completedHistoryAnchor = _contentHistoryAnchor;
+        _drawnHistoryVersion = screen.historyVersion;
     }
     if (plan.contentPending)
         _renderStatistics.lastRenderedRevision = screen.revision;
@@ -1385,7 +1402,6 @@ void TerminalRenderer::finalizeFrameStatistics(
         rasterQueueStatistics.cancelled;
     _renderStatistics.glyphRasterQueueStaleDropped =
         rasterQueueStatistics.staleDropped;
-    recordCpuFrame(elapsedNanoseconds);
 }
 
 void TerminalRenderer::recordCpuFrame(quint64 elapsedNanoseconds)

@@ -237,6 +237,7 @@ private slots:
     void schedulerPublishesNewestContentRevision();
     void schedulerCancelDropsContentRevision();
     void schedulerFullFrameDominatesLaterDamage();
+    void schedulerHandsOffDueScrollFrameOnce();
     void schedulerRejectsUnsupportedRefreshRate();
     void commandBufferReplacesOnlyDirtyRow();
     void commandBufferResizeInvalidatesRows();
@@ -1247,6 +1248,25 @@ void RendererP3Tests::schedulerFullFrameDominatesLaterDamage()
     QVERIFY(regions.isEmpty());
     QCOMPARE(arguments.at(1).toBool(), true);
     QCOMPARE(arguments.at(3).toULongLong(), quint64(12));
+}
+
+void RendererP3Tests::schedulerHandsOffDueScrollFrameOnce()
+{
+    NovaTerm::RenderScheduler scheduler;
+    QSignalSpy spy(&scheduler, &NovaTerm::RenderScheduler::frameRequested);
+    scheduler.setViewport(80, 24);
+    scheduler.scheduleFullFrame(10);
+    scheduler.schedule({0, 1, 0, 1}, 11);
+
+    // 让截止时间过去，保持定时器事件尚未派发，模拟滚动条即将触发合成。
+    QTest::qSleep(25);
+    scheduler.handoffScrollFrame();
+    QCOMPARE(spy.size(), 1);
+    QCOMPARE(spy.first().at(1).toBool(), true);
+    QCOMPARE(spy.first().at(3).toULongLong(), quint64(11));
+    scheduler.handoffScrollFrame();
+    QCoreApplication::processEvents();
+    QCOMPARE(spy.size(), 1);
 }
 
 void RendererP3Tests::schedulerRejectsUnsupportedRefreshRate()
