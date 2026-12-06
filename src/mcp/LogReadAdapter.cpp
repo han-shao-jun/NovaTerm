@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QTimeZone>
+#include <utility>
 
 namespace NovaTerm::Mcp {
 namespace {
@@ -27,9 +28,9 @@ public:
         const auto entry = _sessions.find(session.session.str());
         if (!entry || !entry->session || entry->epoch != session.epoch.str() || !entry->session->core())
             return Error{ErrorCode::SessionNotAvailable};
-        const auto page = entry->session->core()->tryReadLog(request);
+        auto page = entry->session->core()->tryReadLog(request);
         if (!page) return Error{ErrorCode::Busy, "Terminal model is busy; retry the same position.", RetryHint{true, std::chrono::milliseconds(50)}};
-        return *page;
+        return std::move(*page);
     }
 private:
     AccessStore& _access;
@@ -117,7 +118,18 @@ QJsonObject encodeLogPage(const LogPage& page, const QString& instance, const QS
     for (const auto& part : page.fragments) fragments.append(QJsonObject{{"lineId", QString::number(part.line)},
         {"byteOffset", QString::number(part.byteOffset)}, {"text", QString::fromUtf8(part.text)},
         {"lineComplete", part.lineComplete}, {"hardBreak", part.hardBreak}});
-    // Invalidated cursors retain their old generation; never launder them into a new baseline.
+    const auto earliestToken = encode(page.earliest, page.generation);
+    const auto endToken = page.sampledEnd == page.earliest
+        ? earliestToken : encode(page.sampledEnd, page.generation);
+    const auto generation = nextGeneration.value_or(page.generation);
+    // 仅在本次响应内复用签名。清空后位置可能相同，旧代际仍须独立签发。
+    QString nextToken;
+    if (generation == page.generation && page.next == page.sampledEnd)
+        nextToken = endToken;
+    else if (generation == page.generation && page.next == page.earliest)
+        nextToken = earliestToken;
+    else
+        nextToken = encode(page.next, generation);
     const auto clearToken = signToken({{"kind", "clear"}, {"version", 1}, {"client", client},
         {"session", session.session.str()}, {"epoch", session.epoch.str()}, {"grant", QString::number(grant)},
         {"user", QString::number(userGeneration)},
@@ -127,8 +139,8 @@ QJsonObject encodeLogPage(const LogPage& page, const QString& instance, const QS
         {"capturedAt", QDateTime::fromMSecsSinceEpoch(capturedAtMs.value_or(QDateTime::currentMSecsSinceEpoch()), QTimeZone::UTC).toString(Qt::ISODateWithMs)},
         {"cacheGeneration", QString::number(page.generation)}, {"status", statusName(page.status)}, {"fragments", fragments},
         {"nextPosition", position(page.next)}, {"earliestPosition", position(page.earliest)}, {"sampledEndPosition", position(page.sampledEnd)},
-        {"nextToken", encode(page.next, nextGeneration.value_or(page.generation))}, {"earliestToken", encode(page.earliest, page.generation)},
+        {"nextToken", nextToken}, {"earliestToken", earliestToken},
         {"clearToken", clearToken},
-        {"sampledEndToken", encode(page.sampledEnd, page.generation)}, {"hasMore", page.hasMore}, {"caughtUp", page.caughtUp}};
+        {"sampledEndToken", endToken}, {"hasMore", page.hasMore}, {"caughtUp", page.caughtUp}};
 }
 } // namespace NovaTerm::Mcp

@@ -15,6 +15,7 @@ private slots:
     void logPaginationPreservesRepeatedUnicodeAndEmptyLines();
     void logBookmarksEvictionAndInvalidation();
     void logLongLineAndColdBlocksRemainBounded();
+    void logCursorRecoversAfterReleasingCachedBlock();
     void logResumesAcrossIdHolesAfterHistoryPop();
     void chunkEvictionKeepsSnapshotsStable();
     void enforcesLineAndByteBudgets();
@@ -173,6 +174,57 @@ void ScrollbackTests::logLongLineAndColdBlocksRemainBounded()
     }
     QVERIFY(pages >= 4); QCOMPARE(joined, (huge + "\n").toUtf8().toStdString());
     QCOMPARE(raw.statistics().activeLines, activeBefore); // no publication/sealing for log consumers
+}
+
+void ScrollbackTests::logCursorRecoversAfterReleasingCachedBlock()
+{
+    using namespace NovaTerm;
+    HistoryResourceLimits limits;
+    limits.processDecodedBytes = limits.storeDecodedBytes = 128 * 1024;
+    auto runtime = std::make_shared<HistoryCompressionService>(limits);
+    ChunkedScrollback store(-1, 16 * 1024 * 1024, 16);
+    store.setHistoryRuntime(runtime);
+    HistoryCompressionPolicy policy;
+    policy.enabled = true;
+    policy.hotBytes = 0;
+    store.setCompressionPolicy(policy);
+    for (int row = 0; row < 48; ++row)
+        store.append(textLine(QString::number(row).rightJustified(80, 'x')));
+    QTRY_VERIFY(([&] {
+        store.processHistory();
+        return store.statistics().compressedBlocks == 2 && runtime->statistics().outstandingTasks == 0;
+    })());
+
+    auto pinned = store.snapshot().lineAt(0);
+    QVERIFY(pinned);
+    LogRequest request;
+    const auto hits = runtime->statistics().resources.cacheHits;
+    const auto first = store.readLog(request);
+    QCOMPARE(first.fragments.size(), size_t(16));
+    QVERIFY(first.status == LogStatus::Pending || first.status == LogStatus::Busy);
+    QCOMPARE(first.next, LogPosition{17});
+    request.cursor = LogCursor{first.generation, first.next};
+    QTRY_COMPARE(store.readLog(request).status, LogStatus::Busy);
+    const auto busy = store.readLog(request);
+    QCOMPARE(busy.next, first.next);
+    QVERIFY(busy.fragments.empty());
+    pinned = {};
+
+    LogPage resumed;
+    QTRY_VERIFY_WITH_TIMEOUT(([&] {
+        if (!resumed.caughtUp)
+            resumed = store.readLog(request);
+        return resumed.caughtUp;
+    })(), 1500);
+    QVERIFY(resumed.caughtUp);
+    QCOMPARE(resumed.fragments.size(), size_t(32));
+    for (int row = 0; row < 48; ++row) {
+        const auto& part = row < 16 ? first.fragments[row] : resumed.fragments[row - 16];
+        QCOMPARE(part.line, u64(row + 1));
+        QCOMPARE(part.text, (QString::number(row).rightJustified(80, 'x') + '\n').toStdString());
+    }
+    // 两页各命中一个解压块，同一块内的下一行直接顺序读取。
+    QCOMPARE(runtime->statistics().resources.cacheHits - hits, u64(2));
 }
 
 void ScrollbackTests::logResumesAcrossIdHolesAfterHistoryPop()

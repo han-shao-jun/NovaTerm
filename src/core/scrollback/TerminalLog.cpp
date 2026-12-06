@@ -70,52 +70,51 @@ LogPage ChunkedScrollback::readLog(const LogRequest& request) const
         return finalizeLogPage(std::move(page));
     }
 
-    const auto locateLine = [this](LineId id) -> std::pair<const StoredChunk*, isize> {
-        const auto chunk = std::lower_bound(_chunks.cbegin(), _chunks.cend(), id,
-            [](const StoredChunk& value, LineId sought) {
-                return chunkLineInfo(*value.chunk, value.firstLine + value.lineCount - 1).id < sought;
-            });
-        if (chunk != _chunks.cend()) {
-            isize lo = chunk->firstLine;
-            isize hi = lo + chunk->lineCount;
-            while (lo < hi) {
-                const auto mid = lo + (hi - lo) / 2;
-                if (chunkLineInfo(*chunk->chunk, mid).id < id) {
-                    lo = mid + 1;
-                } else {
-                    hi = mid;
-                }
-            }
-            return {&*chunk, lo};
-        }
-        if (_active) {
-            const auto found = std::lower_bound(_active->lines.cbegin() + _activeFirstLine,
-                _active->lines.cend(), id,
-                [](const LogicalLine& value, LineId sought) { return value.id < sought; });
-            if (found != _active->lines.cend()) {
-                return {nullptr, isize(found - _active->lines.cbegin())};
-            }
-        }
-        return {nullptr, -1};
+    if (page.next == page.sampledEnd)
+        return finalizeLogPage(std::move(page));
+
+    // 仅在页首按稳定 ID 定位；跨块时读取真实后继 ID，允许 resize 留下编号空洞。
+    const auto end = _chunks.cend();
+    auto chunk = std::lower_bound(_chunks.cbegin(), end, page.next.line,
+        [](const StoredChunk& value, LineId sought) {
+            return chunkLineInfo(*value.chunk, value.firstLine + value.lineCount - 1).id < sought;
+        });
+    const auto endRow = [&] {
+        return chunk != end ? chunk->firstLine + chunk->lineCount
+                            : (_active ? isize(_active->lines.size()) : isize(0));
     };
+    const auto rowId = [&](isize row) {
+        return chunk != end ? chunkLineInfo(*chunk->chunk, row).id
+                            : _active->lines[std::size_t(row)].id;
+    };
+    isize row = chunk != end ? chunk->firstLine : _activeFirstLine;
+    isize limit = endRow();
+    for (isize hi = limit; row < hi;) {
+        const auto mid = row + (hi - row) / 2;
+        if (rowId(mid) < page.next.line)
+            row = mid + 1;
+        else
+            hi = mid;
+    }
 
     std::size_t bytes = 0;
     std::size_t work = 0;
+    PinnedHistoryChunk pinned;
     while (page.next.line < page.sampledEnd.line && page.fragments.size() < request.maxLines) {
-        // Lookup by stable ID, logarithmic in chunks and rows; never copy the full index.
-        const auto found = locateLine(page.next.line);
         PinnedHistoryLine pin;
         const LogicalLine* line = nullptr;
-        if (found.first) {
-            pin = pinChunkLine(found.first->chunk, found.second, HistoryReadMode::CacheOnly);
+        if (chunk != end) {
+            if (!pinned)
+                pinned = pinChunk(chunk->chunk, HistoryReadMode::CacheOnly);
+            pin = pinned.lineAt(row);
             if (!pin) {
                 page.status = pin.status() == HistoryReadStatus::Pending ? LogStatus::Pending
                     : pin.status() == HistoryReadStatus::Busy ? LogStatus::Busy : LogStatus::Unavailable;
                 return finalizeLogPage(std::move(page));
             }
             line = &*pin;
-        } else if (found.second >= 0) {
-            line = &_active->lines[std::size_t(found.second)];
+        } else if (row < limit) {
+            line = &_active->lines[std::size_t(row)];
         }
         if (!line || line->id != page.next.line) {
             page.status = LogStatus::Unavailable;
@@ -159,15 +158,14 @@ LogPage ChunkedScrollback::readLog(const LogRequest& request) const
                 ++bytes;
             }
             fragment.lineComplete = true;
-            const auto nextFound = locateLine(line->id + 1);
-            if (nextFound.second < 0) {
-                page.next = page.sampledEnd;
-            } else {
-                const auto nextId = nextFound.first
-                    ? chunkLineInfo(*nextFound.first->chunk, nextFound.second).id
-                    : _active->lines[std::size_t(nextFound.second)].id;
-                page.next = LogPosition{nextId};
+            ++row;
+            if (row == limit && chunk != end) {
+                pinned = {};
+                ++chunk;
+                row = chunk != end ? chunk->firstLine : _activeFirstLine;
+                limit = endRow();
             }
+            page.next = row < limit ? LogPosition{rowId(row)} : page.sampledEnd;
         }
         const bool complete = fragment.lineComplete;
         if (!fragment.text.empty() || complete) {

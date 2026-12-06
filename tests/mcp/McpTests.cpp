@@ -660,7 +660,9 @@ private slots:
         QVERIFY(!recovered.contains("recentOutputStatus"));
     }
     void compressedLogCursorTracksLogicalPosition() {
-        auto history = std::make_shared<NovaTerm::HistoryCompressionService>();
+        NovaTerm::HistoryResourceLimits limits;
+        limits.processDecodedBytes = limits.storeDecodedBytes = 1024 * 1024;
+        auto history = std::make_shared<NovaTerm::HistoryCompressionService>(limits);
         Fixture f;
         QVERIFY(f.enable());
         QVERIFY(f.core.waitForIdle());
@@ -697,12 +699,41 @@ private slots:
         QCOMPARE(position.value("byteOffset").toString(), QString("8"));
         args.insert("sinceToken", page.value("nextToken"));
 
+        // 固定第一块，让跨块响应交付前缀后停在第二块，再沿原签名游标续读。
+        auto pinned = f.core.scrollbackSnapshot().lineAt(0);
+        QVERIFY(pinned);
+        auto crossing = args;
+        crossing.remove("maxBytes");
+        const auto prefix = host.call("novaterm_read_context", crossing).value("data").toObject();
+        QCOMPARE(prefix.value("status").toString(), QString("busy"));
+        QVERIFY(!prefix.value("fragments").toArray().isEmpty());
+        const auto blockedPosition = prefix.value("nextPosition").toObject();
+        crossing.insert("sinceToken", prefix.value("nextToken"));
+        crossing.insert("maxBytes", 8);
+        const auto blocked = host.call("novaterm_read_context", crossing).value("data").toObject();
+        QCOMPARE(blocked.value("status").toString(), QString("busy"));
+        QCOMPARE(blocked.value("nextToken"), prefix.value("nextToken"));
+        QVERIFY(blocked.value("fragments").toArray().isEmpty());
+        pinned = {};
+        QJsonObject resumed;
+        QTRY_VERIFY(([&] {
+            resumed = host.call("novaterm_read_context", crossing).value("data").toObject();
+            return resumed.value("status") == "ok";
+        })());
+        const auto recovered = resumed.value("fragments").toArray().first().toObject();
+        QCOMPARE(recovered.value("lineId"), blockedPosition.value("lineId"));
+        QCOMPARE(recovered.value("byteOffset"), blockedPosition.value("byteOffset"));
+        QCOMPARE(recovered.value("text").toString(), QString("xxxxxxxx"));
+
         const auto generation = f.core.cacheGeneration();
         f.core.resize(100, 24);
         QVERIFY(f.core.waitForIdle());
         QCOMPARE(f.core.cacheGeneration(), generation);
-        const auto widened = host.call("novaterm_read_context", args).value("data").toObject();
-        QCOMPARE(widened.value("status").toString(), QString("ok"));
+        QJsonObject widened;
+        QTRY_VERIFY(([&] {
+            widened = host.call("novaterm_read_context", args).value("data").toObject();
+            return widened.value("status") == "ok";
+        })());
         const auto continued = widened.value("fragments").toArray().first().toObject();
         QCOMPARE(continued.value("lineId"), position.value("lineId"));
         QCOMPARE(continued.value("byteOffset"), position.value("byteOffset"));
@@ -1318,6 +1349,9 @@ void McpTests::logReadsPageAndBindClientEpochAndMode()
     const auto bookmark = host.call("novaterm_read_context", args);
     QVERIFY2(bookmark.value("ok").toBool(), qPrintable(QString::fromUtf8(QJsonDocument(bookmark).toJson())));
     const auto token = bookmark.value("data").toObject().value("nextToken").toString(); QVERIFY(!token.isEmpty());
+    const auto empty = bookmark.value("data").toObject();
+    QCOMPARE(empty.value("earliestToken").toString(), token);
+    QCOMPARE(empty.value("sampledEndToken").toString(), token);
     const auto input = QByteArray("same\r\nsame\r\nsame\r\nsame\r\nsame\r\n");
     QVERIFY(f.core.writeInput(input).fullyAccepted()); QVERIFY(f.core.waitForIdle());
     args.remove("start"); args.insert("sinceToken", token); args.insert("maxBytes", 3); args.insert("maxLines", 1);
@@ -1335,6 +1369,8 @@ void McpTests::logReadsPageAndBindClientEpochAndMode()
     }
     QCOMPARE(joined, QString("same\nsame\nsame\nsame\n"));
     QVERIFY(page.value("caughtUp").toBool()); QVERIFY(!page.value("hasMore").toBool());
+    QCOMPARE(page.value("nextToken"), page.value("sampledEndToken"));
+    QVERIFY(page.value("nextToken") != page.value("earliestToken"));
     QVERIFY(page.value("historyMayPrecedeEpoch").toBool());
     auto retry = args; retry.insert("sinceToken", token);
     const auto again = host.call("novaterm_read_context", retry).value("data").toObject();
@@ -1359,6 +1395,11 @@ void McpTests::logReadsPageAndBindClientEpochAndMode()
     f.core.clearScrollback(); QVERIFY(f.core.waitForIdle());
     const auto invalid = host.call("novaterm_read_context", args).value("data").toObject();
     QCOMPARE(invalid.value("status").toString(), QString("invalidated"));
+    // 清空未新增逻辑行，旧尾游标与新空历史位置相同，但所属代际不同。
+    QCOMPARE(invalid.value("nextPosition"), invalid.value("sampledEndPosition"));
+    QCOMPARE(invalid.value("nextToken"), page.value("nextToken"));
+    QCOMPARE(invalid.value("earliestToken"), invalid.value("sampledEndToken"));
+    QVERIFY(invalid.value("nextToken") != invalid.value("sampledEndToken"));
     args.insert("sinceToken", invalid.value("nextToken"));
     QCOMPARE(host.call("novaterm_read_context", args).value("data").toObject().value("status").toString(), QString("invalidated"));
     args.insert("sinceToken", invalid.value("earliestToken"));
