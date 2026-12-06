@@ -288,7 +288,7 @@ void RendererP5Tests::semanticHighlightRulesRespectPriorityAndCase()
         QStringLiteral("[info] [notice] [note] notice note"),
         QStringLiteral("[debug] [trace] [verbose] debug trace verbose"),
         QStringLiteral("http://a.test https://[::1]:8080/x www.example.com"),
-        QStringLiteral("192.168.1.1 ::1 fe80::1 aa:bb:cc:dd:ee:ff aa-bb-cc-dd-ee-ff"),
+        QStringLiteral("192.168.1.1 ::1 fe80::1 aa:bb:cc:dd:ee:ff aa-bb-cc-dd-ee-ff AA-BB-CC-DD-EE-FF"),
         QStringLiteral("/var/log/syslog ~/work/out.txt \"/opt/app\" '/tmp/a'"),
         QStringLiteral("ordinary serial output without keywords or punctuation")
     };

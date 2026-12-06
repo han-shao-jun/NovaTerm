@@ -1,5 +1,7 @@
 /** @file SerialHighlightRules.cpp
  *  Netcatty 默认终端关键词高亮规则，按规则顺序处理重叠匹配。
+ *  每条规则显式声明数据驱动的 prefilterLiterals（任一命中才执行 PCRE2 正则），
+ *  既保证快速跳过不相关输出行，也避免在渲染器内维护正则反解析器。
  */
 #include "SerialHighlightRules.h"
 

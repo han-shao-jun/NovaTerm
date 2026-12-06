@@ -45,6 +45,10 @@ std::optional<Rejection> InvocationLease::checkAuthorization() const
 const InvocationContext& InvocationLease::context() const { assert(_state); return _state->context; }
 CapabilityId InvocationLease::capability() const { return _state ? _state->capability : CapabilityId{}; }
 bool InvocationLease::finish() { return _state && !_state->finish(); }
+std::optional<Rejection> InvocationLease::complete()
+{
+    return _state ? _state->finish() : std::optional<Rejection>{Rejection::AlreadyCompleted};
+}
 void InvocationLease::onCancel(std::function<void()> callback)
 {
     if (!_state || _state->completed) return;

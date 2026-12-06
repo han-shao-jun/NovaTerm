@@ -830,6 +830,7 @@ add_subdirectory(resources)
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/SystemMonitorPanel.h
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/SystemInformationDialog.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/SystemInformationDialog.h
+        ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.cpp
         ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.h
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.cpp
         ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp

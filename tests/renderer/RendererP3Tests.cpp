@@ -203,6 +203,23 @@ private slots:
         QCOMPARE(TerminalRendererTestAccess::buffer(renderer), buffer);
         QVERIFY(TerminalRendererTestAccess::ensure(renderer, 2, 12).has_value());
     }
+    void highlightExtendedSyntaxDoesNotRequireComments() {
+        const auto options = QRegularExpression::ExtendedPatternSyntaxOption;
+        const NovaTerm::TerminalHighlightRule rule{
+            QRegularExpression(QStringLiteral("ERROR # comment"), options),
+            NovaTerm::TerminalHighlightRole::Error};
+        QCOMPARE(NovaTerm::matchTerminalHighlight({rule}, QStringLiteral("ERROR")),
+                 std::optional(NovaTerm::TerminalHighlightRole::Error));
+    }
+    void highlightAlternationCannotBeFilteredOut() {
+        for (const QString& pattern : {QStringLiteral("(?:ERROR)|WARN"), QStringLiteral("[E]|WARN")}) {
+            const NovaTerm::TerminalHighlightRule rule{
+                QRegularExpression(pattern),
+                NovaTerm::TerminalHighlightRole::Warning};
+            QCOMPARE(NovaTerm::matchTerminalHighlight({rule}, QStringLiteral("WARN")),
+                     std::optional(NovaTerm::TerminalHighlightRole::Warning));
+        }
+    }
     void colorSchemesParseWindowsTerminalFormat();
     void colorSchemesResolveReferencesAndOverrides();
     void colorSchemesRenameAndDeleteReferences();
@@ -228,6 +245,7 @@ private slots:
     void commandBufferSwapOverlaysRetainsBothCapacities();
     void commandRowTracksHighlightRoleAcrossRebuild();
     void highlightPrefilterHonorsLiteralsAndCaseSensitivity();
+    void highlightPrefilterNeverExcludesAMatch();
     void scrollbackAtLiveBottomDoesNotRequestFullFrame();
     void liveBottomMaintainsHistoryLayout();
     void historyLayoutMaintenanceIsCoalescedPerEventTurn();
@@ -1359,6 +1377,41 @@ void RendererP3Tests::commandBufferSwapOverlaysRetainsBothCapacities()
     QCOMPARE(scratch.capacity(), qsizetype(8));
 }
 
+// 高亮规则的字面量前置过滤必须满足的唯一硬约束：**不得排除任何一次真实
+// 命中**。对每条规则的完整形态逐个字符串验证："正则命中 => 前置过滤放行"。
+//
+// 这几条形态与串口日志规则（src/session/SerialHighlightRules.cpp）同型；
+// 本测试目标不链接该源文件，故在此复刻同样的模式串。
+namespace {
+
+QStringList highlightCorpus()
+{
+    return {
+        QStringLiteral("ERROR: sensor offline"),
+        QStringLiteral("Warning: voltage low"),
+        QStringLiteral("ordinary serial output"),
+        QStringLiteral("SUCCESSFUL_HANDOFF"),
+        QStringLiteral("Zynq> "),
+        QStringLiteral("root@board:~# "),
+        QStringLiteral("device-ready"),
+        QStringLiteral("DEVICE-READY"),
+        QStringLiteral("took 42ms"),
+        QStringLiteral("took 4ms"),
+        QStringLiteral("foo.bar"),
+        QStringLiteral("fooXbar"),
+        QStringLiteral("abab"),
+        QStringLiteral("a"),
+        QStringLiteral("   "),
+        QStringLiteral(""),
+        QStringLiteral("read error_count=0"),
+        QStringLiteral("no keyword here at all"),
+        QStringLiteral("aaa"),
+        QStringLiteral("bbb"),
+    };
+}
+
+} // namespace
+
 void RendererP3Tests::highlightPrefilterHonorsLiteralsAndCaseSensitivity()
 {
     const NovaTerm::TerminalHighlightRule emptyPrefilter{
@@ -1393,6 +1446,52 @@ void RendererP3Tests::highlightPrefilterHonorsLiteralsAndCaseSensitivity()
     QCOMPARE(spans.size(), 2);
     QCOMPARE(spans[0].role, NovaTerm::TerminalHighlightRole::Error);
     QCOMPARE(spans[1].role, NovaTerm::TerminalHighlightRole::Warning);
+}
+
+void RendererP3Tests::highlightPrefilterNeverExcludesAMatch()
+{
+    const QVector<NovaTerm::TerminalHighlightRule> rules{
+        {QRegularExpression(QStringLiteral("(?<![A-Za-z0-9])(?:error|failed|failure|fatal|panic|bad|invalid|corrupt)(?![A-Za-z0-9])"),
+                            QRegularExpression::CaseInsensitiveOption),
+         NovaTerm::TerminalHighlightRole::Error,
+         {QStringLiteral("error"), QStringLiteral("fail"), QStringLiteral("fatal"),
+          QStringLiteral("panic"), QStringLiteral("bad"), QStringLiteral("invalid"),
+          QStringLiteral("corrupt")}},
+        {QRegularExpression(QStringLiteral("(?<![A-Za-z0-9])(?:warn|warning|caution)(?![A-Za-z0-9])"),
+                            QRegularExpression::CaseInsensitiveOption),
+         NovaTerm::TerminalHighlightRole::Warning,
+         {QStringLiteral("warn"), QStringLiteral("caution")}},
+        {QRegularExpression(QStringLiteral("(?:success|successful|passed|ready|done|ok)")),
+         NovaTerm::TerminalHighlightRole::Success,
+         {QStringLiteral("success"), QStringLiteral("passed"), QStringLiteral("ready"),
+          QStringLiteral("done"), QStringLiteral("ok")}},
+        {QRegularExpression(QStringLiteral("(?:^|\\s)\\S*[>#$]\\s*$")),
+         NovaTerm::TerminalHighlightRole::Prompt,
+         {QStringLiteral(">"), QStringLiteral("#"), QStringLiteral("$")}},
+        {QRegularExpression(QStringLiteral("device-ready")),
+         NovaTerm::TerminalHighlightRole::Success,
+         {QStringLiteral("device-ready")}},
+        {QRegularExpression(QStringLiteral("\\d{2,3}ms")),
+         NovaTerm::TerminalHighlightRole::Info},
+    };
+    const QStringList corpus = highlightCorpus();
+    int filteredSamples = 0;
+    int totalSamples = 0;
+    for (const NovaTerm::TerminalHighlightRule& rule : rules) {
+        for (const QString& text : corpus) {
+            ++totalSamples;
+            const bool maybe = NovaTerm::ruleMatchesPrefilter(rule, text);
+            if (rule.pattern.match(text).hasMatch()) {
+                QVERIFY2(maybe, qPrintable(rule.pattern.pattern() + " / " + text));
+                continue;
+            }
+            if (!maybe)
+                ++filteredSamples;
+        }
+    }
+    // 数据驱动前置过滤必须拦截大量不相关样本，且零假阴性。
+    QVERIFY(filteredSamples > 0);
+    QVERIFY(totalSamples > 0);
 }
 
 // 每列角色必须随行旋转，空行不能复用旧高亮。

@@ -20,6 +20,8 @@ public:
     const InvocationContext& context() const;
     CapabilityId capability() const;
     bool finish();
+    /** @brief 一次性结束租约并返回拒绝原因（成功返回 std::nullopt）。 */
+    std::optional<Rejection> complete();
     void onCancel(std::function<void()>);
     void setDeadline(TimePoint);
     // Exactly-once, authorization-checked delivery. It retains only admission state.

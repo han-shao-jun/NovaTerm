@@ -566,6 +566,12 @@ public:
             deliverObservation(Capabilities::Rejection::DuplicateOperation);
             return;
         }
+        // onCancel 对已取消/已停止的租约会立即回调，此时等待尚未登记进 activeObservations，
+        // 取消落空会留下永不完成的等待；故登记前先以租约拒绝原因结束。
+        if (const auto reason = lease.check()) {
+            deliverObservation(*reason);
+            return;
+        }
         job.client = ClientId{lease.context().principal.value()};
         job.grant = ClientAccessVersion{lease.context().accessVersion};
         const auto waitAdmitted = state.admit(job);
