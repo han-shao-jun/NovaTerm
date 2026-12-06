@@ -143,18 +143,18 @@ void ElaTableViewStyle::drawControl(ControlElement element, const QStyleOption* 
         painter->setPen(Qt::NoPen);
         painter->setBrush(ElaThemeColor(_themeMode, BasicBaseDeepAlpha));
         painter->drawRect(option->rect);
+        // 仅在按下或悬停时叠加状态色；常态下再画一次底色会让半透明表头加倍变亮，
+        // 与 ElaTreeView 表头颜色不一致。
         if (option->state.testFlag(QStyle::State_Sunken))
         {
             painter->setBrush(ElaThemeColor(_themeMode, BasicPressAlpha));
+            painter->drawRect(option->rect);
         }
-        else
+        else if (option->state.testFlag(QStyle::State_MouseOver))
         {
-            if (option->state.testFlag(QStyle::State_MouseOver))
-            {
-                painter->setBrush(ElaThemeColor(_themeMode, BasicHoverAlpha));
-            }
+            painter->setBrush(ElaThemeColor(_themeMode, BasicHoverAlpha));
+            painter->drawRect(option->rect);
         }
-        painter->drawRect(option->rect);
         painter->restore();
         return;
     }
