@@ -444,6 +444,80 @@ int verifyTerminalTabConnectionAction()
     return failures;
 }
 
+int verifyTerminalTabUniqueTitle()
+{
+    TerminalTabWidget tabs;
+    int failures = 0;
+
+    auto* first = new QWidget;
+    const QString t1 = tabs.uniqueTabTitle(QStringLiteral("dev_ser"));
+    tabs.addTab(first, t1);
+
+    auto* second = new QWidget;
+    const QString t2 = tabs.uniqueTabTitle(QStringLiteral("dev_ser"));
+    tabs.addTab(second, t2);
+
+    auto* third = new QWidget;
+    const QString t3 = tabs.uniqueTabTitle(QStringLiteral("dev_ser"));
+    tabs.addTab(third, t3);
+
+    if (t1 != QStringLiteral("dev_ser")
+        || t2 != QStringLiteral("dev_ser:2")
+        || t3 != QStringLiteral("dev_ser:3")) {
+        std::fprintf(stderr, "FAIL: unique titles = '%s', '%s', '%s'\n",
+                     t1.toUtf8().constData(), t2.toUtf8().constData(),
+                     t3.toUtf8().constData());
+        ++failures;
+    }
+
+    // 编辑已有标签时排除自身，应保留各自槽位而不发生序号漂移。
+    if (tabs.uniqueTabTitle(QStringLiteral("dev_ser"), first) != QStringLiteral("dev_ser")
+        || tabs.uniqueTabTitle(QStringLiteral("dev_ser"), second) != QStringLiteral("dev_ser:2")
+        || tabs.uniqueTabTitle(QStringLiteral("dev_ser"), third) != QStringLiteral("dev_ser:3")
+        || tabs.uniqueTabTitle(QStringLiteral("pcie_dev"), second) != QStringLiteral("pcie_dev")) {
+        std::fprintf(stderr, "FAIL: self-excluded uniqueTabTitle drifted\n");
+        ++failures;
+    }
+
+    // 关闭中间标签后，再次打开同名会话应复用最小空位 `:2`。
+    auto* const bar = tabs.findChild<ElaTabBar*>();
+    if (!bar) {
+        std::fprintf(stderr, "FAIL: TerminalTabWidget has no ElaTabBar\n");
+        return 1;
+    }
+    emit bar->tabCloseRequested(tabs.indexOf(second));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const QString reused = tabs.uniqueTabTitle(QStringLiteral("dev_ser"));
+    if (reused != QStringLiteral("dev_ser:2")) {
+        std::fprintf(stderr, "FAIL: expected reused 'dev_ser:2', got '%s'\n",
+                     reused.toUtf8().constData());
+        ++failures;
+    }
+
+    // 关闭首个无后缀标签后，再次打开同名会话可复用基础别名而不与 `:3` 冲突。
+    emit bar->tabCloseRequested(tabs.indexOf(first));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    const QString reusedBase = tabs.uniqueTabTitle(QStringLiteral("dev_ser"));
+    if (reusedBase != QStringLiteral("dev_ser")) {
+        std::fprintf(stderr, "FAIL: expected reused 'dev_ser', got '%s'\n",
+                     reusedBase.toUtf8().constData());
+        ++failures;
+    }
+
+    // 无别名 `user@host` 形式同样按 `:2` 去重。
+    auto* bare = new QWidget;
+    tabs.addTab(bare, tabs.uniqueTabTitle(QStringLiteral("root@192.168.10.100")));
+    const QString bareDup = tabs.uniqueTabTitle(QStringLiteral("root@192.168.10.100"));
+    if (bareDup != QStringLiteral("root@192.168.10.100:2")) {
+        std::fprintf(stderr, "FAIL: expected 'root@192.168.10.100:2', got '%s'\n",
+                     bareDup.toUtf8().constData());
+        ++failures;
+    }
+    if (failures == 0)
+        std::printf("terminal tab unique title -> ok\n");
+    return failures;
+}
+
 int verifyHostKeyDialogUsesElaWidgets()
 {
     const SshHostKeyInfo info{
@@ -716,6 +790,7 @@ int main(int argc, char** argv)
         return verifyTerminalSchemeSettings();
     }
     int failures = verifyTerminalTabConnectionAction();
+    failures += verifyTerminalTabUniqueTitle();
 #if defined(Q_OS_LINUX)
     failures += verifyConfigLocations();
 #endif

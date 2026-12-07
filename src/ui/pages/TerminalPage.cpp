@@ -86,6 +86,14 @@ QByteArray sshSecret(const SshConfig& config)
     return NovaTerm::RuntimeConfigCodec::sshSecretBytes(config);
 }
 
+QString sshBaseTabTitle(const SshConfig& config)
+{
+    const QString label = config.label.trimmed();
+    return label.isEmpty()
+        ? QStringLiteral("%1@%2").arg(config.username.trimmed(), config.host.trimmed())
+        : label;
+}
+
 } // namespace
 
 TerminalPage::TerminalPage(QWidget* parent, std::shared_ptr<NovaTerm::HistoryCompressionService> history)
@@ -329,9 +337,7 @@ TerminalView* TerminalPage::addSshTerminalTab(const SshConfig& config)
 {
     auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
     registerTerminalView(terminalView);
-    const QString title = config.label.isEmpty()
-        ? QStringLiteral("%1@%2").arg(config.username, config.host)
-        : config.label;
+    const QString title = _tabWidget->uniqueTabTitle(sshBaseTabTitle(config));
     _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, title));
     static_cast<void>(replaceTerminalTab(terminalView, config));
     return terminalView;
@@ -622,9 +628,8 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
     if (index < 0)
         return false;
 
-    const QString title = config.label.isEmpty()
-        ? QStringLiteral("%1@%2").arg(config.username, config.host)
-        : config.label.trimmed();
+    const QString title =
+        _tabWidget->uniqueTabTitle(sshBaseTabTitle(config), terminalView);
     setTerminalTabTitle(terminalView, title);
     // 标记 SSH 标签；最终是否可用仍由传输层连接状态决定。
     terminalView->setProperty("novatermSshSession", true);

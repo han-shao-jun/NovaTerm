@@ -38,6 +38,14 @@ public:
     void setTabConnectionAction(QWidget* page, ConnectionAction action);
     /** 设置标签标题，并把完整文本同步到 Tooltip。 */
     void setTabText(int index, const QString& text);
+    /**
+     * @brief 为标签生成不与现有标签重名的显示标题。
+     * @param baseTitle    期望的基础别名。
+     * @param excludedPage 编辑现有标签时排除自身，避免与原标题冲突。
+     * @return 无冲突时返回 baseTitle，否则按最小空位追加 `:2`、`:3` 后缀。
+     */
+    [[nodiscard]] QString uniqueTabTitle(const QString& baseTitle,
+                                         const QWidget* excludedPage = nullptr) const;
 
 signals:
     /**

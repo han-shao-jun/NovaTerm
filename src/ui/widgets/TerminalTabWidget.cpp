@@ -16,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QSet>
 
 TerminalTabWidget::TerminalTabWidget(QWidget* parent)
     : ElaTabWidget(parent)
@@ -113,6 +114,29 @@ void TerminalTabWidget::setTabText(int index, const QString& text)
 {
     ElaTabWidget::setTabText(index, text);
     setTabToolTip(index, text);
+}
+
+QString TerminalTabWidget::uniqueTabTitle(const QString& baseTitle,
+                                          const QWidget* excludedPage) const
+{
+    if (baseTitle.isEmpty())
+        return baseTitle;
+
+    QSet<QString> existing;
+    existing.reserve(count());
+    for (int index = 0; index < count(); ++index) {
+        if (widget(index) != excludedPage)
+            existing.insert(tabText(index));
+    }
+    if (!existing.contains(baseTitle))
+        return baseTitle;
+
+    for (int suffix = 2;; ++suffix) {
+        const QString candidate =
+            QStringLiteral("%1:%2").arg(baseTitle).arg(suffix);
+        if (!existing.contains(candidate))
+            return candidate;
+    }
 }
 
 void TerminalTabWidget::installConnectionAction(int index)
