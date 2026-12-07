@@ -1,26 +1,18 @@
 # 配置、Profile、Session 与主题架构
 
-## 全局配置的当前存储行为（2026-10-14）
+## 全局配置的当前存储行为
 
 `ConfigManager` 默认将设置写入 `QStandardPaths::GenericConfigLocation` 下的
-`NovaTerm/novaterm.json`，不依赖程序目录可写。Linux 遵循 `XDG_CONFIG_HOME`，
-未设置时通常为 `~/.config/NovaTerm/novaterm.json`；Windows 通常位于
-`%LOCALAPPDATA%\NovaTerm`，macOS 通常位于 `~/Library/Preferences/NovaTerm`。
+`NovaTerm/novaterm.json`，不依赖程序目录可写。Linux 遵循 `XDG_CONFIG_HOME`
+（未设置时通常为 `~/.config/NovaTerm/novaterm.json`）；Windows 通常位于
+`%LOCALAPPDATA%\NovaTerm\novaterm.json`，macOS 通常位于
+`~/Library/Preferences/NovaTerm/novaterm.json`。
 
 用户目录独立存储全局设置，不读取或迁移程序目录中的旧文件。新目录无配置时
 使用默认值，再通过 `QSaveFile` 原子保存；后续读取该目录已有配置，并沿用
-大小限制、字段校验和默认值补齐。旧文件保持原样。新目录无法创建时仍保留
-写入目标并报告保存失败；`setValues()` 保存失败仍回滚且不发布变更。
-显式 `load(path)` 保留指定文件语义，不访问默认位置的配置。
-
-Linux 路径回归复用 `novaterm_ui_dialog_layout_tests`，通过临时程序目录、
-`XDG_CONFIG_HOME` 和独立子进程覆盖创建、忽略旧配置、已有配置读取、失败回滚
-与显式路径；也可传 `--config-location-only` 单独运行，不读写真实用户配置。
-
-本轮 Linux 验证：Debug/Release 主程序构建、上述五场景与相关 UI CTest 通过；
-DEB/ZIP 均含 3 个输入法插件与 2 个平台主题插件，提取后的五个插件可加载且
-使用包内 Qt 库。桌面探测受当前环境无法连接 X 显示器 `:0` 限制，真实中文
-输入以及 Windows/macOS 的配置目录行为仍待实机验证。
+大小限制、字段校验和默认值补齐。新目录无法创建时保留写入目标并报告保存失败；
+`setValues()` 保存失败时回滚且不发布变更。显式 `load(path)` 只操作指定文件，
+不访问默认位置配置。
 
 > **本文描述目标设计，图中部分组件名与当前源码不一致。** 名称对照与落地情况：
 >
@@ -70,7 +62,7 @@ NovaTerm 的半透明叠加规则处理。默认内置方案共 26 套。
   「放弃修改」恢复最后保存的数据。普通浏览与编辑预览不影响运行中的终端。
   如果配置文件保存失败，保留编辑草稿、回滚本批配置且不向终端发布变更。
 
-完整方案库与选择共同持久化在可执行文件旁的 `novaterm.json`，由同一次
+完整方案库与选择共同持久化在用户配置目录的 `NovaTerm/novaterm.json`，由同一次
 `QSaveFile` 原子提交，避免重命名后引用与方案内容分属两次写入。
 文件中的终端选择部分示例（完整文件还包含 `schemes` 数组）：
 
@@ -106,15 +98,8 @@ NovaTerm 的半透明叠加规则处理。默认内置方案共 26 套。
 旧 `system` 迁移为深浅两个默认引用，终端分类默认固定为深色，之后不再跟随程序主题。
 自定义方案重命名会更新深浅引用；删除后对应引用回退，删除内置覆盖则恢复内置值。
 
-验证在现有 `novaterm_renderer_tests`（方案格式/迁移/引用/渲染内容保持）、
-`novaterm_ui_dialog_layout_tests`（分类、草稿、复制、保存、放弃）和
-`novaterm_terminal_session_tests`（多 View 更新、程序主题独立）中进行。
-持久化回归使用临时配置文件和多个全新子进程，验证初始化、修改、重命名、
-删除和恢复内置后的再次加载，并验证保存失败不发布变更；不写真实用户配置。
-`savedSchemeRepaintsExistingTerminalPixels` 读取实际 GPU 画面，验证修改并保存同名
-方案后无需新输入即可改变已有 ANSI 背景和终端底色，TrueColor 保持不变，
-已隐藏的另一个终端也获得新方案，Session 和光标位置不变。
-Profile 专属覆盖仍是下文的目标设计，本次接入的是全局终端配置。
+相关回归分布于 `novaterm_renderer_tests`、`novaterm_ui_dialog_layout_tests` 与
+`novaterm_terminal_session_tests`。Profile 专属覆盖仍属下文目标设计，当前已接入的是全局终端配置。
 
 参考：[Windows Terminal 配色格式](https://learn.microsoft.com/windows/terminal/customize-settings/color-schemes)。
 

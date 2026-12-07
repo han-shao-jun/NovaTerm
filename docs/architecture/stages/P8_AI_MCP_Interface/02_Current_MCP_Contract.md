@@ -84,15 +84,13 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - 本机最多512个源路径/目标端点与路径/协议/覆盖组合记忆，不是文件内容hash；记忆绑定令牌，跨重启保留。待确认最多64个，5分钟有效，绑定原运行期身份与连接。清除记忆有显式按钮。相同operation的已受理事实优先于确认检查，不重复发送。
 - 旧resourceId/resourceRevision/relativePath/scopeId/scopeRevision/targetId/targetRevision参数明确拒绝。文件路径为NovaTerm主机绝对路径，最大1024 UTF-8字节；basename最多255字节。
 - 历史列表输出删除firstRecordId/lastRecordId/persistentGrant授权字段，保留高水位/完整性事实；原身份/资源generation/游标预算保持。
-- 实现和本轮验证见[直接传输记录](../../Direct_File_Transfers_2026-10-30.md)，使用示例见[使用说明](../../../MCP_Usage.md)。
+- 使用示例见 [使用说明](../../../MCP_Usage.md)。
 
 以下2026-10-27/28文件授权参数、工具数和窗口选择描述为历史记录；本节现行接口优先。
 
 ## 2026-10-28：SFTP显式覆盖
 
-`novaterm_upload_file`与`novaterm_download_file`仅增加可选boolean参数 `overwrite`，默认false；省略与false规范化等价，同operationId改成true或false冲突。工具数仍为三十，其他工具Schema保持；旧fixture不改写，新阶段fixture精确记录这两项输入与描述增量。实现/验证进度见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)。
-
-覆盖不增加权限：上传仍须local.read+remote.write，下载仍须local.write+remote.read，并复核原identity/revision/Session绑定。true授权的是可信目录中的目标路径替换，不是按expected-fileId执行的条件替换/CAS。先捕获目标快照、临近发布再复核，观察到目标替换、删除、类型或属性变化则拒绝；最后检查与rename之间仍有竞争窗口。
+`novaterm_upload_file` 与 `novaterm_download_file` 提供可选 boolean 参数 `overwrite`（默认 `false`）；省略与 `false` 规范化等价，同 `operationId` 改变覆盖意图返回冲突。覆盖不增加新权限，仍按会话级“允许文件传输”授权与首次上传确认规则执行（旧独立本地/远端目录授权参数已退役）。`overwrite=true` 授权的是可信目录中的目标路径替换，不是按 `expected-fileId` 执行的条件替换/CAS；先捕获目标快照、临近发布再复核，观察到目标替换、删除、类型或属性变化则拒绝，但最后检查与 rename 之间仍有竞争窗口。
 
 只应在其他写入者可信的目录使用覆盖。Windows本地pinPath仅固定目录句柄并检查路径/重解析点，不执行目录ACL或owner检查，因此它没有强制建立“所有写入者可信”的前提。SFTPv3同样没有inode/CAS保证，远端授权目录属主/管理员仍须可信，不宣称能抵抗同账号恶意换路径。
 
@@ -186,7 +184,7 @@ B3基础恢复保留旧inputToken/replyToExecutionId/operationId保护、CR/LF/C
 
 本轮实际命令、失败与最终验证范围见 [B3记录](records/B3_Implementation_2026-10-27.md)；B3b、B4真实设备、跨平台与性能没有据此验收。
 
-历史工具为 `novaterm_list_captures`、`novaterm_read_history`、`novaterm_search_history`。其历史目录/Schema 基线保存在 `tests/mcp/fixtures/history-tool-catalog-2026-10-23.json`。历史工具使用独立 capture 授权，不接受 sessionId、epoch、principal/client 或本机路径参数。实现与平台范围见 [P3 实施记录](https://gitee.com/han-shao-jun/NovaTerm/blob/411ec15c36aa5ac56fddb204761fae830f785947/docs/architecture/stages/P8_AI_MCP_Interface/records/P3_Implementation_and_Verification.md)。以下原九工具分节仍是其兼容契约。
+历史工具为 `novaterm_list_captures`、`novaterm_read_history`、`novaterm_search_history`。启用统一 MCP 后已有录制可直接列出、读取和搜索（无逐条 capture 授权），不接受 `sessionId`、`epoch`、`principal/client` 或本机路径参数；录制仍由本机用户手动启停。
 
 历史工具返回原文的 base64、原始 record/byte 多片段、固定高水位、独立 sourceCompleteness 与分页 complete。text 查询为 UTF-8 literal；raw_bytes 的 query 为规范 base64，不接受任意正则。录制与共享分别由本机用户选择；Session 关闭不会撤销显式离线共享，令牌轮换、客户端删除、capture 删除及授权缩范围会拒绝旧游标。EvidenceRef 和 cursor 不能代替授权。
 
@@ -211,7 +209,7 @@ B3基础恢复保留旧inputToken/replyToExecutionId/operationId保护、CR/LF/C
 
 本机菜单、控制序列清历史、resize 回填与 MCP 清空共用后端 generation。Core 在释放模型锁前发布其原子投影，Provider 重置摘要/历史水位并拒绝旧发布物；合并快照、连接/客户端 capture、expand/search、旧观察游标和 inputToken 绑定该 generation。旧实时 capture/expand/search 返回 CAPTURE_NOT_AVAILABLE，旧观察游标返回 CURSOR_STALE；日志仍返回 invalidated 并要求显式新基线。输入提交以 Controller 在 GUI 编码回调内最后一次成功代际复核为线性点：清空在此复核前完成时，仍排队的旧观察输入零写入；复核成功后，这次已开始的提交可以与 Parser 清空重叠。清空完成通知及 MCP 响应通过同一 GUI 线程交付，不会插入当前同步提交回调内部；不承诺清空与已受理输入的物理字节发送互斥。已运行命令的完成事实不会被清空删除。
 
-清空不发送 clear/reset/Enter/Ctrl+C、不重连、不停止设备程序、不修改录制或离线资源授权。scope=scrollback 保留活动屏幕，其仍可见内容允许出现在新观察；scope=all 完成后新到达的输出仍可出现。真实设备与性能范围见 [B2 实施与验收](records/B2_Implementation_2026-10-25.md)。
+清空不发送 clear/reset/Enter/Ctrl+C、不重连、不停止设备程序、不修改录制或离线资源授权。scope=scrollback 保留活动屏幕，其仍可见内容允许出现在新观察；scope=all 完成后新到达的输出仍可出现。
 
 ## B1：read_context 的显式日志契约（2026-10-25）
 
@@ -258,7 +256,7 @@ B3基础恢复保留旧inputToken/replyToExecutionId/operationId保护、CR/LF/C
 | 数量、字节与时间上限 | [Budget](../../../../src/mcp/contracts/Budget.h)、[HTTP实现](../../../../src/mcp/HttpMcpServer.cpp) |
 | 错误映射/失败封装 | [Errors](../../../../src/mcp/contracts/Errors.cpp)、ToolCodec::encodeFailure |
 | 使用与人工接管语义 | [MCP使用说明](../../../MCP_Usage.md) |
-| 已运行成绩/已知缺口 | [实施与验收记录](records/03_Implementation_and_Verification.md)，只按日期/平台引用 |
+| 已运行成绩/已知缺口 | [缺口与证据](03_Gaps_and_Evidence.md)、[工程验证记录](records/MCP_Engineering_Verification_2026-10-31.md)与 [B4 测试工作台](B4_Test_Report.html) |
 | 旧方案处理 | 旧设计与阶段实施计划已删除；[档案目录](records/README.md)仅保留实施和验证证据 |
 
 低耦合、高内聚仍按总体架构执行。对外协议属于适配层；Session只理解连接、输入/执行与证据，核心用例不解析HTTP、MCP metadata或QWidget状态。

@@ -1,6 +1,6 @@
 # 终端缓存游标与清空设计
 
-2026-10-25。B1/B2 已实施，精确字段及状态以 [现行契约 B1/B2](02_Current_MCP_Contract.md) 为准；本页第 5 节清空事务已实施，具体权限/票据/期限与错误以 02 的 B2 契约为准。实施范围及测试见 [B0/B1 实施与验收](records/B0_B1_Implementation_2026-10-25.md) 与 [B2 实施与验收](records/B2_Implementation_2026-10-25.md)。
+B1/B2 均已实施，精确字段、权限、票据期限与错误码以 [现行契约](02_Current_MCP_Contract.md) 为准。
 
 ## 1. 数据源与两种读取
 

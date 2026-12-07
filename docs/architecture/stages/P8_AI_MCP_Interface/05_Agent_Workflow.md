@@ -39,7 +39,7 @@ UART 在重启前保持连接。部署后结合固件版本、构建标识、启
 
 ## 4. 操作 SSH/UART
 
-- 操作前读取，使用最新 inputToken 和新的 operationId；同一操作的网络重试复用原 ID 和完全相同参数。
+- 操作前观察终端；`inputToken` 默认省略（采用到达后直接准入，仅在需要严格观察绑定时显式提供），每次新操作使用新的 `operationId`，同一操作的网络重试复用原 ID 和完全相同参数。
 - 可信空闲命令环境可用 command；U-Boot、菜单、REPL 等使用获准的 text/key/line_ending，不能假定 POSIX 命令包装适用。
 - 遵循会话配置的 CR/LF/CRLF；密码和私钥不从 MCP 读取或回传给模型，无可信认证能力时交给用户本地处理。
 - 对活动命令的答复绑定 replyToExecutionId，避免迟到答复输入到另一个提示符。

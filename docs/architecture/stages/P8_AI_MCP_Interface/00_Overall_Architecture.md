@@ -1,6 +1,6 @@
 # SSH/UART MCP 终端工具总体架构
 
-更新：2026-10-31。当前二十工具，所有AI共用统一令牌及授权，仅操作已连接会话。SFTP上传/下载使用完整路径，上传首次确认并可记忆，overwrite默认false；Windows/Linux安全本地读写已实现，macOS后端未实现。精确行为见[契约](02_Current_MCP_Contract.md)，历史验证见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)。
+当前二十工具，所有 AI 共用统一令牌及授权，仅操作已连接会话及已有录制。SFTP 上传/下载使用完整路径，上传首次确认并可记忆，`overwrite` 默认 `false`；Windows/Linux 安全本地读写已实现，macOS 后端未实现。精确行为见 [契约](02_Current_MCP_Contract.md)，工程验证见 [验收档案](records/README.md)。
 
 UART发送复用原Session、Controller、worker和唯一输入泵。调用方准备接收端，同主体空闲输入控制可自动衔接；不自动运行rz或抢占人工传输。SFTP覆盖要求可信目录，最终复核不形成CAS，本地pinPath不检查目录ACL/owner。下载的published/publication/temporary指本地，contentVerified=false；B4尚未完成。
 
@@ -37,7 +37,7 @@ B2 已将独立授权清空接入现有 Core/UI 同源的 Parser 队列，完成
 | WireSession / HTTP endpoint / ToolCodec | 协议生命周期、可信身份、Schema、类型化解码和结果编码 | 判断 BSP 测试成功、持有终端可变状态 |
 | 应用读取/观察状态 | 授权、预算、等待、调用方进度和取消；复用 ReadUseCases/ObservationState | 自建全量日志数据库或直接写 Transport |
 | FileTransfers / SerialFileTransfers | 直接路径、上传确认、原操作幂等和有界事实；复用SftpSession或串口Controller/worker | 新建传输owner、自动准备接收端或宣称远端hash/落盘已验证 |
-| CommandRuntime / 命令适配 | 已有命令与脚本任务、确认、发布、取消和未知结果 | 编排本地工程或模型回合 |
+| TerminalTasks / 终端交互适配 | 交互输入、等待、长任务关联、查询、请求停止、取消和未知结果 | 编排本地工程或模型回合 |
 | AuthorizationService / 能力准入 | grant、版本、级联撤权、可用性与拒绝原因 | 根据模型参数创建可信身份 |
 | Session / Controller / Arbiter / Evidence | 连接、环境和控制代际、人工优先、输入提交、完成事实 | 解析 MCP JSON 或根据输出猜测全部权限 |
 | TerminalCore / Scrollback | Parser 单写、屏幕、缓存位置、淘汰与清空执行事实 | 为每个客户端复制历史、等待网络消费 |
@@ -59,7 +59,7 @@ B1 已实现的日志语义复用 Core/Scrollback 中的解析后缓存，稳定
 
 - 客户端、请求、Session、连接 epoch、缓存代际、观察位置、operationId 和 executionId 分别表达不同事实；token 不代替授权。
 - 所有工具显式指定目标；切标签、改标题或另一会话收到类似日志都不能重定向操作。
-- 读取、普通命令、脚本、完整输入和清空权限须明确。只读 grant 不能清空或输入；B2 清空使用独立 ClearTerminal 授权，默认关闭，旧 grant 不升级。
+- 读取、文件传输、完整输入、托管提权选择与清空五项权限独立控制（新就绪连接默认开启，用户可逐项撤销）；另有默认关闭的“宽松权限”。只读 grant 不能清空或输入，读取撤销不级联撤销文件传输。
 - 人工键盘/粘贴优先；人工接管、撤权、Session 替换和连接变化使旧输入条件失效。
 - 相同 operationId 的精确重试不重复产生输入或清空；改变参数拒绝，不能通过换 ID 绕过未知执行保护。
 - 完整输入授权是广泛终端控制，不是每条命令的风险审查或 Shell 沙箱。模型不能从工具描述中得到错误保证。
@@ -82,9 +82,9 @@ SSH 断连和 UART 持续输出分别观察。当前MCP只操作已连接且获�
 
 当前工具目录和权限见 [02](02_Current_MCP_Contract.md)。read_context 的显式 source=log 使用独立日志游标，不改变观察 sinceToken。
 
-已有 recording/history-search/evidence 作为独立功能保留：录制仍手动开启，MCP启用后已有录制可直接读取和搜索，分页完整不证明源完整，Evidence 不代替授权。共享服务及来源适配不因 MCP 关闭就删除独立导入资源。实际结构与验证见 [资源边界记录](https://gitee.com/han-shao-jun/NovaTerm/blob/411ec15c36aa5ac56fddb204761fae830f785947/docs/architecture/stages/P8_AI_MCP_Interface/records/P3_Architecture_Fixes_2026-10-24.md)。
+已有 recording/history-search/evidence 作为独立功能保留：录制仍手动开启，MCP 启用后已有录制可直接读取和搜索，分页完整不证明源完整，Evidence 不代替授权。共享服务及来源适配由 `src/resources/` 持有，不因 MCP 关闭删除独立导入资源。
 
-这些模块不再是在线终端闭环的前置。历史阶段的实现计划已删除，但不以此回滚已工作的功能。按用户追加授权，未验收 P4 诊断平台及无生产消费者的 P1 Recipe/EnvironmentTracker/本机 Agent 原型已完整退役。执行继续由 CommandRuntime/Session 控制器持有；旧固定诊断与离线历史保留。清单及证据见 [B0/B1 实施与验收](records/B0_B1_Implementation_2026-10-25.md)。
+旧诊断/命令/脚本四工具及其专属执行器（`CommandRuntime`/`SessionCommandFacade`/脚本发布接口）、保存目标四工具和未发布 P4/无消费者原型均已退役；现行终端输入与任务统一由 `TerminalInteraction`/`TerminalTasks` 经 `SessionTerminalController`/`SessionInputArbiter` 执行。
 
 ## 8. 预算与线程
 
@@ -99,7 +99,7 @@ MCP 慢消费者不能拖住 Parser/Renderer，不能为等待下一页无界固
 [06](06_Terminal_Workflow_Extensions.md)规定等待、长任务、文件传输和已连接会话的分工。Windows基础源码已包含上述能力；SFTP上传/下载及UART发送已有各自阶段证据，SFTP显式覆盖本阶段Windows软件回归已完成，B4仍待用户验收。当前行为以02和源码为准，历史子批见[验收档案](records/README.md)，不能用旧“传输未实施”摘要判断当前状态。
 
 - 文本等待复用同一日志/屏幕源、授权和等待调度；仅增加有界匹配状态，不建立第二采样源或脚本引擎。
-- 长任务复用 CommandRuntime/Controller 的执行事实，只增加异步调用关联、查询和有界结果保留。SSH/UART 分别声明完成与停止能力。
+- 长任务复用 `SessionTerminalController` 与 `TerminalTasks` 的执行事实，只增加异步调用关联、查询和有界结果保留。SSH/UART 分别声明完成与停止能力。
 - 文件传输复用 SSH/SFTP 和发布边界；直接使用本地和远端路径，首次上传经过确认。传输任务不能反压终端 Parser，也不能将文件发布等同于烧录完成。
 - 会话由用户在本机创建和管理，保留 View-owned Session；MCP不再提供保存目标操作。
 - 新的任务/传输/连接 ID 各自绑定客户端、目标、版本和幂等操作，不能以中心万能任务对象聚合所有可变状态。

@@ -1,10 +1,8 @@
 # 外部 Agent 的 SSH/UART MCP 终端工具
 
-当前工作区进一步改为统一 MCP 接入与授权，移除保存目标四工具，仅暴露已经连接的会话，新就绪连接五项权限默认开启；具体迁移、验证轮次和边界见[统一接入记录](../../MCP_Shared_Access_2026-10-29.md)。
+主线由本地外部 Agent 负责编码、编译和部署，通过 NovaTerm MCP 操作已连接的 SSH/UART 终端并观察反馈；NovaTerm 只提供明确授权的工具，不内置 Agent、不托管模型、不编排开发流程。
 
-更新：2026-10-28。主线是本地外部Agent编码、编译和部署，通过NovaTerm MCP操作SSH/UART、观察终端反馈，再继续修复。NovaTerm提供明确授权的工具，不内置Agent、不托管模型、不编排开发流程。
-
-当前二十工具覆盖终端观察/输入、历史与日志、清空/等待/任务、SFTP上传/下载与UART发送。Windows基础软件已有分阶段证据，SFTP上传/下载显式覆盖本阶段Windows软件回归已完成，B4仍待用户验收，见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)。Windows软件历史成绩保留，Windows和Linux安全读取及写入后端已实现；macOS文件后端仍未实现；B4由用户验收，P8未整体完成。
+现行接口为 **20 个工具**，所有 AI 客户端共用统一 Bearer 令牌与授权主体，仅暴露已连接会话（保存目标四工具与旧诊断/命令/脚本四工具均已退役）。每个新就绪连接默认开启读取、文件传输、完整输入、托管提权选择和清空五项权限，用户可逐项撤销；另有默认关闭的“宽松权限”。Windows 与 Linux 安全本地文件读写后端已实现，macOS 文件后端与 B4 真机验收仍未完成，托管提权适配器保持不可用。范围见 [软件收口账本](08_Software_Closeout.md)，历史验证见 [验收档案](records/README.md)。
 
 UART发送复用原Controller、worker、唯一输入泵和协议owner，使用直接本地文件路径和上传确认。调用方独立准备接收端；同主体空闲输入控制可自动衔接；工具不自动rz、不抢占人工传输。protocolCompleted与fileConfirmed分别表示协议结束与单文件确认，ZSKIP不是送达；remotePublication始终unknown、contentVerified始终false。按真实大小/波特率计算总期限，超预算在首个协议字节前拒绝。
 
@@ -39,6 +37,6 @@ SFTP上传和下载直接使用本地、远端完整文件路径；上传首次�
 
 sinceToken/nextToken的观察分支与日志位置游标各自使用；recentOutput是有过滤与去重的摘要。UART静默、命令完成、文件确认和板上测试成功分别判断。连接须由用户在本机建立；新就绪连接默认开启会话权限，同连接人工撤权不会被刷新恢复。
 
-兼容基线为九个终端工具与三个离线历史工具，各次扩展在02与fixture中冻结；旧mcp/P0～P8平台方案及未发布P4/无消费者原型已经退役，历史名称只作追溯。全项目约束以[统一架构](../../../ARCHITECTURE.md)为准，精确行为以02和源码为准；文档更新不产生测试通过结论。
+现行 20 工具目录与 Schema 在 [02](02_Current_MCP_Contract.md) 和测试 fixture 中维护；已退役的旧方案与工具不再作为入口。全项目约束以 [统一架构](../../../ARCHITECTURE.md) 为准，精确行为以 [02](02_Current_MCP_Contract.md) 和当前源码为准。
 
 B4台账仅收录模拟实际用户或Agent使用MCP工具的测试；代码级夹具、单元/集成测试、审查、构建和消毒器结果另见[工程验证记录](records/MCP_Engineering_Verification_2026-10-31.md)。

@@ -119,8 +119,7 @@ NovaTerm 收到请求后先记录内部控制凭据，保留到实际提交前�
 显式空字符串/null/错误类型拒绝。需要严格绑定观察时可继续选择此路径。`read_context` 仍返回令牌供兼容使用。
 
 启用本轮改造需要运行新构建的 NovaTerm，并让 Codex 重新连接/刷新工具目录及 instructions。
-旧会话可能仍把 inputToken 视为必填并沿用旧调用方式。当前用户实例未自动重启，软件回归不冒充更新后的实机验收。
-详见[直接准入工程记录](architecture/stages/P8_AI_MCP_Interface/records/Direct_Input_Admission_2026-11-04.md)。
+旧会话可能仍把 inputToken 视为必填并沿用旧调用方式。
 
 ## Codex 工具确认提示（必填中文字段）
 
@@ -153,7 +152,6 @@ NovaTerm在进入业务后端前拒绝，并提示重新加载工具目录；不
 字段不进入执行DTO或operationId判重。此前直接准入及显式旧令牌校验保持，不增加新的业务确认轮次。
 
 本节及下文示例的 `<targetLabel>` 等占位符须替换为实际返回值。
-本轮软件验证与显示边界见[工程记录](architecture/stages/P8_AI_MCP_Interface/records/Required_Approval_Presentation_2026-11-04.md)。
 
 ## 直接路径传输与一次确认
 
@@ -564,7 +562,6 @@ taskId/operationId查询或精确重试。更早的已受理输入ID在保留窗
 不能靠服务端跳过到期/接管检查来解决。不会自动修改 Codex 的审批策略。
 长任务只启动一次并按 taskId 查询；query_task 不会刷新下一条新输入的令牌。
 客户端停止等待不等于远端终止，UART 文本结束标记与任务 `unknown/deadline` 应分别记录。
-详见[根因与分轮证据](architecture/stages/P8_AI_MCP_Interface/records/Input_Token_Diagnosis_2026-11-04.md)。
 
 
 会话的“提权凭据”可分别保存/替换/删除 sudo 与 su 密码；存储方式尚未知时明确显示

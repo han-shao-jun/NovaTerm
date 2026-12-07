@@ -1,61 +1,18 @@
 # NovaTerm 统一架构设计
 
-2026-11-04 MCP工作区更新（0.2.132收口）：终端交互、任务启动及提权请求默认省略inputToken。Service在客户端审批后的请求到达点捕获内部保护凭据，原样传到最终准入，业务判重先于旧序号校验；任务身份仍取原请求。公共入口按值保存请求/上下文/凭据，防止同步释放回调使调用方参数失效。新路径不绑定审批前观察，显式旧令牌仍严格校验。全20工具要求1_action/2_target/3_content，固定操作名由schema核验，目标/内容仍是调用方摘要，不进入业务DTO/授权/判重。见[直接准入记录](architecture/stages/P8_AI_MCP_Interface/records/Direct_Input_Admission_2026-11-04.md)与[中文提示记录](architecture/stages/P8_AI_MCP_Interface/records/Required_Approval_Presentation_2026-11-04.md)。
-
-
-2026-10-30 工作区精简：当前20工具，目录/串口目标预授权与独立文件授权窗口退役；文件直接指定路径，上传首次由工具返回确认要求，外部Agent向用户询问一次并自动携确认凭据续调，本机按源路径/目标/覆盖意图记忆。历史统一接入后可直接读搜，无逐条授权。仍复用原Session文件owner和固定句柄I/O；旧连接/身份与幂等/取消事实保持。下文旧文件授权描述属历史设计，以[现行契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md)为准。
-
-2026-10-29 工作区 MCP 接入调整：所有 AI 使用单一令牌及统一授权主体；旧多客户端状态升级为 version=2，旧令牌失效。默认开启当前及新就绪连接的读取、输入、提权选择与清空，同连接人工撤销保留；MCP 不再暴露或打开保存的连接配置，目录列出获准读取的在线会话及保留终端缓存的断开会话，后者仅可读取滚动日志。内部身份/连接代际与文件、历史独立授权保持。范围及验证见 [统一接入记录](architecture/MCP_Shared_Access_2026-10-29.md)。
-
-2026-10-28 MCP现行源码为三十工具，SFTP上传/下载显式覆盖阶段Windows软件回归已完成，B4仍待用户验收，本轮按Windows交付，B4仍未验收。`FileTransfers`统一持有上传/下载的有界授权、幂等与结果事实；两方向复用终端SftpPanel原SftpSession队列/worker，下载在原worker读取远端固定源句柄并交给安全LocalFileWriter分块写入及按显式意图发布；默认不覆盖，true只授权可信目录中的目标路径替换，不承诺CAS，不增加连接、线程或执行器。`SerialFileTransfers`只在GUI线程持有有界的授权、幂等索引与结果事实；原Session持有的`SerialFileTransferController`继续管理协议操作，原`TransferFileWorker`独占打开、随机读取与销毁固定句柄文件源。接收字节仍经唯一输入泵，出站仍经原lease/协议owner；SerialIoState在原队列锁内复核捕获的I/O代际，旧payload、取消CAN和清队列不能作用于新连接。
-
-UART发送同时复核独立本地read资源和UART target授权，调用方独立准备接收端并显式release已有MCP输入lease，不自动rz、不抢占。SFTP上传需要local.read+remote.write，下载需要local.write+remote.read；终端权限不推导文件权限，下载的published/publication/temporary仅指本地目标与本次临时文件，contentVerified保持false。Core与串口生产库不依赖MCP文件I/O。本地pinPath不检查目录ACL/owner，可信写入者是调用方前提；目标快照/最终复核与rename之间仍有竞争窗口。Windows关闭目标检查句柄后以原parent执行NtSetInformationFile替换，不删除目标再rename、不清目标readonly、不复制旧ACL/执行位。Linux/macOS安全文件后端尚未实现，B4由用户实测；托管提权保留unavailable，不作为本轮闭环前置。
-
-当前字段与边界见[现行契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md)，本阶段进度见[覆盖记录](architecture/stages/P8_AI_MCP_Interface/records/B3b_File_Overwrite_2026-10-28.md)，下载历史证据见[下载记录](architecture/stages/P8_AI_MCP_Interface/records/B3b_Sftp_Download_2026-10-28.md)，UART既有边界与历史验证见[发送记录](architecture/stages/P8_AI_MCP_Interface/records/B3b_Uart_Send_2026-10-28.md)。既往终端、连接、文件授权和SFTP子批统一见[验收档案](architecture/stages/P8_AI_MCP_Interface/records/README.md)，不从历史工具数量或成绩推断当前版本验收。
-
-资源共享继续由Application独立持有授权/查询/证据服务，MCP负责协议与可信身份；独立导入文件不随MCP关闭删除，见[资源边界记录](https://gitee.com/han-shao-jun/NovaTerm/blob/411ec15c36aa5ac56fddb204761fae830f785947/docs/architecture/stages/P8_AI_MCP_Interface/records/P3_Architecture_Fixes_2026-10-24.md)。
-
-NovaTerm 的统一架构文档集中在本文件；文档索引、配置与主题、渲染架构、路线图及阶段实施说明仍位于 [architecture/README.md](architecture/README.md)。
-
-本文件合并自原 `docs/ARCHITECTURE.md`、`docs/architecture/NovaTerm_Architecture.md` 和 `docs/01_Architecture.md`，完整保留三者内容。
-
-该文档集包含：
-
-- 当前实现与目标架构；
-- 分层、数据流、线程、所有权、生命周期和背压设计；
-- Profile、Session、配置和主题系统；
-- QRhi 增量渲染与 Glyph/GPU 管线；
-- P0～P9 路线图及每个阶段的独立实施文档。
-
-`docs/` 中原有的设计和 P0～P3 实施记录继续作为历史资料保留；发生冲突时，以本文件、`docs/architecture/` 配套文档和当前源码为准。
-
-2026-10-25 目录边界：内存历史/LZ4、持久录制与离线查询已经分置 `src/history/`、`src/recording/`、`src/historysearch/`；MCP/应用可引用各模块。三构建目标、类型名与持久格式保持，具体录制源端口适配位于 resources 组合边界。见 [本轮目录重构](architecture/History_Module_Layout_2026-10-25.md)。
+本文件为 NovaTerm 的统一架构总览；配套的配置与主题、渲染架构、路线图及 P0～P9 阶段实施文档见 [architecture/README.md](architecture/README.md)。外部 Agent 的 MCP 工具目录、授权与精确字段以 [MCP 现行契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md) 和当前源码为准。
 
 ## 1. 愿景与范围
 
 NovaTerm 是基于 Qt 6、libvterm 和 QRhi 的跨平台 GPU 终端。核心目标是：协议解析与 UI 解耦、不同 Transport 共享同一数据通路、持续高输出下 UI 可响应、增量 GPU 渲染、百万行可控 Scrollback。
 
-本文同时描述三类内容：
+当前架构范围：
 
-- **当前实现**：P0～P5 已完成；P5 已完成 Linux Vulkan/OpenGL、Windows D3D11/D3D12 与 Windows 30 分钟长稳验收，macOS Metal 和真实高刷硬件仍待补充；
-- **近期目标**：P6；
-- **P7**：系统资源查询，SSH 远端资源监控面板与系统信息窗口已作为内置功能落地；
-- **P8**：AI MCP（Model Context Protocol）接口，提供 Session 只读上下文与独立授权的终端操作。
-  [MCP当前接口契约](architecture/stages/P8_AI_MCP_Interface/02_Current_MCP_Contract.md)记录进程内 Streamable HTTP、
-  已连接会话的读取、终端交互、任务和文件传输；会话操作授权包括读取、完整输入、
-  托管提权与清空四项，新就绪连接默认开启，用户可逐项撤销。凭据读取不向 MCP 开放，托管提权适配器尚不可用。
-  另有默认关闭的宽松权限，复用绑定/行版本授权事务，通过会话列表的 `permissions.relaxedPermissions`
-  和共享 `Server.instructions` 表达普通命令的持续授权。`relaxedAdmission=true` 要求在原有终端输入链路
-  复核该权限。Codex 可通过 `PermissionRequest` hook 按客户端策略放行，并在本次会话显示工具记录。
-  首期功能及 Windows 功能验证已完成；跨平台和完整性能验收状态见阶段文档。
-
-P9 的 XMODEM/YMODEM/ZMODEM 独立协议库已落地于 `src/filetransfer/`。
-协议引擎只消费字节、单调时钟和宿主文件结果，输出有界字节与异步文件动作，
-不依赖 Qt、终端解析或 Transport。Linux 验证记录与平台缺口见
-[P9 阶段文档](architecture/stages/P9_File_Transfer_Protocols.md)；
-三个协议先独立验证，再通过 `src/session/transfer/` 的 Qt 门面接入串口。
-主程序链接 `novaterm_serial_transfer`；Session 管理控制器和文件任务的生命周期，
-唯一 InputPump 分流协议字节，InputArbiter 独占出站；UI 只负责手动传输窗口。
+- **P0～P5（已完成核心管线）**：异步解析、有界背压、增量渲染、分块 Scrollback（含可选 LZ4 压缩）与多页 Glyph/QRhi 管线；Linux Vulkan/OpenGL、Windows D3D11/D3D12 与 Windows 30 分钟长稳验收已完成，macOS Metal 与真实高刷硬件仍待补充。
+- **P6（Session 与 Transport）**：LocalShell、SSH、Serial、Telnet 四种 Transport 已落地并采用「1 `TerminalView` 拥有 1 `TerminalSession`」模型；剩余自包含项见 [P6 阶段文档](architecture/stages/P6_Session_and_Transport.md)。
+- **P7（系统资源查询）**：SSH 远端资源监控面板与系统信息窗口已作为内置功能落地。
+- **P8（AI MCP 接口）**：提供进程内 Streamable HTTP、统一 Bearer 令牌与 20 个工具，只操作用户已连接的会话及已有录制。每个新就绪连接默认开启读取、文件传输、完整输入、托管提权选择与清空五项权限，用户可逐项撤销；另有默认关闭的“宽松权限”（通过 `permissions.relaxedPermissions`、`Server.instructions` 与 `relaxedAdmission=true` 配合客户端策略使用）。凭据读取不向 MCP 开放，托管提权适配器当前不可用；Windows 与 Linux 安全本地文件读写后端已实现，macOS 文件后端与 B4 真机验收仍待完成。
+- **P9（串口文件传输协议）**：XMODEM/YMODEM/ZMODEM 独立纯 C++17 协议库落地于 `src/filetransfer/`，经 `src/session/transfer/` 的 Qt 门面（`novaterm_serial_transfer`）接入串口。Session 管理控制器和文件任务生命周期，唯一 InputPump 分流协议字节，InputArbiter 独占出站；UI 提供侧边“串口文件传输”面板（串口标签下替换 SFTP 面板）及完整传输对话框，详见 [P9 阶段文档](architecture/stages/P9_File_Transfer_Protocols.md)。
 
 ## 2. 架构原则
 
@@ -268,8 +225,6 @@ Windows 串口在每次成功打开、线路参数校验后，请求 256 KiB 驱
 或实际值不足时保留连接，经 `ITransport::warningOccurred`、Session 转发到
 视图的黄色非致命警告。该通路不触发文件传输取消，也不被串口重连错误去重
 规则过滤。请求失败但实际容量已足够时仍可核验通过；每次重连重新初始化。
-本机复现、修复验收和 I/O 隔离评估见
-[固定串口行定位记录](architecture/Serial_Fixed_Line_Diagnosis_2026-10-10.md)。
 
 串口配置的 `reconnectSeconds` 为非负整秒数，默认 0 禁用自动重连。串口
 断线或打开失败后，Session 以单次定时器等待该间隔，再走既有 `reconnect()`
@@ -382,9 +337,11 @@ P8 的读取走 `TerminalSession::tryTerminalContext()` 与 Core 的 try-lock �
 不新增执行器。原失败及定向实机复验见[HTML记录](architecture/stages/P8_AI_MCP_Interface/B4_Test_Report.html#s15-fix-detail)。
 
 本机 sudo/su 凭据分开保存；UI 的异步凭据入口由专用工作线程拥有独立系统连接。
-历史 P3 增量：录制接收流、只读原文/搜索、来源无关 Evidence 分别由 `novaterm_history_recording`、`novaterm_history_search`、`novaterm_evidence` 拥有。搜索只依赖异步记录端口和 Qt Core；Evidence 只见来源读取与授权端口，不链接 History/Session/诊断实现。MCP 集成层创建可信身份、装配 P1 准入及来源适配；UI 仅发本机共享/撤回意图。capture grant 不继承 Session grant，读取和搜索固定提交高水位，证据默认期限内存；完整性与页扫描 complete 分开。具体资源上限、原九工具兼容和未验收范围见 [P3 实施记录](https://gitee.com/han-shao-jun/NovaTerm/blob/411ec15c36aa5ac56fddb204761fae830f785947/docs/architecture/stages/P8_AI_MCP_Interface/records/P3_Implementation_and_Verification.md)。
-MCP 协议状态读取只查询引用元数据，不取密。当前可信认证适配器为空，托管提权
-在取密或输入前返回 `ELEVATION_ADAPTER_UNAVAILABLE`；保存密码不开放代填能力。
+内存历史/LZ4（`novaterm_history`）、持久接收流录制（`novaterm_history_recording`）、离线历史读取与搜索（`novaterm_history_search`）与来源无关 `novaterm_evidence` 分别作为独立模块维护，组合边界与资源共享服务位于 `src/resources/`。
+- **内存历史与 LZ4**：`novaterm_core` 单向依赖纯 C++17 `novaterm_history`。`terminal.historyCompression.enabled` 默认 `false`；默认普通块目标 512 KiB、上限 1 MiB，热区保留 2 MiB，每终端 live 预算 1 GiB，进程共享解码缓存 32 MiB（每存储 8 MiB）。读取返回 `PinnedHistoryLine`/`PinnedHistoryChunk`，GUI 滚动仅触发有界 `CacheOnly` 准备与整页预读，不阻塞 Parser/UI。
+- **持久录制与离线查询**：唯一 `SessionInputPump` 在文件传输分流后、Framer 前向 `HistoryService` 提供只读原始字节；录制默认关闭、手动启停。启用统一 MCP 后已有录制可直接读取和搜索，不随终端关闭或 MCP 停用删除。
+- **终端解析批读约束**：`vterm_screen_get_cells()` 是 vendored libvterm 的 NovaTerm 扩展，只允许在 `VTAdapter` 内使用，与 `ScreenBuffer::writableRowSpan()` 配合按行同步。
+- **MCP 准入与文件后端**：终端交互、任务启动及提权请求默认省略 `inputToken`（采用请求到达点内部准入，显式旧令牌仍严格校验）；全 20 工具要求必填显示字段 `1_action`/`2_target`/`3_content`。`FileTransfers` 与 `SerialFileTransfers` 分别复用原 `SftpSession` 与 `SerialFileTransferController`/`TransferFileWorker`，本地安全读写后端已支持 Windows 与 Linux（macOS 未实现）。MCP 协议状态读取只查引用元数据不取密；托管提权适配器当前不可用，返回 `ELEVATION_ADAPTER_UNAVAILABLE`。
 
 SFTP 的阻塞 worker 只持有共享状态、不可变连接参数和受生命周期保护的通知
 邮箱，不捕获 SftpSession。放弃超时线程后，其队列、取消记录及 libssh 租约继续
@@ -430,26 +387,15 @@ Qt HTTP Server 6.8.3 安装头标记 `LicenseRef-Qt-Commercial OR GPL-3.0-only`�
 Windows 上，Ela 的交互缩放同步刷新只用于光栅窗口。启用 RHI 的窗口由 Qt
 调度重绘，可以合并连续尺寸变化引起的绘制请求。
 
-Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell block 缓存的 Render Command，仅上传变化的 GPU Buffer 区间。P5 Renderer 使用完整 cluster GlyphKey、字体 fallback、灰度/彩色多页 Atlas、局部纹理上传、实例化 Quad、material batch 和 GPU 行槽位环；Glyph Atlas 和 GPU 资源只属于 Renderer。
+Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell block 缓存的 Render Command（`RenderCommandRow::backgrounds`/`contents` 恒按 `cellColumn` 升序，由 `mergeRowCommandsIncremental()` 线性合并），仅上传变化的 GPU Buffer 区间；块指纹与整行 identity 由 Core 同一次遍历产出。P5 Renderer 使用完整 cluster GlyphKey、字体 fallback、灰度/彩色多页 Atlas、局部纹理上传、实例化 Quad、material batch 和 GPU 行槽位环；Glyph Atlas 和 GPU 资源只属于 Renderer。
 
 历史显示行布局（`TerminalRenderer::_historyLayout`）**常驻有效**，不再按是否回看丢弃：
 
 - 仅当**列数**变化时发起一次异步全量 reflow（`ReflowEngine`，worker 线程、256 行分批、代际取消）。行数变化不影响折行，不触发重排。
-- scrollback 增长或淘汰走增量维护：头部丢弃已淘汰行的显示行，尾条逻辑行重折（`appendContinuation` 会原地追加、`sb_popline` 会原地截断），其后新行逐条追加。代价 O(新增内容)。
-- 因此滚动条量程始终是真实显示行数，而不是折行前偏小的逻辑行数。
+- scrollback 增长或淘汰走增量维护：头部采用逻辑 head 移动索引（累计 ≥4096 且占存储一半时 compact），尾条逻辑行重折，其后新行逐条追加；宽字符提前软换行填充格在 `VTAdapter` 写入逻辑历史时按 libvterm 内部标记过滤。
+- 整页翻页完成后沿移动方向预读至多一页冷块，缓存就绪通知核对视口映射与历史逻辑版本，匹配时避免重复全屏重绘。
 
-2026-10-31 B4-01：宽字符提前软换行留下的填充格由libvterm内部明确标记，
-随Cell移动/resize保留、写入/擦除清除；VTAdapter写入逻辑历史时过滤标记格。
-显式空格和光标跳格不按空Cell推断删除，历史布局收到的是不含人工填充的逻辑内容。
-布局调度策略不变，未重新运行GPU长稳性能验收。
-
-2026-09-10 增量：`HistoryLayout` 使用逻辑 head，头部淘汰只移动索引；累计
-至少 4096 个且达到存储一半时才 compact。`uploadCommands()` 直接构造实例，
-不再缩放容器后 append/takeLast。Glyph 位图由 `AsyncGlyphRasterizer` 专用线程
-生成，请求/去重上限 512，结果上限 32，每个位图上限 256 KiB；结果与在途位图
-最多约 8.25 MiB（不含字体后端缓存）。字体 generation 取消旧任务，析构停止并
-join。结果通知合并，由 GUI 线程上的 `QRhiWidget` 绘制回调消费位图、重建仍缺字形的行，
-并维护 Atlas 和 QRhi 资源。字形 worker 的异步结果只携带位图，不持有 QRhi 对象。
+Glyph 位图由 `AsyncGlyphRasterizer` 专用线程生成（请求/去重上限 512，结果上限 32，单图上限 256 KiB），只携带位图不持有 QRhi 对象；字体 generation 取消旧任务，析构停止并 join。GUI 线程在 `QRhiWidget` 绘制回调中消费位图并维护 Atlas 与 QRhi 资源。
 
 ### 3.6 Transport
 
@@ -571,13 +517,19 @@ Windows 驱动 RX 初始化与容量核验仍在 I/O 线程的每次打开中执
 | 线程 | 名字 | 位置 |
 | --- | --- | --- |
 | Parser Worker | `nvterm-parser` | `TerminalCore.cpp`（`Runtime::workerMain`） |
+| 内存历史压缩/冷读 Worker | `nvterm-history` | `HistoryCompressionService.cpp` |
 | Search Worker | `nvterm-search` | `SearchEngine.cpp`（`Impl::run`） |
 | Reflow Worker | `nvterm-reflow` | `LineLayout.cpp`（`ReflowEngine::Impl::run`） |
 | Glyph Rasterization Worker | `nvterm-glyph` | `GlyphRasterizer.cpp`（`AsyncGlyphRasterizer::run`） |
-| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain` → `WorkerLoop`：建连/主机密钥/认证/事件循环分阶段，统一 `teardown()` 释放 libssh 资源；持有 `shared_ptr<WorkerState>` 与连接代际，支持标签关闭后独立收尾） |
+| 后台文本复制 Worker | `nvterm-copy` | `TerminalRenderer.cpp` |
+| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain` → `WorkerLoop`：分阶段建连/认证/事件循环，统一 `teardown()`；持有 `shared_ptr<WorkerState>` 与连接代际，支持标签关闭后独立收尾） |
 | 串口 I/O Worker | `nvterm-serial` | `SerialTransport.cpp`（`SerialIoThread::run`） |
+| 串口文件传输 Worker | `nvterm-file` | `TransferFileWorker.cpp` |
 | SFTP 会话 Worker | `nvterm-sftp` | `SftpSession.cpp`（`workerMain`） |
-| ConPTY 生命周期线程 | `nvterm-conpty` | `ConPtySession.cpp`（`start`，运行在 `LocalShellTransport` 建的生命周期线程上） |
+| MCP HTTP I/O Worker | `nvterm-mcp-http` | `HttpMcpServer.cpp` |
+| MCP 提权凭据 Worker | `nvterm-mcp-cred` | `McpAccess.cpp` |
+| MCP 历史搜索 Worker | `nvterm-mcp-srch` | `McpService.cpp` |
+| ConPTY 生命周期线程 | `nvterm-conpty` | `ConPtySession.cpp`（`start`） |
 | ConPTY 读/写/等待/关闭线程 | `conpty-reader` / `conpty-writer` / `conpty-wait` / `conpty-close` | `ConPtySession.cpp` |
 
 `QThread::setObjectName()` 只在 Linux/Unix 上会同步到内核线程名，Qt 文档明确
@@ -623,49 +575,52 @@ Session 状态建议统一为 `Created → Connecting → Running → Paused/Rec
 
 ## 9. 当前目录映射
 
-专项文档位于 docs/architecture/stages/P8_AI_MCP_Interface/；根目录只保留当前架构、契约、缺口、游标设计、使用流程和实施顺序，records/ 仅保存测试与故障证据。旧 mcp/P0～P8 方案已删除，不再作为实施路线。
-
-2026-10-30 按用户要求清理过程性设计与实施计划目录，共15份Markdown文件；它们不参与构建或运行。现行架构、接口契约和分轮验证记录继续保留，原计划可从Git历史查阅。
+P8 MCP 专项文档位于 `docs/architecture/stages/P8_AI_MCP_Interface/`；根目录保留架构、契约、缺口、游标、流程与验收顺序，`records/` 仅保存阶段验证与故障证据。
 
 ```text
 src/
-├── history/            # C++17 codec/共享预算缓存/后台服务；无 Qt
-├── core/                # 不依赖 Qt（原则 3）；CoreTypes.h 提供 isize/u8/u32/u64/ByteView
+├── core/                # CoreTypes.h、ThreadNaming；核心算法不依赖 Qt（门面仍待拆分）
 │   ├── terminal/        # BoundedByteQueue、TerminalCore、VTAdapter、ScreenBuffer、KeyMapper
-│   ├── scrollback/      # ChunkedScrollback、ScrollbackChunk、Snapshot、LineLayout(reflow)
+│   ├── scrollback/      # ChunkedScrollback、ScrollbackChunk、Snapshot、LineLayout、TerminalLog
 │   └── search/          # SearchEngine（异步、generation 取消）
-├── filetransfer/        # P9 独立 X/Y/ZMODEM Codec/Engine，纯 C++17，通过 Session Qt 门面接线
+├── history/             # 纯 C++17 内存历史/LZ4 块编解码、共享预算缓存与后台压缩服务；无 Qt
+├── recording/           # 持久接收流录制、块文件存储、SQLite 索引与保留策略
+├── historysearch/       # 离线历史授权、分页读取、字面搜索与投影；端口注入数据源
+├── evidence/            # 来源无关 Evidence 存储与导入资源
+├── resources/           # 资源共享应用服务与录制源端口适配
+├── filetransfer/        # P9 独立 X/Y/ZMODEM 协议库，纯 C++17，无 Qt
 ├── transport/           # ITransport ← LocalShell / Ssh / Serial / Telnet
-├── session/             # TerminalSession、SessionFactory、InputPump、
-│                        # SessionStore、SftpSession
-│   └── transfer/        # 串口文件门面/单任务文件 worker，Qt 边界
-├── credential/          # CredentialStore（Windows 凭据库 / freedesktop
-│                        # Secret Service / 无密钥环时内存回退）
+├── session/             # TerminalSession、SessionFactory、InputPump、SessionDirectory、SessionStore、SftpSession
+│   ├── automation/      # TerminalEvidenceModel
+│   └── transfer/        # 串口文件传输 Qt 门面与单任务文件 worker
+├── credential/          # CredentialStore（Windows 凭据库 / freedesktop Secret Service / 内存回退）
 ├── profile/             # ProfileStore（当前仅 MemoryProfileStore）
 ├── renderer/
-│   ├── font/            # FontManager（主字体 + fallback，generation 失效）
-│   ├── glyph/           # GlyphAtlas(多页)、GlyphCache、GlyphRasterizer
-│   ├── gpu/             # QRhi 资源与提交
+│   ├── font/            # FontManager（基于 Qt QFontDatabase 的主字体 + fallback，generation 失效）
+│   ├── glyph/           # GlyphAtlas（多页）、GlyphCache、AsyncGlyphRasterizer
+│   ├── gpu/             # RowSlotMap、BufferBudget、MaterialBatcher、RendererCapabilities
 │   └── shaders/         # .vert/.frag，经 qt_add_shaders 编译为 .qsb
 ├── platform/
 │   ├── windows/conpty/  # ConPtyApi、ConPtySession、WinHandle
 │   └── linux/pty/       # PtySession
-├── service/             # Config、Language
-├── history/             # 纯 C++ 内存历史/LZ4、后台预算/冷读；无 Qt/MCP
-├── recording/           # 持久接收流录制、块文件/SQLite/保留策略
-├── historysearch/       # 离线资源授权/读取/搜索/投影；端口注入数据源
-├── resources/           # 共享事务/证据；具体录制源适配供组合根使用
-├── capabilities/        # 目录、准入、类型化领域端口（无 HTTP/UI；Recipe/本机 Agent 原型已退役）
-├── mcp/                 # P8 Streamable HTTP、wire、授权、终端任务与文件传输
-└── ui/                  # app/(MainWindow)、pages/、terminal/(TerminalView)、widgets/
+├── service/             # ConfigManager、LanguageManager、TerminalSchemeStore、ResourcePrefetch、HistoryRecordingBinding
+├── capabilities/        # 能力目录、准入与类型化端口（无 HTTP/UI）
+├── mcp/                 # P8 Streamable HTTP、wire、授权、观察/任务与文件传输
+└── ui/                  # app/、models/、pages/、terminal/、widgets/
 tests/
-├── core/  renderer/  session/  transport/  mcp/  filetransfer/  history/  recording/  historysearch/
-├── history-noqt/       # 不经过根 Qt 配置的完整历史后端验收
-└── benchmarks/
-    ├── history/         # 独立进程 OFF/ON 合成语料及 JSON 矩阵
-    └── serial-stress/   # Windows 手工串口压力验收、驱动队列对照与 WPR/xperf 采样
+├── core/  renderer/  session/  transport/  mcp/  capabilities/  filetransfer/
+├── history/  recording/  historysearch/  resources/  evidence/  ui/
+├── history-noqt/        # 不经过根 Qt 配置的独立纯 C++ 历史后端验证
+└── benchmarks/          # core/、renderer/、history/、repro/、serial-stress/、archive/
 third_party/
-└── lz4-1.10.0/          # LZ4 v1.10.0 完整上游源码；仅 lib/lz4.c 接入私有静态库
+├── ElaWidgetTools/      # FluentUI Qt 控件库
+├── libvterm-0.3.3/      # VT 解析器（含本地扩展与修复）
+├── libssh-0.12.2/       # SSH/SFTP 库
+├── libtelnet/           # Telnet 协议库（保持上游源码）
+├── lz4-1.10.0/          # LZ4 压缩库（保持上游源码）
+├── openssl-3.5.7/       # OpenSSL 源码（Windows 预编译）
+├── conpty-1.25.261109001/ # Windows 随附 ConPTY 运行时
+└── clink.1.9.27.83514e/ # Windows CMD 增强组件
 ```
 
 `src/session/`、`src/profile/`、`src/credential/` 已落地；主题目前由 service 与
@@ -687,7 +642,7 @@ QObject 门面、QtTextMatcher、QtKeyTranslator、metatype 注册）**尚未创
 | 输入端到端延迟 | < 10 ms | 报告 P50/P95/P99 |
 | 普通输出帧率 | 60 FPS | 支持 120/144 Hz 配置 |
 | 默认 Scrollback | 不限制历史行数 | 四种 Transport 共用此默认策略，旧 scrollbackLines 配置已弃用 |
-| 内存 | 有明确预算 | 历史仍按 256 MiB 保守记账预算淘汰最早内容 |
+| 内存 | 有明确预算 | 每终端历史默认按 1 GiB live 预算（`ChunkedScrollback::DefaultMaxBytes`）淘汰最早内容 |
 
 所有性能结果必须注明 OS、CPU、GPU、Qt、编译器、Release 配置、数据集、时长和统计口径。
 
@@ -700,843 +655,3 @@ QObject 门面、QtTextMatcher、QtKeyTranslator、metatype 注册）**尚未创
 - 单字符变化是否避免全屏扫描和全量上传？
 - 配置热更新是否明确影响应用、Profile 或当前 Session？
 - 新功能是否有正确性测试、压力测试和 Release 指标？
-
----
-
-## 附录 A：NovaTerm Architecture Design（原 docs/01_Architecture.md）
-
-> **本附录是 2026-07-12 的早期概念设计，仅供追溯，不是当前依据。**
-> 与上文第 1–11 节或当前源码冲突时，一律以上文和源码为准；其中的类名、目录
-> 结构与阶段规划均可能已过时。
-
-> Version: 1.0
->
-> Author: NovaTerm Project
->
-> Last Update: 2026-07-12
-
----
-
-### 1. Project Vision
-
-NovaTerm 是一款现代 GPU 加速终端，目标定位类似：
-
-- WindTerm
-- Windows Terminal
-- WezTerm
-- Ghostty
-
-设计目标：
-
-- 高性能 GPU 渲染
-- 百万行 Scrollback
-- ANSI/VT100/VT220/xterm 完整兼容
-- 多 Session（SSH、Serial、PTY、Telnet）
-- 支持 SFTP、服务端资源监视等功能
-- 后续支持 AI Assistant
----
-
-### 2. Design Principles
-
-整个项目遵循以下原则：
-
-#### 高内聚
-
-每个模块只负责一种职责。
-
-例如：
-
-- Parser 负责解析 ANSI
-- Renderer 负责 GPU 绘制
-- Session 负责网络通信
-- UI 负责用户交互
-
-彼此互不关心实现细节。
-
----
-
-#### 低耦合
-
-任何模块均可独立替换。
-
-例如：
-
-```
-libvterm
-        ↓
-Contour Parser
-```
-
-Renderer 不需要修改。
-
-例如：
-
-```
-OpenGL
-        ↓
-QRhi
-        ↓
-Vulkan
-```
-
-Terminal Core 不需要修改。
-
----
-
-#### 数据驱动
-
-所有数据最终汇聚到：
-
-```
-ScreenBuffer
-```
-
-Renderer 只读取数据。
-
-Parser 只修改数据。
-
----
-
-### 3. Overall Architecture
-
-```
-                    +--------------------------------------+
-                    |          FluentUI (QML)              |
-                    | MainWindow / Dock / Tabs / Settings  |
-                    +------------------+-------------------+
-                                       |
-                              ITerminalView
-                                       |
-                +----------------------+----------------------+
-                |                                             |
-        QQuickItem (QML)                           QOpenGLWidget
-                |                                             |
-                +----------------------+----------------------+
-                                       |
-                               Terminal Renderer
-                                       |
-              +------------------------+------------------------+
-              |                                                 |
-       Render Scheduler                              Glyph Atlas
-              |                                                 |
-              +------------------------+------------------------+
-                                       |
-                                 ScreenBuffer
-                                       |
-       +-------------+-----------------+----------------+--------------+
-       |             |                                  |              |
- DirtyRegion      Cursor                         Selection      Scrollback
-                                       |
-                                  VT Adapter
-                                       |
-                                   libvterm
-                                       |
-                                  Session Layer
-                                       |
-      +--------------+----------------+---------------+--------------+
-      |              |                |               |
-    Serial          SSH              PTY           Telnet
-```
-
----
-
-### 4. Layer Responsibilities
-
-#### UI Layer
-
-负责：
-
-- 主窗口
-- Dock
-- Tab
-- Theme
-- Settings
-
-不负责：
-
-- ANSI
-- VT100
-- Parser
-- GPU
-
----
-
-#### Terminal View
-
-TerminalView 只是 GPU Renderer 的容器。
-
-可提供两种实现：
-
-- QWidget(QOpenGLWidget)
-- QQuickItem(QML)
-
-两者共享同一个 Renderer。
-
----
-
-#### Renderer
-
-Renderer 负责：
-
-- Draw Glyph
-- Draw Background
-- Draw Cursor
-- Draw Selection
-- Draw Underline
-- Draw Hyperlink
-
-Renderer 永远不知道：
-
-- libvterm
-- ANSI
-- SSH
-
-Renderer 只读取：
-
-```
-ScreenBuffer
-```
-
----
-
-#### Render Scheduler
-
-新增独立模块。
-
-负责：
-
-- Dirty Merge
-- Frame Scheduling
-- FPS 控制
-- Render Trigger
-
-避免：
-
-```
-Parser
-
-↓
-
-立即 Render
-```
-
-正确流程：
-
-```
-Parser
-
-↓
-
-Dirty Queue
-
-↓
-
-Merge
-
-↓
-
-Render Once
-```
-
----
-
-#### Glyph Atlas
-
-统一管理：
-
-- FreeType
-- Glyph Cache
-- Emoji
-- Font Fallback
-- Texture Atlas
-
-Renderer 永远只使用：
-
-```
-Glyph ID
-```
-
-而不是：
-
-```
-FreeType API
-```
-
----
-
-### 5. ScreenBuffer（核心）
-
-ScreenBuffer 是整个 Terminal Core 的中心。
-
-推荐：
-
-```cpp
-struct Cell
-{
-    uint32_t codepoint;
-
-    uint32_t foreground;
-
-    uint32_t background;
-
-    uint16_t attributes;
-
-    uint16_t fontIndex;
-};
-```
-
-每一行：
-
-```cpp
-class Line
-{
-    std::vector<Cell> cells;
-};
-```
-
-整个屏幕：
-
-```cpp
-class ScreenBuffer
-{
-    std::vector<Line> visibleLines;
-    // 每行一位软换行标志：该行是否为上一行的自动换行延续。
-    std::vector<bool> rowContinuation;
-};
-```
-
-活动屏幕除 Cell 矩阵外还持有**每行的软换行状态**。它由 `VTAdapter` 从 libvterm 的 `VTermLineInfo::continuation` 全量同步（`vterm_state_get_lineinfo`），libvterm 是该状态的唯一真源 —— `moverect` 收到的是任意矩形，无法从 Cell 拷贝推断行语义，因此在 `writeInput` / `flushDamage` / `onResize` 这些全量同步边界重读整屏。
-
-没有它，超宽输出被自动换行成的多个屏幕行就没有逻辑行身份，复制选区会在行间插入不存在的换行。
-
-原则：
-
-Parser：
-
-```
-Write
-```
-
-Renderer：
-
-```
-Read
-```
-
-任何时候：
-
-不要：
-
-```
-Renderer 修改 Cell
-```
-
----
-
-### 6. Scrollback
-
-Scrollback 不放在 ScreenBuffer 内。
-
-推荐：
-
-Chunk 化。
-
-例如：
-
-```
-Chunk0
-
-4096 Lines
-```
-
-```
-Chunk1
-
-4096 Lines
-```
-
-```
-Chunk2
-
-4096 Lines
-```
-
-优点：
-
-- 百万行
-- 快速滚动
-- Search 快
-- 内存连续
-
----
-
-### 7. Dirty Region
-
-libvterm：
-
-产生：
-
-```
-Damage Rect
-```
-
-不要：
-
-立即 Render。
-
-正确：
-
-```
-Damage Rect
-
-↓
-
-Dirty Queue
-
-↓
-
-Merge
-
-↓
-
-Renderer
-```
-
-连续多个 Rect：
-
-```
-Rect1
-
-Rect2
-
-Rect3
-```
-
-合并：
-
-```
-Merged Rect
-```
-
-减少 GPU Draw Call。
-
----
-
-### 8. Selection Model
-
-不要：
-
-```
-Cell.selected = true
-```
-
-推荐：
-
-```
-SelectionModel
-```
-
-Renderer：
-
-Overlay。
-
-优势：
-
-- Copy
-- Search
-- Undo
-- Hyperlink
-
-全部互不影响。
-
----
-
-### 9. Search Engine
-
-Search 独立线程。
-
-流程：
-
-```
-Scrollback
-
-↓
-
-Search Thread
-
-↓
-
-Match List
-
-↓
-
-Highlight
-```
-
-不会阻塞 UI。
-
----
-
-### 10. VT Adapter
-
-新增：
-
-```
-VTAdapter
-```
-
-作用：
-
-负责：
-
-```
-libvterm callback
-
-↓
-
-ScreenBuffer
-```
-
-以后：
-
-如果 Parser 更换：
-
-```
-libvterm
-
-↓
-
-Contour Parser
-
-↓
-
-自研 Parser
-```
-
-Renderer：
-
-无需修改。
-
----
-
-### 11. Session Layer
-
-统一接口：
-
-```cpp
-class ISession
-{
-public:
-
-    virtual Read();
-
-    virtual Write();
-
-    virtual Resize();
-
-    virtual Close();
-};
-```
-
-实现：
-
-- SSH
-- Serial
-- PTY
-- Telnet
-
-统一 Transport。
-
----
-
-### 12. Thread Model
-
-推荐四线程：
-
-```
-Transport Thread
-
-↓
-
-Byte Queue
-
-↓
-
-Parser Thread
-
-↓
-
-ScreenBuffer
-
-↓
-
-Dirty Queue
-
-↓
-
-Render Thread
-
-↓
-
-GPU
-
-↓
-
-UI Thread
-```
-
-职责：
-
-Transport：
-
-负责 IO。
-
-Parser：
-
-负责 ANSI。
-
-Render：
-
-负责 GPU。
-
-UI：
-
-负责事件。
-
-互不阻塞。
-
----
-
-### 13. Data Flow
-
-整个 Terminal Pipeline：
-
-```
-Transport
-
-↓
-
-Byte Queue
-
-↓
-
-libvterm
-
-↓
-
-VT Adapter
-
-↓
-
-ScreenBuffer
-
-↓
-
-DirtyRegion
-
-↓
-
-Render Scheduler
-
-↓
-
-Renderer
-
-↓
-
-GPU
-
-↓
-
-TerminalView
-```
-
-核心原则：
-
-Parser：
-
-永远不 Render。
-
-Renderer：
-
-永远不解析 ANSI。
-
-UI：
-
-永远不操作 libvterm。
-
----
-
-### 14. Future Extensions
-
-未来可直接扩展：
-
-- AI Assistant
-- AI MCP 接口
-- Session Recording
-- Replay
-- Macro
-- SFTP
-- File Browser
-- Terminal Split
-- Workspace
-- Cloud Sync
-
-Terminal Core 无需修改。
-
----
-
-### 15. Final Architecture
-
-最终形成：
-
-```
-Transport
-      │
-      ▼
-Parser (libvterm)
-      │
-      ▼
-VT Adapter
-      │
-      ▼
-ScreenBuffer
-      │
-      ▼
-RenderCommand（可选）
-      │
-      ▼
-Renderer
-(OpenGL / QRhi / Vulkan)
-      │
-      ▼
-TerminalView
-(QML / QWidget)
-      │
-      ▼
-Modern UI
-(FluentUI)
-```
-
----
-
-### 16. Core Design Philosophy
-
-NovaTerm 的核心思想：
-
-- Parser 与 Renderer 解耦
-- Renderer 与 UI 解耦
-- UI 与 Session 解耦
-- ScreenBuffer 是唯一的数据中心
-- GPU Renderer 只负责绘制
-- Parser 只负责协议解析
-- 所有模块均可独立替换
-
-最终实现：
-
-**高性能、低耦合、可维护、可扩展的现代 GPU Terminal 架构。**
-
-### P0/P1 性能优化带来的边界约定（2026-09-13）
-
-- **VTAdapter 边界新增按行批量读取**：`vterm_screen_get_cells()` 是 vendored
-  libvterm 的 NovaTerm 扩展，只允许在 `VTAdapter` 实现内使用；`VTermScreenCell`
-  仍不外泄到 core 其他模块（§2 原则 2 不变）。`syncRegion()` 按行读取 + 复用
-  行缓冲，`ScreenBuffer::writableRowSpan()` 是配套的按行写入入口。
-- **Renderer 行命令的排序不变量**：`RenderCommandRow::backgrounds` 与
-  `contents` 恒按 `cellColumn` 升序；增量重建由
-  `NovaTerm::mergeRowCommandsIncremental()` 一次按列线性扫描完成（不再有
-  `stable_sort`），因此新增列级命令时必须保证生成回调也按列升序。
-- **快照携带块指纹**：`RendererSnapshot::visibleRowBlockIdentities` 与整行
-  identity 由 Core 同一次 Cell 遍历产出，Renderer 不再自行扫描 Cell 计算块
-  哈希（`RowBlockDamageTracker` 只消费快照值）。
-- **两处 UI/服务热路径移除常驻轮询定时器**：dock 分隔条高亮由应用级事件过滤器驱动，
-  `HistoryService` 完成投递改为队列事件合并唤醒，这两条链路不再维护常驻定时轮询；
-  需要"持续跟踪"的拖动场景用单次定时器续订。
-
-实现细节、逐项证据与未达标项见 [P5 阶段文档](architecture/stages/P5_Glyph_and_GPU_Pipeline.md) 的「P0/P1 性能优化实施记录」。
-
-## LZ4 历史压缩增量（2026-10-19）
-
-统一适用于 Serial、SSH、Telnet、LocalShell，保持 Transport 字节边界不变。
-`novaterm_core` 单向依赖纯 C++17 `novaterm_history`；后者包含生产 ChunkedScrollback、
-ScrollbackSnapshot/Chunk、codec、HistoryReadContext 和 HistoryCompressionService，
-PRIVATE 链 LZ4，仅实现文件包含 `lz4.h`。纯 `TerminalData.h`/`ScrollbackData.h`
-承载同一套数据声明，旧 Types 入口只补 Qt 元类型，未扩展为 coreqt 重构。
-
-所有权与数据流：Application 创建一个共享历史服务，经 MainWindow、TerminalPage、
-TerminalView 明确注入 Core；SessionFactory 也接受显式 `SessionHistoryConfig`。
-Parser 单写活动块和 live 索引；封存块不可变。worker 不接触 QObject 或存储容器，
-携带 source identity/epoch 的结果通过有界完成队列交还 Parser，使用现有 ByteQueue
-唤醒链，不轮询。clear/策略变更失效旧任务，close 线性撤销 wake；应用退出先销毁
-Core，再 stop/join 共享 worker，只收束当前普通块，不排空历史。
-
-读取返回 `PinnedHistoryLine`（顺序/块读取返回 `PinnedHistoryChunk`），cache 淘汰只解除 cache 引用。活动行复制并申请同一
-共享额度；首尾 ID、contains、rowForLineId 和 tail 定位只读索引。
-Search/Reflow 用顺序 cursor，读最近一个块，不污染共享 LRU；GUI 冷视口只查缓存，
-未命中返回 Pending/Busy/Error，保留上一份画面，完成后唤醒重绘。复制在后台消费
-不可变快照。MCP 在模型锁内先采集屏幕，历史缓存未命中时由共享 worker 在锁外解码。
-历史未就绪且允许返回屏幕时，先交付已采集屏幕及历史状态，历史摘要水位保持原位。
-尚无可用屏幕或请求只读摘要时，RPC 有界异步重试采样。
-Parser `sb_popline` 的同步冷读使用预留槽，完全不等后台队列或 cache 额度。
-
-默认普通块目标 512 KiB，最大 1 MiB，至少 1024 行条件也封块；活动块和最近
-2 MiB 保持热区（2026-10-21 三轮 GUI 调参；原初值为 4 MiB）。超长逻辑行不拆
-LineId，保持独立 Raw，预算不足按最旧优先淘汰。选型与默认调度复验见
-[三轮调参报告](../tests/benchmarks/archive/lz4/history-gui-tuning-linux-2026-10-21/README.md)。
-Live 块 charge 含容量和元数据，压缩必须节省至少 12.5% 和 4 KiB 才采用。
-遗留快照/任务持有的替换/淘汰块用分配 token 跟踪到真实生命周期结束，不提前减账；
-部分淘汰仍计整个不可变 payload。统计另列 cache/pin 和临时工作区，pin 是 cache
-子集，不能再相加。token 只改变诊断计数，历史内容及已发布索引始终不可变。
-
-进程共享限额：等待/在途/完成共最多 32 项，源块合计 16 MiB；每存储最多 2 个
-压缩任务及额外一个冷读槽。单 worker 同级按存储轮转、冷视口优先。完成 payload
-合计最多 1 MiB，包含于 4 MiB worker 峰值工作区。共享解码额度 32 MiB/进程、
-8 MiB/存储，已 pin 以及序列化临时空间也保守计入，满即 Busy，不旁路分配。
-工作区共 64 MiB，含每获准 Core 的 3 MiB Parser 槽，故默认最多 20 个 Core
-获准创建压缩历史；申请失败保留 Raw 并提示，不能把降级会话列为 ON 成绩。
-
-`terminal.historyCompression.enabled` 默认 false，切换不清历史、不重置 ID、不重连。
-关闭后不继续压缩，但保留旧块读取和必要资源，直到遗留块释放。
-
-GUI 性能观测复用 Renderer 的值类型统计，不增加采样线程或历史 owner。
-`completedViewportRevision/completedScrollOffset/completedHistoryAnchor` 只在当前
-映射已完整重建并实际完成绘制、且历史与字形均就绪时更新；锚点取自本次完整重建
-实际采用的不可变 RendererSnapshot，而非可能已经淘汰的请求锚点。同一映射发生
-淘汰回退时需要完整重建，后续稀疏字形帧也必须与该内容锚点匹配。等待冷数据或旧增量帧
-先于完整重绘执行时保留旧完成标记。`historyPendingFrames` 单列等待帧，不能把
-重复提交旧画面等同于正确历史内容更新。手工 GUI 基准使用 `frameSubmitted`
-关联请求与完成视口；合成器/显示器呈现仍在该测量边界之外。
-所有活动终端的 live/retained 诊断及跨 Core 生命周期 payload charge 由共享服务汇总；
-UI 显示节省、淘汰和错误，并在 Windows/Linux 可用物理内存低于 512 MiB 时提示。
-每终端仍有自己的 1 GiB live budget，未加入全进程 live 公平淘汰；RSS 另测。
-
-GUI 滚动目标变更时，每事件轮次最多投递一次 CacheOnly 准备，执行时读取最新目标。
-准备沿用列宽匹配的 HistoryLayout，以可见首尾 LineId 在模型锁内二分定位现有封存块，
-最多检查可见行数个块，仅对 encoded 块执行 CacheOnly；不构造完整历史快照、不封存
-活动尾块，也不按输入事件重新折行。查询为 O(log(历史块数) + 可见行数)，没有额外
-长期快照或缓存。整页移动后，当前页内容和字形完成绘制时，渲染器沿移动方向
-用同一接口预读至多一页。已完成视口收到缓存就绪通知时，核对视口映射与历史
-逻辑版本；两者均匹配可省去一次整屏重绘。当前页仍待数据时保留通知唤醒。
-正常 render 遇首个 Pending 时，也在剩余可见行数限定的候选
-范围内请求后续块，避免跨块逐帧发现；
-仍返回 Pending、保留旧画面，原队列/缓存/临时额度及完成标记判据不变。未开始的
-GUI 准备采用最新目标，已提交 worker 的过期单块任务仍可执行至结束；布局未就绪、
-改宽或淘汰时沿用原绘制兜底。复测见
-[2026-10-21 GUI 报告](../tests/benchmarks/archive/lz4/history-gui-linux-2026-10-21/README.md)，
-最新审查修复与复验见[审查修复报告](../tests/benchmarks/archive/lz4/history-gui-review-fixes-linux-2026-10-21/README.md)。
-
-独立入口实际编译/链接/运行上述完整生产后端，没有 Qt 搜索路径或 Qt 事件循环。
-Qt 门面仍依赖 Qt，不能据此宣称整个 core 去 Qt。性能发布门槛未完成，具体 RED/
-GREEN、Release JSON、未测指标和长稳/跨平台缺口见 LZ4 实施计划增量记录。
-
-### 2026-10-22：mcp/P2 接收流录制
-
-`novaterm_history_recording` 为独立 Qt Core/Sql 目标，与上述纯 C++ scrollback 库分离。
-唯一 InputPump 在文件传输分流后、Framer 前发只读原始字节信号；重投/remainder 不触发录制。
-TerminalSession 只报告连接/环境边界，不依赖 History 类型；Application 组合根接入 HistoryService。
-录制 owner 管理有界队列、后台 chunk/manifest/SQLite、异常尾部、容量、租约和清理；worker 不持 Session/UI 指针。
-UI 只发本机意图，默认关闭，不自动共享或增加 MCP 历史工具。
-
-manifest 与逐记录校验共同限定已提交前缀；正常 seal 与已知 gap 分开，异常/未封口保持 unknown_tail，
-不把未知丢失数量填零。Windows 已跑专项及影响范围回归，跨平台、断电与真实终端性能门槛未关闭。
-具体契约、默认容量依据和结果见 [P2 实施与验证](https://gitee.com/han-shao-jun/NovaTerm/blob/411ec15c36aa5ac56fddb204761fae830f785947/docs/architecture/stages/P8_AI_MCP_Interface/records/P2_Implementation_and_Verification.md)。

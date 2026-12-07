@@ -292,8 +292,8 @@ main()
 | 文件 | 改动 | Windows | Linux |
 |------|------|---------|-------|
 | `src/main.cpp` | ★ Cloak 策略 | `DWMWA_CLOAK` + `RedrawWindow` | 待实现 (XMapWindow / Wayland buffer defer) |
-| `src/app/Application.cpp` | init顺序 + QPalette + WA_NoSystemBackground | ✅ 完成 | ✅ 直接可用 |
-| `src/pages/SettingsPage.cpp` | WM_ERASEBKGND 拦截 + 运行时跟随 | ✅ 完成 | 待实现 + KDE 检测待补充 |
+| `src/ui/app/Application.cpp` | init顺序 + QPalette + WA_NoSystemBackground | ✅ 完成 | ✅ 直接可用 |
+| `src/ui/pages/SettingsPage.cpp` | WM_ERASEBKGND 拦截 + 运行时跟随 | ✅ 完成 | 待实现 + KDE 检测待补充 |
 
 ---
 

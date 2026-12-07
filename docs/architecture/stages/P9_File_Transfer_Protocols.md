@@ -1,16 +1,8 @@
 # P9：XMODEM / YMODEM / ZMODEM 文件传输协议
 
-2026-10-28：现有串口worker新增可选ZMODEM单源工厂，源只在worker内打开/读取/销毁；原手动QFile路径和纯协议保持。与MCP安全Reader的固定句柄随机读已补独立替身集成，仍无UART MCP授权/工具或本轮真机成绩，见[安全源记录](P8_AI_MCP_Interface/records/B3b_Uart_File_Source_2026-10-28.md)。
+**状态：纯 C++ 协议库、串口 Session 接线、侧边“串口文件传输”面板、完整传输窗口及 MCP UART/ZMODEM 发送工具均已接入；Linux 与 Windows 软件测试通过，macOS 与真实 UART 文件传输验收待补**
 
-本轮Windows完整串口目标181/181通过（92.128秒），其中历史取消发布竞争用例的原断言通过；六项纯协议6/6。下方2026-10-07状态和旧失败是当时记录，不作为本轮结论。
-
-**状态：协议库及串口 Session/手动传输窗口已接入；Linux 纯协议、门面、UI 与真实 QSerialPort/raw PTY 通路测试通过；Windows 取消发布竞争用例有已知失败，macOS 与真实 UART 文件传输验收待补（2026-10-07 收尾复核）**
-
-> **范围说明**：本阶段先独立实现 XMODEM、YMODEM、ZMODEM 的双向文件传输。
-> 2026-10-04 的首期独立协议实现记录保留在下文；随后已接入 Session、
-> 串口通道与 Ela 手动传输窗口。当前接线事实以文末“串口终端接线”一节
-> 和源码为准，自动探测握手与自动注入设备命令不在当前范围内。
-> 初稿：2026-10-03；文档格式与阶段索引同步：2026-10-04。
+> **范围说明**：纯协议库位于 `src/filetransfer/`，不依赖 Qt 或 Transport；串口接线经 `src/session/transfer/` 的 Qt 门面（`novaterm_serial_transfer`）完成，UI 提供侧边 `SerialTransferPanel`（串口标签下替换 SFTP 面板）及完整 `SerialFileTransferDialog`。MCP 的 UART/ZMODEM 发送工具复用同一 `SerialFileTransferController` 与 `TransferFileWorker` 安全源工厂（见 [MCP 现行契约](P8_AI_MCP_Interface/02_Current_MCP_Contract.md)）。自动探测握手与自动注入设备命令不在范围内。
 
 ## 目标
 
@@ -32,12 +24,13 @@
 
 本阶段遵守 C++17、CMake ≥ 3.20、中文 Doxygen/注释、RAII、有界缓存和取消语义。
 
-建议新增 `src/filetransfer/`，独立于终端核心和 Session 层：
+`src/filetransfer/` 独立于终端核心和 Session 层：
 
 | 文件 | 职责 |
 | --- | --- |
 | `TransferTypes.h` | 协议、方向、配置、错误、文件元信息、进度、操作标识 |
 | `ITransferEngine.h` | 三个协议共用的非阻塞事件接口 |
+| `EngineSupport.h/.cpp` | 协议引擎共用辅助（文件名校验、有界队列与超时辅助） |
 | `Checksum.h/.cpp` | 8 位 checksum、CRC16/XMODEM、ZMODEM CRC16/CRC32 |
 | `XyPacketCodec.h/.cpp` | SOH/STX 数据包、包号反码、校验及跨分片解析 |
 | `XmodemEngine.h/.cpp` | XMODEM 单文件收发、握手、重传、结束、取消 |

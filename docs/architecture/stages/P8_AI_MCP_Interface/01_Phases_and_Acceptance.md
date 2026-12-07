@@ -2,7 +2,7 @@
 
 更新：2026-10-31。当前二十工具，统一授权并使用直接文件路径；Windows/Linux安全本地读写后端已实现，macOS未实现。B4设备、客户端与性能仍待验收。以下分阶段复选项保存当时的历史范围与结果，旧工具、授权流程和平台状态不作为当前操作指南。
 
-精确行为见[契约](02_Current_MCP_Contract.md)，本轮进度见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)，历史成绩见[验收档案](records/README.md)。B0～B4是闭环工作编号，顶层P0～P9不变。
+精确行为见 [契约](02_Current_MCP_Contract.md)，工程验证见 [验收档案](records/README.md)。B0～B4 是闭环工作编号，顶层 P0～P9 不变。
 
 ## 1. 收口目标
 
@@ -46,7 +46,7 @@
 - [x] 本机菜单和 MCP 清空走一致边界；独立录制/历史共享不随实时清空删除。
 - [x] 覆盖队列满、清空与输入并发、撤权、断连、客户端丢响应后的精确重试，以及清空前后 UTF-8 文本。
 
-退出：只读用户不能清空；成功表示 Parser 已生效；票据有效期内精确重试复用原结果，原票据过期后拒绝；旧游标失败明确。本轮替身/应用/Core 验证与剩余真机范围见 [B2 记录](records/B2_Implementation_2026-10-25.md)，不据此关闭 B4。
+退出：只读用户不能清空；成功表示 Parser 已生效；票据有效期内精确重试复用原结果，原票据过期后拒绝；旧游标失败明确。软件验证与真机验收分开，不据此关闭 B4。
 
 ## 5. B3：SSH/UART 交互与恢复
 
@@ -54,7 +54,7 @@
 
 2026-10-27：以下基础项已补源码与替身回归；硬件、真实客户端、性能仍未验收，未据此关闭整个B3/B4。新增Ctrl+C恢复、SSH/UART行尾/按键矩阵、可信reset停止失效；既有授权/代际/输入断言保持。G16/G17移交B3b。
 
-- [x] 复用已有Controller/Arbiter/CommandRuntime，核验Linux集成Shell、配置设备prompt、登录提示、无提示符和TUI的源码/替身路径；真实目标环境待B4。
+- [x] 复用已有 `SessionTerminalController`/`SessionInputArbiter`/`TerminalInteraction`，核验 Linux 集成 Shell、配置设备 prompt、登录提示、无提示符和 TUI 的源码/替身路径；真实目标环境待 B4。
 - [x] text/key/line_ending与command就绪规则、CR/LF/CRLF、Ctrl+C、Tab、方向键在SSH/UART替身验证。
 - [x] 静默长任务与完成证据分离，既有串口静默兼容结果字段保留，新任务不伪造退出码；真实迟发设备错误待B4。
 - [x] 超过单次30秒的任务通过索引查询/有界等待延续；取消读取、取消命令和释放控制分别处理。
@@ -77,30 +77,16 @@
 
 退出：老 PASS 不触发新轮次；大日志等待不阻塞界面；长任务查询不再次执行；UART 无可靠证据时不报告成功。
 
-### B3b：文件传输和保存目标连接
+### B3b：文件传输（原保存目标连接四工具已退役）
 
-当前二十工具（0.2.103 起退役保存目标/文件资源/串口发送授权目录），SFTP上传/下载、UART发送已有各自阶段软件证据；显式覆盖本阶段Windows软件回归已完成，B4仍待用户验收，见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)。本轮Windows软件与B4用户验收分开，Linux Reader/Writer已实现，macOS文件后端未实现；各轮本机/UART只读与交互补测见[实机测试结果总账](B4_Test_Report.html#cases)，宽字符日志代码已修复并通过Core原样本回放，用户实例复测待重启。
+当前 20 工具采用直接路径与首次上传确认记忆（原保存目标四工具、独立文件资源目录与串口发送授权目录均已退役）。Windows 与 Linux 安全本地 Reader/Writer 已实现并通过软件回归（见 [工程验证记录](records/MCP_Engineering_Verification_2026-10-31.md#linux-writer-detail)）；macOS 后端未实现，B4 实机验收见 [B4 测试工作台](B4_Test_Report.html#cases)。
 
-依赖 B0 及现有 SSH/SFTP/Profile/Session 创建边界；不阻塞 B1/B3a 首批交付。对应 G16/G17。
+- [x] SFTP 单文件上传/下载、查询与取消：复用原 `SftpSession` 队列与 worker，支持可选 `overwrite`（默认 `false`），不自动执行上传文件。
+- [x] UART/ZMODEM 单文件发送、查询与取消：复用原 `SerialFileTransferController`/`TransferFileWorker`/唯一输入泵，调用方独立准备接收端，同主体空闲输入控制自动衔接，按文件大小/波特率计算有限总期限。
+- [x] Windows 与 Linux 安全本地 Reader/Writer（固定句柄、分块校验、原子发布）软件回归已通过。
+- [ ] macOS 安全本地 Reader/Writer 未实现；Linux 真实设备下载与全部 B4 真机文件用例待验收。
 
-- [x] 第一子批提供本次运行有效、绑定客户端/配置版本的本机显式共享目录 `novaterm_list_targets`；只读、不连接、不授予终端权限。范围与实际验证见 [目录记录](records/B3b_Target_Directory_2026-10-27.md)，不代表下列连接/传输项完成。
-
-- [x] 受限SFTP单文件上传、查询/取消；使用本地读授权资源与原SSH绑定的远端写授权，默认不覆盖，不执行上传文件。
-- [x] SFTP下载完成0.2.96阶段软件验证：独立local.write+remote.read，复用原队列/worker和查询/取消，安全Writer默认不覆盖发布；原始成绩与限制见[下载记录](records/B3b_Sftp_Download_2026-10-28.md)。
-- [x] 本轮Windows显式覆盖与软件收尾：两输入可选overwrite、默认false，目标快照/最终复核、初始不存在不升级覆盖、非CAS信任前提与取消/未知结果；Windows软件验证已完成。
-- [x] Linux安全本地Reader/Writer已实现并有软件回归；Writer原始RED/GREEN与边界见[工程验证记录](records/MCP_Engineering_Verification_2026-10-31.md#linux-writer-detail)。
-- [ ] macOS安全本地Reader/Writer仍未实现；Linux真实设备下载/文件系统组合仍待验收。
-- [x] UART/ZMODEM单文件上传/查询/取消已完成该阶段软件验证，历史证据见[UART发送记录](records/B3b_Uart_Send_2026-10-28.md)：复用原Controller/worker/输入泵，独立本地read+UART授权，外部接收准备与lease显式release，原ID取消，文件/协议事实和按大小/波特率的有限期限。
-- [x] UART独立发送授权与只读发现：绑定当前真实I/O代际/配置，终端和SSH目录权限不推导，旧窗口/撤权/重连回收，见[授权记录](records/B3b_Uart_Authorization_2026-10-28.md)；发现不表示接收就绪。
-- [x] UART安全文件源前置：固定句柄随机读、worker内单源工厂及真实ZMODEM替身集成，见[前置记录](records/B3b_Uart_File_Source_2026-10-28.md)；当前发送工具复用此边界。
-- [x] 独立本地/远端读写授权与只读资源目录，见[文件资源记录](records/B3b_File_Resources_2026-10-27.md)；目录本身不读取内容或执行传输。
-- [x] 本轮上传路径/链接/授权换代与不覆盖发布边界回归；分别报告字节、发布及未做内容hash验证，未知结果不自动重放，临时文件只按本次归属清理。SFTPv3同账号恶意路径替换等限制见记录，实机项仍未执行。
-- [x] 保存目标目录、独立打开授权、幂等打开/复用和连接查询；通过现有可见TerminalView创建，不修改连接参数或认证，不新增Session owner。
-- [x] 关闭入口：人工接管、执行/传输忙碌与归属联合核验，复用的人类会话不能关闭。详见[安全关闭记录](records/B3b_Target_Close_2026-10-27.md)。
-- [x] 新连接共享规则由用户预先选择，默认关闭；原创建连接首次就绪后一次绑定读取/完整输入/清空，复用、重试及重连不恢复授权。相同操作重试不多开标签，旧配置版本拒绝，见[预授权记录](records/B3b_New_Session_Sharing_2026-10-27.md)。
-- [x] 复用的人类会话不能作为任务清理关闭；人工接管、忙碌传输/执行、认证待处理和串口占用明确返回。源码/替身验证不代替B4。
-
-退出：单文件交付不执行部署命令；目标连接不越过保存目标/权限边界；文件与连接副作用均有可查询结果和幂等证明。
+退出：单文件交付不执行部署命令；文件副作用均有可查询结果和幂等证明。
 
 ## 6. B4：真实 BSP 闭环与性能
 
@@ -119,7 +105,6 @@
 | 条件等待 | 上轮同名标志不误触发；当前屏幕未换行提示可匹配；清空/淘汰/超时均不伪装成功 |
 | 长任务 | 超过单次等待上限仍可查询；SSH/UART 证据差异明确；重复启动和人工接管后的停止不误写 |
 | 文件交付 | 分别测试SFTP上传/下载及UART/ZMODEM发送；UART先独立准备接收端并release lease，核对ZSKIP/文件确认/协议结束，远端发布与hash另验。下载核对双向授权、本地发布、短读/增长/目标竞争，显式覆盖另核对默认值、原目标变化/竞争与未知结果，不自动烧录 |
-| 保存目标连接 | 受限目标打开/复用/查询/关闭；不重复开标签、不关闭人类会话，认证和串口占用能退出等待 |
 | 持续输出 | 负载、波特率、驱动 RX 队列、缓存配置和消费者速度可复现；区分驱动丢帧/缓存淘汰/投影裁剪 |
 | 交互时延 | 单列观察延迟、快照年龄和输入提交延迟；U-Boot 短倒计时没有实测就不承诺 |
 
@@ -133,20 +118,18 @@
 
 | 测试/夹具 | 当前处理 |
 | --- | --- |
-| contracts/wire/HTTP/endpoint、授权、ReadUseCases、ObservationState、CommandRuntime、McpTests | 保留：现有对外契约和终端闭环回归；B0～B3 定向扩充 |
+| contracts/wire/HTTP/endpoint、授权、ReadUseCases、ObservationState、TerminalTasks、McpTests | 保留：现有对外契约和终端闭环回归；B0～B3 定向扩充 |
 | Core 清空字节屏障、Session 输入仲裁、SSH 传输、Serial 相关用例 | 保留：生产功能仍在；不因删方案丢掉回归 |
 | history/recording/historysearch/resources/evidence | 保留：覆盖现有独立功能及复用应用边界 |
 | capabilities/CapabilityRuntimeTests | 保留：直接以 `CapabilityDispatcher` 覆盖通用准入、绑定、撤权、取消、断连和入口关闭 |
 | capabilities/EntryParityTests | 已随 `TypedCapabilityPort` / `McpCapabilityAdapter` / `capabilities/terminal` 端口层退役；终端输入与观察准入并入 `TerminalInteraction`，重放与判重由 McpTests、ObservationStateTests 覆盖；获取控制权后撤权的预留回滚与提交后撤权的 ID 保留由 TerminalTaskTests::authorizationRevokedDuringInputAdmissionRollsBackOrRetainsId 端到端覆盖 |
-| capabilities/DiagnosticTaskTests、EnvironmentRoutingTests 及 McpTests 的两条 Recipe 用例 | 已随无生产消费者的 P1 Recipe/环境链退役；两个专属测试目标的源码、注册和依赖已删除，CommandRuntime/Controller 的现行安全回归保留 |
-| tests/diagnostics 三目标及 McpTests 的 P4 扩展断言 | 已随未发布 P4 实现退役，专属测试、注册、依赖及新增夹具同步清理；已发布十二工具的契约与行为回归保留 |
+| capabilities/DiagnosticTaskTests、EnvironmentRoutingTests 及 McpTests 的两条 Recipe 用例 | 已随无生产消费者的 P1 Recipe/环境链退役；两个专属测试目标的源码、注册和依赖已删除，`SessionTerminalController`/`TerminalTasks` 的现行安全回归保留 |
+| tests/diagnostics 三目标及 McpTests 的 P4 扩展断言 | 已随未发布 P4 实现退役，专属测试、注册、依赖及新增夹具同步清理；现行二十工具的契约与行为回归保留 |
 | 内置 Agent/聊天/多后端 FakeDriver 的拟议测试 | 未发现实际注册/源文件，旧计划中的拟议目标随文档删除，不创建 |
 | MCP Python 互操作/性能/退出/SSH 检查和 serial-stress 夹具 | 保留：仍对应 HTTP/终端验收；手工目标不自动运行真实设备 |
 | B3a/B3b 后续测试 | 优先在现有 owner 专项中补断言；只有新增独立用例边界才建目标，不迁 Netcatty 整套脚本/Agent 测试 |
 
-B0/B1 已按生产消费者完成上述测试迁移与退役，具体依据见 [实施记录第 2 节](records/B0_B1_Implementation_2026-10-25.md#2-盘点分类及清理)。后续确认无生产消费者的遗留测试可删除，须同步注册、依赖与引用；不以目录清爽或测试失败为理由移除现存功能的保护。
-
-按 AGENTS.md 改哪测哪：先契约/业务/观察专项，跨 MCP 接线才选 -L mcp；Core、Session、SSH 和文件传输仅在改动命中时补测。B0/B1 已执行构建、专项及全套回归，各轮成绩、失败与未验收范围见 [实施记录第 8 节及提交前收口](records/B0_B1_Implementation_2026-10-25.md#8-本轮可复现命令与产物)，不将不同轮次合并为一次成绩。后续仅修改文档时无需构建或运行全套；Windows QTest 输出和 Qt 路径要求仍按项目说明执行。
+按 AGENTS.md 改哪测哪：先契约/业务/观察专项，跨 MCP 接线才选 `-L mcp`；Core、Session、SSH 和文件传输仅在改动命中时补测。后续仅修改文档时无需构建或运行全套；不以历史轮次合并充当当前版本通过结论。
 
 ## 8. 完成定义
 

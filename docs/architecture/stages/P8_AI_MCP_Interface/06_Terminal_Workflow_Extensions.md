@@ -2,7 +2,7 @@
 
 更新：2026-10-31。当前二十工具；统一令牌和授权，MCP仅列出已连接会话。文件使用直接路径，首次上传确认并可记忆；下载直接执行。Windows和Linux安全本地文件读取与写入后端已实现，macOS后端未实现。UART接收端由调用方准备，同主体空闲输入控制可自动衔接。B4尚未整体完成。
 
-现行字段见[02](02_Current_MCP_Contract.md)，阶段进度见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)，历史子批见[验收档案](records/README.md)。
+现行字段见 [02](02_Current_MCP_Contract.md)，工程验证见 [验收档案](records/README.md)。
 
 ## 1. 最小交付范围
 
@@ -46,7 +46,7 @@
 
 taskId 绑定可信客户端与目标，不等于 RPC ID、日志游标或 PID。启动精确重试返回同一任务；同 ID 不同参数拒绝。查询不得延长输入权限或自动抢回人工控制，停止不得影响别的客户端或新执行。
 
-CommandRuntime/Session Controller 继续拥有执行事实；新增异步任务索引只保存关联和有界结果，不复制超时、取消、输入、完成解析状态机。输出引用现有缓存，清空/淘汰后任务仍可返回执行事实和日志缺口；不能为任务无限保留旧块。
+`TerminalTasks` 与 `SessionTerminalController` 拥有执行事实；异步任务索引只保存关联和有界结果，不复制超时、取消、输入、完成解析状态机。输出引用现有缓存，清空/淘汰后任务仍可返回执行事实和日志缺口；不能为任务无限保留旧块。
 
 状态至少区分受理、运行、停止请求和终态；completed、exitCode、terminationConfirmed、evidenceKind 分别解释。UART 静默等待结束没有可靠完成证据时保留未验证/未知，不能合成为 exitCode=0。超出执行期限按现有取消与未知保护收口。
 
@@ -65,7 +65,7 @@ CommandRuntime/Session Controller 继续拥有执行事实；新增异步任务�
 
 ### SFTP上传
 
-`novaterm_upload_file/query_transfer/cancel_transfer`复用终端面板原SftpSession、队列与worker，使用直接路径与上传确认。当前仅普通文件、默认不覆盖；安全源在worker内使用固定句柄，远端使用随机临时文件与hardlink扩展原子创建新目标。取消只清理本次拥有的临时文件，保留已开始发布的成功/未知事实。具体路径安全、SFTPv3限制与预算见[契约](02_Current_MCP_Contract.md)和[上传记录](records/B3b_Sftp_Upload_2026-10-27.md)。
+`novaterm_upload_file/query_transfer/cancel_transfer`复用终端面板原SftpSession、队列与worker，使用直接路径与上传确认。当前仅普通文件、默认不覆盖；安全源在worker内使用固定句柄，远端使用随机临时文件与hardlink扩展原子创建新目标。取消只清理本次拥有的临时文件，保留已开始发布的成功/未知事实。具体路径安全、SFTPv3 限制与预算见 [契约](02_Current_MCP_Contract.md)。
 
 ### SFTP下载
 
@@ -77,7 +77,7 @@ CommandRuntime/Session Controller 继续拥有执行事实；新增异步任务�
 
 安全LocalFileWriter负责本地专属临时文件、分块append与按意图发布，默认不覆盖；Windows和Linux后端已实现，macOS后端未实现。64 MiB/64 KiB、总120秒、15秒无进展、2秒发布准入等待沿用SFTP预算，阻塞网络I/O在取消或期限到达时通过中断独立SFTP连接收口；原终端连接独立，本地文件系统调用若自身阻塞仍无硬退出保证。published/publication/temporary对下载只描述本地目标和本次临时文件，取消不删除远端或已发布本地目标；contentVerified=false。
 
-下载阶段软件验证与限制见[下载记录](records/B3b_Sftp_Download_2026-10-28.md)，不作为本覆盖阶段重测成绩。
+SFTP 下载软件验证及边界见 [验收档案](records/README.md)。
 
 ### 显式覆盖与Windows范围
 
@@ -87,7 +87,7 @@ SFTP上传/下载overwrite省略和false等价，true才允许替换原已存在
 
 查询失败、拒绝访问或网络错误不等同不存在。新目标沿用临时文件属性，远端仍0600，不自动复制原ACL/执行位。撤权先赢则不发布，发布开始后保留真实成功/unknown结果；取消只清本次temp、不删除目标。成功rename消费temp，远端临时路径消失不证明发布成功，lost ack保持unknown。
 
-本覆盖阶段Windows软件验证已完成，见[覆盖记录](records/B3b_File_Overwrite_2026-10-28.md)。Linux安全本地读写后端已实现，macOS后端未实现，B4由用户实测。托管提权保留unavailable，不作为本轮闭环前置，P8不能在B4前标整体完成。
+Windows 与 Linux 安全本地读写后端均已通过软件回归，macOS 后端未实现，B4 仍待用户实测。托管提权保留 unavailable，不作为当前闭环前置，P8 不能在 B4 前标整体完成。
 
 ### UART/ZMODEM发送
 
@@ -95,17 +95,17 @@ SFTP上传/下载overwrite省略和false等价，true才允许替换原已存在
 
 发送提供sessionId、epoch、localPath和operationId，remoteName可选；首次上传需确认。调用方独立准备接收端；同主体空闲输入控制可自动衔接，未提交输入或其他主体控制时返回忙碌。上传不自动发送rz、不抢占人工传输。remoteName是单个协议文件名，远端目录和覆盖行为由接收端决定，上传工具不代为选择。
 
-Windows安全源最多64 MiB、64 KiB分块；总期限从首次受理计时，按真实size和baud计算 `max(120000,60000+ceil(size*32000/baud))` 毫秒，硬预算3600000毫秒。超预算在首个协议字节前拒绝。准备、响应/无进展、取消排空各自有有限期限；精确重试返回原transferId且不延长期限，取消只对原Controller操作生效，不转向重连或后来人工任务。
+Windows/Linux 安全源最多 64 MiB、64 KiB 分块；总期限从首次受理计时，按真实 size 和 baud 计算 `max(120000,60000+ceil(size*32000/baud))` 毫秒，硬预算 3600000 毫秒。超预算在首个协议字节前拒绝。准备、响应/无进展、取消排空各自有有限期限；精确重试返回原 transferId 且不延长期限，取消只对原 Controller 操作生效，不转向重连或后来人工任务。
 
 protocolCompleted表示协议会话完整结束；fileConfirmed仅当completedFiles=1，空文件也要文件级确认。ZSKIP可完成协议但未确认文件，状态为skipped；最后握手失败时保留已经取得的fileConfirmed/confirmedBytes。remotePublication固定unknown、contentVerified固定false，发送字节和协议确认不证明远端目录发布、持久落盘或hash正确，取消也不证明远端回滚。
 
-UART发送阶段软件回归已完成，B4实机仍待用户验收，该阶段证据与限制见[UART发送记录](records/B3b_Uart_Send_2026-10-28.md)；[安全源](records/B3b_Uart_File_Source_2026-10-28.md)和[授权目录](records/B3b_Uart_Authorization_2026-10-28.md)保留各自历史证据。B4实机由用户独立验收，软件替身结果不替代真实UART。
+UART/ZMODEM 发送软件回归已通过，B4 实机仍待用户验收（软件替身结果不替代真实 UART）。
 
 两种文件交付都不阻塞终端观察或在GUI执行文件I/O，不自动执行chmod、insmod、烧录或重启。只有独立实际验证内容hash才能认定内容一致，后续动作须使用各自已获准入口。
 
 ## 5. 已连接会话
 
-保存目标目录、打开、查询和关闭工具已退役。用户在本机手动建立连接，Agent通过 `novaterm_list_sessions` 发现已连接会话并使用其 sessionId/epoch；认证及主机密钥决策仍由本机用户处理。新就绪连接默认开启读取、输入、托管提权选择和清空权限，同连接内人工撤权不会被刷新恢复。历史实现见[预授权记录](records/B3b_New_Session_Sharing_2026-10-27.md)，不作为当前操作流程。
+保存目标目录、打开、查询和关闭工具已退役。用户在本机手动建立连接，Agent 通过 `novaterm_list_sessions` 发现已连接会话并使用其 `sessionId`/`epoch`；认证及主机密钥决策仍由本机用户处理。新就绪连接默认开启读取、文件传输、完整输入、托管提权选择和清空五项权限，同连接内人工撤权不会被刷新恢复。
 
 ## 6. 统一 Agent 使用指引
 
@@ -124,10 +124,9 @@ UART发送阶段软件回归已完成，B4实机仍待用户验收，该阶段�
 | 能力 | 复用边界 | 关键回归 |
 | --- | --- | --- |
 | 文本等待 | 读取/ObservationState、已有屏幕与日志端口 | 旧 PASS、跨页/UTF-8、未换行提示、扫描续接、清空/淘汰/撤权、取消零输入 |
-| 长任务 | CommandRuntime/Controller、薄任务索引 | 重复启动、人工接管后停止、断流与重启、UART 无证据、未知结果、记录过期 |
+| 长任务 | `TerminalTasks` / `SessionTerminalController`、薄任务索引 | 重复启动、人工接管后停止、断流与重启、UART 无证据、未知结果、记录过期 |
 | SFTP上传/下载 | 原FileTransfers/SftpSession队列与worker、安全本地Reader/Writer | 上传确认、跨方向operationId冲突、提前EOF/增长、链接/属性变化、本地发布竞争、取消撤权、临时文件归属 |
 | UART发送 | 原Controller/worker、输入泵/ZMODEM owner | 独立权限、lease忙碌、旧代际零写入、原ID取消、首字节前超预算拒绝、ZSKIP/空文件/确认后握手失败 |
-| 保存目标 | Profile/Session 创建接线、目标授权 | 重复打开、复用他人会话、串口占用、认证待处理、配置变化、忙碌关闭、旧 epoch |
 | 指引 | WireSession/ToolCodec 元数据 | 两代规则冲突、错误权限保证、推荐未实现工具、本地和远端混淆 |
 
 完整调度见[01](01_Phases_and_Acceptance.md)的B3a/B3b，差距见[03](03_Gaps_and_Evidence.md) G14～G17。当前二十工具；Windows与Linux安全文件读写后端已实现，macOS后端未实现。B4尚未整体验收，历史软件验证不代表新一轮实机验收。

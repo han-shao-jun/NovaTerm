@@ -47,7 +47,7 @@ CTest 3/3（26.52 秒）。覆盖详情原延后/分批节奏、详情在途不�
 > **范围说明**：本阶段是 SSH 远端资源监控面板与系统信息查询窗口两项内置能力
 > 的设计与实现记录，直接编进主程序、直接持有 `QWidget` 与 `SshTransport`。
 > 远端 AI 上下文与工具调用能力不在本阶段范围内，归入
-> [MCP当前接口契约](P8_AI_MCP_Interface/02_Current_MCP_Contract.md)。P8 已接入只读上下文与受限命令，验收范围见该阶段记录。
+> [MCP当前接口契约](P8_AI_MCP_Interface/02_Current_MCP_Contract.md)（现行 20 工具覆盖观察、终端交互、任务与文件传输）。
 
 ## 目标
 
@@ -89,12 +89,11 @@ flowchart LR
         PF[ResourcePrefetch<br/>绑定 transport]
     end
     subgraph SSH工作线程
-        RC[常驻 exec channel<br/>/proc/stat+meminfo+net/dev]
-        OC[单次 exec channel<br/>df-only / 分批静态命令]
+        RC[常驻 exec channel<br/>/proc/stat+meminfo+net/dev + 按需 df]
+        OC[单次 exec channel<br/>分批静态命令]
     end
-    MP -- requestResourceSample --> RC
+    MP -- requestResourceSample（含按需 includeFileSystems） --> RC
     RC -- resourceSampleFinished --> MP
-    MP -- 仅详情可见时 executeCommand: df-only --> OC
     PF -- executeCommand: staticCommand batch --> OC
     OC -- commandFinished --> PF
     PF -- data: 分批累积 --> MP
@@ -348,20 +347,14 @@ shouldSample = _presentationActive
   但"远端 CPU 峰值是否下降"仍未量化。
 - 仅覆盖 Linux `/proc` 与 `df`；非 Linux 远端返回空指标并显示明确空状态，
   未提供其它平台的采集脚本。
-- 面板与窗口本身无自动化回归；目前只有系统信息对话框的滚动范围有
-  `novaterm_ui_dialog_layout_tests` 覆盖，卡片内容、门控与差分逻辑仍依赖人工实跑。
+- 自动化回归已覆盖 `SystemMonitorPanel` / `SftpPanel` / `ResourcePrefetch`（`novaterm_sftp_panel_tests`）及 `SystemInformationDialog` 布局与原地卡片更新（`novaterm_ui_dialog_layout_tests`）；真实 SSH 远端 CPU 收益、慢挂载与跨平台仍待实机验收。
 
-## 2026-10-23 共享面板接线修复
+## 共享面板接线说明
 
-SFTP 与资源面板的按 transport 保留策略不变。SFTP 目录查询结果改为携带发起时的 SSH 来源，
-后台标签成功/超时也可结束对应面板 busy，不影响其他面板查询；资源采样通道与调度未改。
-回归覆盖真实 SftpPanel 状态和替身结果源，真实 SSH/TerminalPage 映射端到端仍待人工验收。
-详见 [本轮修复记录](https://gitee.com/han-shao-jun/NovaTerm/blob/411ec15c36aa5ac56fddb204761fae830f785947/docs/architecture/stages/P8_AI_MCP_Interface/records/P3_Review_Fixes_2026-10-23.md)。
+SFTP 与资源面板按 `SshTransport` 独立保留（`SshPanelStack`）。SFTP 目录查询结果携带发起时的 SSH 来源，后台标签成功/超时也可结束对应面板 busy，不影响其他面板查询。
 
 ## 相关文档
 
 - P6「SSH 远端资源监控（2026-09-06 起）」：常驻通道、帧协议、超时退避、
   `SSH_EOF` 与 exit-status 竞态的实现明细与实测记录。
-- `docs/ARCHITECTURE.md`：资源面板的标题发布与最小宽度策略、信息窗口定位。
-- `docs/architecture/Performance_Optimization_2026-09-10.md`：SSH worker 唤醒
-  与有界交付的同批优化。
+- `docs/ARCHITECTURE.md`：资源面板的标题发布与最小宽度策略、信息窗口定位、SSH worker 唤醒与有界交付。

@@ -169,5 +169,4 @@ python -B tests/benchmarks/serial-stress/test_run.py
 python -B tests/benchmarks/serial-stress/test_profile_windows.py
 ```
 
-本机结果与估算边界见
-[Windows 热点报告](../../../docs/architecture/Performance_Serial_Hotspots_2026-10-07.md)。
+测量结果写入本地输出目录，不纳入 Git 跟踪。
