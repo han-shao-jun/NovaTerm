@@ -137,8 +137,8 @@ MainWindow 在模态对话框销毁后逐个记录历史并创建终端；编辑
 连接动作：Running 时显示断开，Failed 且可重连时显示重连，连接/重连/关闭过渡态
 隐藏。主动断开只关闭传输链路并保留 Transport 附加关系，后续仍走 Session 的
 `reconnect()`，UI 不直接操作 Transport。
-SSH 主动断开在回收线程并使旧输入/EOF 投递失效后，同步发布一次断开通知，
-保证 Session 推进到 Failed 并刷新标签动作；断开完成后也恢复 Enter 重连入口。
+SSH 主动断开立即使旧代回调失效，已连接时同步发布一次断开通知，恢复标签和 Enter
+重连入口。关闭标签不等待 SSH 工作线程退出；同一 Transport 的重连请求在旧线程退出后启动。
 
 终端鼠标中键点击与右键菜单“粘贴”共用系统剪贴板入口，仍经 Core 的粘贴编码
 和 Session 输入通路发送。中键按下时粘贴一次，释放事件只消费，不向远端上报。
@@ -572,7 +572,7 @@ Windows 驱动 RX 初始化与容量核验仍在 I/O 线程的每次打开中执
 | Search Worker | `nvterm-search` | `SearchEngine.cpp`（`Impl::run`） |
 | Reflow Worker | `nvterm-reflow` | `LineLayout.cpp`（`ReflowEngine::Impl::run`） |
 | Glyph Rasterization Worker | `nvterm-glyph` | `GlyphRasterizer.cpp`（`AsyncGlyphRasterizer::run`） |
-| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain` → `WorkerLoop`：建连/主机密钥/认证/事件循环分阶段，统一 `teardown()` 释放 libssh 资源；仅持 `shared_ptr<WorkerState>` 与连接代际，超时放弃不触发 UAF 或提前 `ssh_finalize()`） |
+| SSH 会话 Worker | `nvterm-ssh` | `SshTransport.cpp`（`workerMain` → `WorkerLoop`：建连/主机密钥/认证/事件循环分阶段，统一 `teardown()` 释放 libssh 资源；持有 `shared_ptr<WorkerState>` 与连接代际，支持标签关闭后独立收尾） |
 | 串口 I/O Worker | `nvterm-serial` | `SerialTransport.cpp`（`SerialIoThread::run`） |
 | SFTP 会话 Worker | `nvterm-sftp` | `SftpSession.cpp`（`workerMain`） |
 | ConPTY 生命周期线程 | `nvterm-conpty` | `ConPtySession.cpp`（`start`，运行在 `LocalShellTransport` 建的生命周期线程上） |

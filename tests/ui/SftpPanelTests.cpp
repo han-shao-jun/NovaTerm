@@ -81,7 +81,7 @@ public:
     static void verified(SshTransport& transport) {
         connected(transport); transport._state->serverHostKeyFingerprint = QString(64, 'a');
     }
-    static void advance(SshTransport& transport) { ++transport._connectionGeneration; }
+    static void advance(SshTransport& transport) { ++transport._state->activeGeneration; }
     static bool monitoring(SshTransport& transport) { return transport._state->monitorEnabled; }
     static quint64 generation(SshTransport& transport) { return transport._state->monitorGeneration; }
     static quint64 pendingSample(SshTransport& transport) { return transport._state->monitorRequestId; }

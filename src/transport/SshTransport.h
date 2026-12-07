@@ -9,7 +9,7 @@
  *   工作线程 → GUI 线程：通过 WorkerState 持有 ownerMutex + QueuedConnection 投递信号
  *
  * 共享状态（含配置快照、互斥队列、唤醒 socket 与 libssh init/finalize 引用）全部
- * 收拢在 std::shared_ptr<WorkerState> 中；即便断开等待超时放弃工作线程，析构本对象
+ * 收拢在 std::shared_ptr<WorkerState> 中；断开后由工作线程异步收尾，析构本对象
  * 后工作线程也不持有裸 this，不会触发 UAF 或提前 ssh_finalize()。
  *
  * 密码、私钥口令仅存在于 SshConfig 构造快照中，不写入日志或配置文件。
@@ -48,7 +48,8 @@ public:
 
     bool connectToHost() override;
     /**
-     * @brief 回收当前连接；若原先已连接，清理结束时同步发出一次 disconnected。
+     * @brief 取消当前连接及待启动的重连；若原先已连接，同步发出一次 disconnected。
+     * @note 不等待阻塞中的 SSH 操作；同一实例的下一次连接会在旧线程退出后启动。
      * @note 重复断开不重复通知，旧输入/EOF 投递在返回前失效。
      */
     void disconnect() override;
@@ -57,10 +58,7 @@ public:
     [[nodiscard]] bool isConnected() const override;
 
     /** @brief 连接代际；显式断开即递增，辅助数据缓存不可跨代复用。 */
-    [[nodiscard]] quint64 connectionGeneration() const noexcept
-    {
-        return _connectionGeneration.load(std::memory_order_acquire);
-    }
+    [[nodiscard]] quint64 connectionGeneration() const noexcept;
 
     [[nodiscard]] QString errorString() const override;
     /** @brief SFTP 等同主机辅助通道使用的只读连接快照。 */
@@ -134,7 +132,7 @@ private:
      * @brief GUI 线程与工作线程共享的全部会话状态。
      *
      * 工作线程仅持有 std::shared_ptr<WorkerState>，不持有裸 SshTransport*。
-     * 析构 SshTransport 时先在 ownerMutex 内置空 owner，使被放弃的僵尸线程
+     * 析构 SshTransport 时先在 ownerMutex 内置空 owner，使尚在收尾的线程
      * 安全结束并自行释放 libssh（ssh_finalize）与所有互斥队列，绝不触发 UAF。
      */
     struct WorkerState
@@ -246,10 +244,6 @@ private:
     static constexpr int MonitorMaxBackoffMs = 30000;
     static constexpr qsizetype MaxMonitorStderrBytes = 16 * 1024;
     static constexpr int ConnectTimeoutSec = 10;
-    static constexpr int TeardownWaitMs = 15000;
-    // 析构路径的等待上限：连接/密钥/认证/channel 每步阻塞调用以
-    // ConnectTimeoutSec 为单步上限，串行最坏可超过单次 TeardownWaitMs。
-    static constexpr int TeardownDestructorWaitMs = 60000;
 
     /** @brief 把 (cols, rows) 打包成单字待处理尺寸；任一 <= 0 时返回 0。 */
     [[nodiscard]] static constexpr uint32_t packPendingSize(int cols, int rows)
@@ -272,12 +266,10 @@ private:
     class WorkerLoop;
     void deliverInbound(quint64 generation);
     static void workerMain(std::shared_ptr<WorkerState> state, quint64 generation);
-    void disconnectInternal(int waitMs);
+    void startWorker();
+    void startWorkerThread(QThread* worker);
 
-    std::atomic<quint64> _connectionGeneration{0};
     std::shared_ptr<WorkerState> _state;
-    QThread* _thread{nullptr};
-    // true 表示上一任工作线程超时未退出并已放弃自毁（不持有裸 this）；
-    // 禁止在此实例上再次启动新会话。仅 GUI 线程读写。
-    bool _workerAbandoned{false};
+    bool _workerActive{false}; ///< 仅归属线程访问；收到 finished 后才能复用共享状态。
+    bool _restartRequested{false}; ///< 仅归属线程访问；多次重连只保留最后一次。
 };

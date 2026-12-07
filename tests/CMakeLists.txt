@@ -723,6 +723,7 @@ add_subdirectory(resources)
     target_link_libraries(novaterm_ssh_transport_check
         PRIVATE
             Qt${QT_VERSION_MAJOR}::Core
+            Qt${QT_VERSION_MAJOR}::Network
             Qt${QT_VERSION_MAJOR}::SerialPort
             ssh::ssh
             OpenSSL::Crypto

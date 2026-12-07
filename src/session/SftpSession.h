@@ -236,8 +236,8 @@ private:
         const std::function<void(quint64, quint64)>& progress, const std::function<void()>& ready);
 
     static constexpr int ConnectTimeoutSeconds = 10;
-    // 停止请求后等待 worker 退出的上界。取 15s 与 SshTransport::TeardownWaitMs
-    // 一致：libssh 单次等待有超时，但不约束整个同步 SFTP 操作。
+    // 停止请求后等待 worker 退出的上界：libssh 单次等待有超时，
+    // 但不约束整个同步 SFTP 操作。
     static constexpr int TeardownWaitMs = 15000;
     // 析构路径更有耐心，等满阻塞调用串行的最坏场景。
     static constexpr int TeardownDestructorWaitMs = 60000;

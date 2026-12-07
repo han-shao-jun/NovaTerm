@@ -7,6 +7,7 @@
 //
 // 运行：build/bin/novaterm_ssh_transport_check.exe
 #include "transport/SshWorkerWakeup.h"
+#include "core/ThreadNaming.h"
 #include "transport/SshTransport.h"
 #include <libssh/libssh.h>
 #include <thread>
@@ -23,6 +24,8 @@
 #include <QTemporaryDir>
 #include <QFile>
 #include <QProcess>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <ctime>
 
 #include <cstdio>
@@ -34,8 +37,15 @@ public:
     { transport._state->connected.store(true); }
     static void knownHosts(SshTransport& transport, const QString& path)
     { transport._state->knownHostsPath = path; }
+    static void isolateConfig(SshTransport& transport, const QString& path)
+    {
+        knownHosts(transport, path);
+        transport._state->processUserConfiguration = false;
+    }
+    static std::weak_ptr<SshTransport::WorkerState> stateRef(const SshTransport& transport)
+    { return transport._state; }
     static quint64 generation(const SshTransport& transport)
-    { return transport._state->activeGeneration.load(std::memory_order_acquire); }
+    { return transport.connectionGeneration(); }
     // 与 worker 相同，经代际校验入队；默认使用当前代际。
     static void append(SshTransport& transport, const QByteArray& bytes)
     { transport._state->emitReadyReadForGeneration(bytes, generation(transport)); }
@@ -59,7 +69,7 @@ public:
         transport._state->inboundClosed = true;
         transport._state->scheduleInboundLocked();
     }
-    static bool verifyTimeoutAbandonAndPostDestructionSafety()
+    static bool verifyAsyncDisconnectAndPostDestructionSafety()
     {
         struct Gate {
             QMutex mutex;
@@ -86,6 +96,7 @@ public:
             cfg.host = QStringLiteral("127.0.0.1");
             cfg.port = 22;
             cfg.username = QStringLiteral("abandoned");
+            cfg.password = QStringLiteral("test");
             SshTransport transport(cfg);
 
             QObject::connect(&transport, &SshTransport::connected, [&] { ++connectedCount; });
@@ -106,13 +117,13 @@ public:
                                  ++resourceFinishedCount;
                              });
 
-            const quint64 workerGen = transport._connectionGeneration.load(std::memory_order_acquire);
-            transport._state->activeGeneration.store(workerGen, std::memory_order_release);
+            const quint64 workerGen = transport.connectionGeneration();
             transport._state->running.store(true, std::memory_order_release);
             weakState = transport._state;
 
             std::shared_ptr<SshTransport::WorkerState> workerState = transport._state;
-            transport._thread = QThread::create([workerState, workerGen, gate]() {
+            transport.startWorkerThread(QThread::create([workerState, workerGen, gate]() {
+                NovaTerm::setCurrentThreadName(QThread::currentThread()->objectName().toLatin1().constData());
                 {
                     QMutexLocker lock(&gate->mutex);
                     gate->started = true;
@@ -120,7 +131,7 @@ public:
                     while (!gate->allowPhase1)
                         gate->condition.wait(&gate->mutex);
                 }
-                // 阶段 1：transport 已被 disconnectInternal 超时放弃，但对象仍存活；
+                // 阶段 1：transport 已断开，但对象仍存活；
                 // 旧代际的所有投递必须被静默抑制，不得污染状态或触发信号。
                 workerState->reportError(QStringLiteral("stale error"),
                                          TransportErrorCategory::Io, false, workerGen);
@@ -148,8 +159,7 @@ public:
                     gate->finished = true;
                     gate->condition.wakeAll();
                 }
-            });
-            transport._thread->start();
+            }));
 
             {
                 QMutexLocker lock(&gate->mutex);
@@ -157,10 +167,7 @@ public:
                     gate->condition.wait(&gate->mutex);
             }
 
-            // 10ms 确定性超时：触发真实放弃路径。
-            transport.disconnectInternal(10);
-            if (!transport._workerAbandoned || transport._thread != nullptr)
-                return false;
+            transport.disconnect();
 
             // 释放阶段 1，核实旧代回调全部被抑制。
             {
@@ -178,15 +185,12 @@ public:
                 return false;
             }
 
-            // 已被放弃的实例禁止重启新会话。
-            if (transport.connectToHost())
-                return false;
-            QCoreApplication::sendPostedEvents(&transport, QEvent::MetaCall);
-            if (errorCount != 1)
+            // 旧线程仍在运行，析构应安全取消这次排队的重连。
+            if (!transport.connectToHost() || !transport._restartRequested)
                 return false;
         }
 
-        // SshTransport 已析构，但被放弃的工作线程仍在运行：WorkerState 必须仍存活，
+        // SshTransport 已析构，但工作线程仍在运行：WorkerState 必须仍存活，
         // 直到工作线程真正退出后才释放（对应 ssh_finalize 延后）。
         if (weakState.expired())
             return false;
@@ -199,11 +203,12 @@ public:
                 gate->condition.wait(&gate->mutex);
         }
 
-        // 驱动事件循环以执行被放弃 QThread 的 deleteLater，释放其捕获的 WorkerState。
+        // 驱动事件循环以回收 QThread，释放其捕获的 WorkerState。
         QElapsedTimer cleanupTimer;
         cleanupTimer.start();
         while (!weakState.expired() && cleanupTimer.elapsed() < 3000) {
             QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             QThread::msleep(5);
         }
         return weakState.expired();
@@ -222,8 +227,7 @@ public:
         QObject::connect(transport.get(), &SshTransport::errorOccurred,
                          [&](const QString&) { ++errorOccurredCount; });
 
-        const quint64 gen = transport->_connectionGeneration.load(std::memory_order_acquire);
-        transport->_state->activeGeneration.store(gen, std::memory_order_release);
+        const quint64 gen = transport->connectionGeneration();
         transport->_state->reportError(QStringLiteral("boom"),
                                        TransportErrorCategory::Io, false, gen);
         QCoreApplication::sendPostedEvents(transport.get(), QEvent::MetaCall);
@@ -418,6 +422,63 @@ int main(int argc, char** argv)
     if (app.arguments().contains(QStringLiteral("--local-ssh-check")))
         return localSshCheck(app);
     int failures = 0;
+
+    // 本地端口接受 TCP 连接但不发送 SSH 标识，稳定停在真实的握手等待中。
+    {
+        QTemporaryDir directory;
+        QTcpServer silentPeer;
+        if (!directory.isValid() || !silentPeer.listen(QHostAddress::LocalHost))
+            return 1;
+        SshConfig cfg;
+        cfg.host = QStringLiteral("127.0.0.1");
+        cfg.port = silentPeer.serverPort();
+        cfg.username = QStringLiteral("test");
+        cfg.password = QStringLiteral("test");
+        auto transport = std::make_unique<SshTransport>(cfg);
+        SshTransportTestAccess::isolateConfig(*transport, directory.filePath("known_hosts"));
+        const auto weakState = SshTransportTestAccess::stateRef(*transport);
+        int errors = 0;
+        QObject::connect(transport.get(), &SshTransport::errorOccurred,
+                         [&](const QString&) { ++errors; });
+        if (!transport->connectToHost() || !silentPeer.waitForNewConnection(3000))
+            return 1;
+        auto* firstConnection = silentPeer.nextPendingConnection();
+        QElapsedTimer elapsed;
+        elapsed.start();
+        transport->disconnect();
+        std::printf("[cancel-pending-ssh] disconnect took %lld ms\n",
+                    static_cast<long long>(elapsed.elapsed()));
+        if (elapsed.elapsed() >= 500)
+            ++failures;
+
+        // 旧握手尚未返回时重连，等旧端口关闭后应启动一次新连接。
+        if (!transport->connectToHost())
+            return 1;
+        QEventLoop retry;
+        QObject::connect(&silentPeer, &QTcpServer::newConnection, &retry, &QEventLoop::quit);
+        QTimer::singleShot(3000, &retry, &QEventLoop::quit);
+        firstConnection->abort();
+        retry.exec();
+        if (!silentPeer.hasPendingConnections() || errors != 0)
+            return 1;
+        auto* secondConnection = silentPeer.nextPendingConnection();
+        elapsed.restart();
+        transport.reset();
+        std::printf("[cancel-pending-ssh] destruction took %lld ms\n",
+                    static_cast<long long>(elapsed.elapsed()));
+        if (elapsed.elapsed() >= 500)
+            ++failures;
+        secondConnection->abort();
+        silentPeer.close();
+        elapsed.restart();
+        while (!weakState.expired() && elapsed.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QThread::msleep(5);
+        }
+        if (!weakState.expired())
+            ++failures;
+    }
 
     // 详情保留原延后与错峰节奏，不影响独立的基础采样。
     {
@@ -882,17 +943,17 @@ int main(int argc, char** argv)
         });
         app.exec();
 
-        // 错误应已触发；此时析构会回收工作线程（不崩溃即通过）。
+        // 错误应已触发；此时析构应立即返回，工作线程异步收尾（不崩溃即通过）。
         std::printf("[refused] teardown ok, errorString='%s'\n",
                     transport.errorString().toUtf8().constData());
     }
 
-    // ── 用例 3：真实工作线程超时放弃、旧代抑制与析构后安全释放 ────
-    if (!SshTransportTestAccess::verifyTimeoutAbandonAndPostDestructionSafety()) {
-        std::printf("[timeout-abandon] FAIL\n");
+    // ── 用例 3：工作线程异步退出、旧代抑制与析构后安全释放 ────
+    if (!SshTransportTestAccess::verifyAsyncDisconnectAndPostDestructionSafety()) {
+        std::printf("[async-disconnect] FAIL\n");
         ++failures;
     } else {
-        std::printf("[timeout-abandon] ok\n");
+        std::printf("[async-disconnect] ok\n");
     }
 
     // ── 用例 4：transportError 槽同步销毁 transport 时不触发后续 UAF ──
