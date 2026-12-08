@@ -61,6 +61,7 @@
 #include <QSysInfo>
 #include <QTimer>
 #include <QTemporaryDir>
+#include <QTcpServer>
 #include <QTest>
 #include <QWindow>
 
@@ -1314,6 +1315,7 @@ private slots:
     void administratorOwnedObjectsMigrateToCurrentUser();
     void unrelatedGroupOwnedDirectoryIsRejected();
     void settingsDialogCopiesCcSwitchConfiguration();
+    void settingsDialogExplainsCopyFailure();
     void duplicateIndexSurvivesEvictionAndReset();
     void protocolLifecycleAndOversizedInput();
     void instanceSelectionAndDisconnectStayExplicit();
@@ -1772,6 +1774,73 @@ void McpTests::settingsDialogCopiesCcSwitchConfiguration()
         QStringLiteral("Bearer ") + QString::fromLatin1(f.token()));
     QVERIFY(!configuration.contains("mcpServers"));
     QVERIFY(!configuration.contains("novaterm"));
+}
+
+void McpTests::settingsDialogExplainsCopyFailure()
+{
+    eApp->init();
+    const auto buttonByText = [](McpSettingsDialog& dialog, const QString& text) -> QPushButton* {
+        const auto buttons = dialog.findChildren<QPushButton*>();
+        const auto found = std::find_if(buttons.cbegin(), buttons.cend(),
+            [&text](QPushButton* candidate) { return candidate->text() == text; });
+        return found == buttons.cend() ? nullptr : *found;
+    };
+
+    // 未启用时复制配置应提示先启用，而不是落到通用“操作失败”。
+    {
+        Fixture f(false);
+        QWidget owner;
+        McpSettingsDialog dialog(&f.service, &owner);
+        auto* status = dialog.findChild<QLabel*>(QStringLiteral("mcpStatus"));
+        QVERIFY(status);
+        auto* copy = buttonByText(dialog, QStringLiteral("Copy MCP configuration"));
+        QVERIFY(copy);
+        QVERIFY(copy->isEnabled());
+        copy->click();
+        QVERIFY2(status->text().contains(QStringLiteral("启用")), qPrintable(status->text()));
+    }
+
+    // 端口被另一个实例占用时，应明确报告端口冲突和处置方式。
+    {
+        QTcpServer blocker;
+        QVERIFY(blocker.listen(QHostAddress::LocalHost, 0));
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString stateDir = root.path() + "/state";
+        QVERIFY(QDir().mkpath(stateDir));
+        QFile accessFile(stateDir + "/access.json");
+        QVERIFY(accessFile.open(QIODevice::WriteOnly));
+        const QJsonObject accessSnapshot{
+            {"version", 2},
+            {"revision", "1"},
+            {"enabled", true},
+            {"access", QJsonObject{{"id", QStringLiteral("00000000-0000-4000-8000-000000000001")},
+                                   {"digest", QString(64, QLatin1Char('a'))},
+                                   {"persistent", true}}},
+            {"elevationReferences", QJsonArray{}},
+            {"elevationRevision", "0"}};
+        const QByteArray snapshotBytes =
+            QJsonDocument(accessSnapshot).toJson(QJsonDocument::Compact);
+        QCOMPARE(accessFile.write(snapshotBytes), qint64(snapshotBytes.size()));
+        accessFile.close();
+        Service service(stateDir, root.path() + "/instances",
+            std::make_unique<MemoryCredentialStore>(), nullptr, blocker.serverPort());
+        QVERIFY(service.access().enabled());
+        QTRY_COMPARE(service.status(), QStringLiteral("HTTP startup failed"));
+        QWidget owner;
+        McpSettingsDialog dialog(&service, &owner);
+        auto* status = dialog.findChild<QLabel*>(QStringLiteral("mcpStatus"));
+        QVERIFY(status);
+        auto* copy = buttonByText(dialog, QStringLiteral("Copy MCP configuration"));
+        auto* copyForCcSwitch = buttonByText(dialog, QStringLiteral("Copy for CC Switch"));
+        QVERIFY(copy);
+        QVERIFY(copyForCcSwitch);
+        QVERIFY2(!copy->isEnabled(), "startup failure must disable copy configuration");
+        QVERIFY2(!copyForCcSwitch->isEnabled(), "startup failure must disable CC Switch copy");
+        QVERIFY2(status->text().contains(QStringLiteral("端口")), qPrintable(status->text()));
+        QVERIFY2(status->text().contains(QString::number(blocker.serverPort())),
+                 qPrintable(status->text()));
+    }
 }
 
 void McpTests::tokenSigningAndAuthentication()

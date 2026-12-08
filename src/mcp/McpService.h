@@ -35,6 +35,8 @@ public:
     [[nodiscard]] QStringList httpEndpoints() const;
     /** @brief 当前监听地址；仅回环时返回 127.0.0.1。 */
     [[nodiscard]] QString listenAddress() const;
+    /** @brief 构造时配置的 MCP HTTP 端口。 */
+    [[nodiscard]] quint16 configuredPort() const;
     /** @brief 切换监听地址（127.0.0.1 或本机局域网地址）；会重建 HTTP 监听。 */
     [[nodiscard]] bool setListenAddress(const QString &address);
     /** @brief 可供选择的本机局域网 IPv4 地址（不含回环/链路本地）。 */

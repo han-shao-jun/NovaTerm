@@ -31,6 +31,10 @@ private:
     /** @brief 提权列标记“需要警示图标”的数据角色；Qt::UserRole 已用于可编辑标记。 */
     static constexpr int ElevationWarningRole = Qt::UserRole + 1;
     void reportFailure();
+    /** @brief 将 HTTP 启动失败状态转换为可操作提示；无启动失败返回空串。 */
+    [[nodiscard]] QString serviceStartupFailureText() const;
+    /** @brief 复制配置失败时说明是服务未就绪还是令牌不可读。 */
+    void reportConfigurationFailure();
     void applyListenAddress(const QString& address);
     void editElevationCredentials(const QString& sessionId);
     /** @brief 提交一项授权并回写服务端级联结果；失败时由调用方排队刷新。 */
@@ -44,6 +48,8 @@ private:
     ElaCheckBox* _enabled{nullptr};
     ElaCheckBox* _lanAccess{nullptr};
     ElaComboBox* _listenAddress{nullptr};
+    ElaPushButton* _copy{nullptr};
+    ElaPushButton* _copyForCcSwitch{nullptr};
     ElaPushButton* _takeOver{nullptr};
     ElaText* _status{nullptr};
     ElaTreeWidget* _sessions{nullptr};
