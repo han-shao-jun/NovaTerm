@@ -31,6 +31,7 @@
 #include <rhi/qrhi.h>
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -142,9 +143,12 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
             [this](const QVector<NovaTerm::DirtyRegion>& regions,
                    bool fullFrame,
                    bool overlayDirty,
-                   quint64 contentRevision) {
+                   quint64 contentRevision, bool coverageOnly) {
         const QMutexLocker lock(&_pendingFrameMutex);
-        if (fullFrame) {
+        if (coverageOnly && _core->isAlternateScreen() && !_fullFramePending
+            && _commandBuffer.rows() > 0 && _commandBuffer.columns() > 0) {
+            _pendingDirtyRegions = {{0, _commandBuffer.rows(), 0, _commandBuffer.columns()}};
+        } else if (fullFrame) {
             _pendingDirtyRegions.clear();
             _fullFramePending = true;
         } else if (!_fullFramePending) {
@@ -961,7 +965,8 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     _glyphEnqueuedThisFrame = false;
 
     const GlyphDrainResult glyphDrain = drainReadyGlyphBitmaps();
-    FramePlan plan = consumePendingFrameRequests(glyphDrain.atlasInvalidated);
+    const quint64 atlasGeneration = _glyphCache.atlas().generation();
+    FramePlan plan = consumePendingFrameRequests(_atlasGeneration != atlasGeneration);
     if (plan.rows <= 0 || plan.columns <= 0)
         return;
 
@@ -971,10 +976,14 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     if (plan.contentPending) {
         _drawnHistoryVersion = 0;
         screen = acquireConsistentSnapshot(plan);
+        if (screen.alternateScreen && _scrollLine > 0) {
+            scrollToBottom();
+            return;
+        }
     }
 
     if (screen.historyPending
-        && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration)) {
+        && !_commandBuffer.rowsUseAtlasGeneration(atlasGeneration)) {
         // 冷历史未就绪时不能提交回收后的图集并继续采样旧 UV。保留上一帧
         // GPU 内容及重建意图，等待 historyDataReady 唤醒，避免主动忙重试。
         const QMutexLocker lock(&_pendingFrameMutex);
@@ -983,10 +992,9 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
         return;
     }
 
-    if (!buildFrameCommands(plan, screen)) {
-        recordCpuFrame(quint64(frameTimer.nsecsElapsed()));
-        return;
-    }
+    if (plan.contentPending)
+        _atlasGeneration = atlasGeneration;
+    buildFrameCommands(plan, screen);
 
     const auto bufferReallocated = ensureVertexBuffer(plan.rows, plan.columns);
     if (!bufferReallocated || !_vertexBuffer) {
@@ -998,6 +1006,9 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
 
     submitGpuPass(cb, pixelSize, plan, *bufferReallocated);
     finalizeFrameStatistics(plan, screen, glyphDrain.hadReadyBitmaps);
+    // 完成绘制后帧号才推进。即使没有新终端输出，也要推进到页可回收的帧。
+    if (_glyphRetryFrame != 0)
+        requestOverlayFrame();
     if (_historyPageStep && plan.contentPending && _drawnHistoryVersion) {
         const int step = std::exchange(_historyPageStep, 0);
         if (std::abs(step) == screen.rows && _core->historyCompressionAvailable())
@@ -1010,19 +1021,20 @@ TerminalRenderer::GlyphDrainResult TerminalRenderer::drainReadyGlyphBitmaps()
 {
     // 仅渲染线程访问 atlas/缓存；worker 只生成不可变 QImage 位图。
     GlyphDrainResult result;
-    const quint64 previousAtlasGeneration = _atlasGeneration;
-    std::deque<NovaTerm::GlyphBitmap> readyBitmaps =
-        _glyphRasterQueue.takeResults();
-    result.hadReadyBitmaps = !readyBitmaps.empty();
-    for (const auto& bitmap : readyBitmaps) {
+    if (_frameNumber < _glyphRetryFrame)
+        return result;
+    _glyphRetryFrame = 0;
+    _glyphRasterQueue.consumeResults([this, &result](const NovaTerm::GlyphBitmap& bitmap) {
+        result.hadReadyBitmaps = true;
         if (bitmap.sourceGeneration != _fontManager.generation())
-            continue;
-        if (_glyphCache.insert(bitmap, _frameNumber))
+            return true;
+        if (_glyphCache.insert(bitmap, _frameNumber, &_glyphRetryFrame))
             result.glyphsReady = true;
+        if (_glyphRetryFrame != 0)
+            return false;
         ++_renderStatistics.glyphRasters;
-    }
-    _atlasGeneration = _glyphCache.atlas().generation();
-    result.atlasInvalidated = _atlasGeneration != previousAtlasGeneration;
+        return true;
+    });
     return result;
 }
 
@@ -1146,7 +1158,7 @@ NovaTerm::RendererSnapshot TerminalRenderer::acquireConsistentSnapshot(
     // 传入，让 core 跳过其余非脏行的整行哈希。
     NovaTerm::RendererSnapshot screen = _core->rendererSnapshot(
         dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap,
-        plan.requestedContentRevision);
+        plan.requestedContentRevision, plan.columns);
     if (!screen.historyPending && !plan.fullFramePending
         && _contentViewportRevision == _viewportMappingRevision
         && screen.historyAnchor != _contentHistoryAnchor) {
@@ -1159,8 +1171,37 @@ NovaTerm::RendererSnapshot TerminalRenderer::acquireConsistentSnapshot(
             setFullRowSpan(spans, plan.columns);
         screen = _core->rendererSnapshot(
             dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap,
-            plan.requestedContentRevision);
+            plan.requestedContentRevision, plan.columns);
     }
+    // The parser may publish another batch after its model lock is released
+    // but before the queued damage signal reaches the GUI thread. If this
+    // snapshot is newer than all damage delivered to the scheduler, sparse
+    // rows are not a complete description of it.
+    if (!screen.historyPending && !plan.fullFramePending
+        && screen.rows == plan.rows && screen.columns == plan.columns
+        && screen.revision > plan.requestedContentRevision) {
+        int recoveredRows = 0;
+        for (int row = 0; row < plan.rows; ++row) {
+            if (screen.visibleRowRevisions[row] <= plan.requestedContentRevision
+                || screen.visibleRowIdentities[row]
+                    == _rowContentIdentities.value(row)) {
+                continue;
+            }
+            if (!dirtyRows[row])
+                ++recoveredRows;
+            dirtyRows[row] = true;
+            setFullRowSpan(dirtySpans[row], plan.columns);
+        }
+        _renderStatistics.revisionRecoveredRows += quint64(recoveredRows);
+        if (recoveredRows > 0) {
+            // 补回行与第一次标脏行都需重新拷贝 Cell，且传入相同的 revision
+            // 门槛让 core 跳过未前进的非脏行指纹计算。
+            screen = _core->rendererSnapshot(
+                dirtyRows, _scrollLine, _scrollAnchorLine,
+                _scrollAnchorWrap, plan.requestedContentRevision, plan.columns);
+        }
+    }
+
     if (screen.historyPending) {
         ++_renderStatistics.historyPendingFrames;
         plan.contentPending = false;
@@ -1170,47 +1211,6 @@ NovaTerm::RendererSnapshot TerminalRenderer::acquireConsistentSnapshot(
         for (auto& spans : dirtySpans)
             spans.clear();
         return screen;
-    }
-
-    // The parser may publish another batch after its model lock is released
-    // but before the queued damage signal reaches the GUI thread. If this
-    // snapshot is newer than all damage delivered to the scheduler, sparse
-    // rows are not a complete description of it.
-    if (!plan.fullFramePending
-        && screen.revision > plan.requestedContentRevision) {
-        if (screen.visibleRowRevisions.size() == std::size_t(plan.rows)
-            && screen.visibleRowIdentities.size() == std::size_t(plan.rows)) {
-            int recoveredRows = 0;
-            for (int row = 0; row < plan.rows; ++row) {
-                if (screen.visibleRowRevisions[row] <= plan.requestedContentRevision
-                    || screen.visibleRowIdentities[row]
-                        == _rowContentIdentities.value(row)) {
-                    continue;
-                }
-                if (!dirtyRows[row])
-                    ++recoveredRows;
-                dirtyRows[row] = true;
-                setFullRowSpan(dirtySpans[row], plan.columns);
-            }
-            _renderStatistics.revisionRecoveredRows += quint64(recoveredRows);
-            if (recoveredRows > 0) {
-                // 补回行与第一次标脏行都需重新拷贝 Cell，且传入相同的 revision
-                // 门槛让 core 跳过未前进的非脏行指纹计算。
-                screen = _core->rendererSnapshot(
-                    dirtyRows, _scrollLine, _scrollAnchorLine,
-                    _scrollAnchorWrap, plan.requestedContentRevision);
-            }
-        } else {
-            std::fill(dirtyRows.begin(), dirtyRows.end(), true);
-            for (int row = 0; row < plan.rows; ++row)
-                setFullRowSpan(dirtySpans[row], plan.columns);
-            plan.fullFramePending = true;
-            plan.overlayPending = true;
-            ++_renderStatistics.revisionPromotedFullFrames;
-            screen = _core->rendererSnapshot(
-                dirtyRows, _scrollLine, _scrollAnchorLine,
-                _scrollAnchorWrap, plan.requestedContentRevision);
-        }
     }
 
     if (screen.rows != plan.rows || screen.columns != plan.columns) {
@@ -1230,29 +1230,30 @@ NovaTerm::RendererSnapshot TerminalRenderer::acquireConsistentSnapshot(
         // 尺寸以快照为准回灌调度器，收敛 damage 裁剪范围。
         if (_renderScheduler)
             _renderScheduler->setViewport(plan.columns, plan.rows);
-        screen = _core->rendererSnapshot(
-            dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap);
     }
 
     // ConPTY emits cursor-positioned fragments whose damage rectangle can omit
     // columns cleared later in the same parser publication. Reconcile every
     // dirty row with the 8-column block cache to add only missing changed blocks.
-    const std::vector<NovaTerm::u64> emptyBlockIdentities;
     for (int row = 0; row < plan.rows; ++row) {
-        if (!(row < int(dirtyRows.size()) && dirtyRows[row]))
+        if (!dirtyRows[row])
             continue;
-        const auto& blockIdentities =
-            row < int(screen.visibleRowBlockIdentities.size())
-            ? screen.visibleRowBlockIdentities[std::size_t(row)]
-            : emptyBlockIdentities;
+        // 普通 ALT 内容帧只重建指纹变化的块。强制刷新及等待字形的行
+        // 还依赖配置或图集，即使 Cell 不变也必须保留其请求范围。
+        const bool diffOnly = screen.alternateScreen && !plan.fullFramePending
+            && !_glyphPendingRows[std::size_t(row)];
+        if (diffOnly)
+            dirtySpans[row].clear();
         dirtySpans[row] = _rowBlockDamageTracker.reconcileRow(
-            row, blockIdentities, plan.columns, std::move(dirtySpans[row]));
+            row, screen.visibleRowBlockIdentities[row], plan.columns, std::move(dirtySpans[row]));
+        if (diffOnly && dirtySpans[row].isEmpty())
+            dirtyRows[row] = false;
     }
     return screen;
 }
 
-bool TerminalRenderer::buildFrameCommands(FramePlan& plan,
-                                          NovaTerm::RendererSnapshot& screen)
+void TerminalRenderer::buildFrameCommands(FramePlan& plan,
+                                          const NovaTerm::RendererSnapshot& screen)
 {
     std::vector<bool>& dirtyRows = _dirtyRowsScratch;
     QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans = _dirtySpansScratch;
@@ -1260,33 +1261,14 @@ bool TerminalRenderer::buildFrameCommands(FramePlan& plan,
     QElapsedTimer commandTimer;
     commandTimer.start();
     quint64 commandsGenerated = 0;
-    bool atlasResetDuringBuild = plan.contentPending
-        ? rebuildCommandRows(screen, dirtyRows, dirtySpans, commandsGenerated)
-        : false;
-    bool staleAtlasRows = plan.contentPending
-        && !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration);
-    for (int attempt = 0;
-         attempt < 3 && (atlasResetDuringBuild || staleAtlasRows);
-         ++attempt) {
-        // Never draw cached UVs from a previous atlas generation. Reacquire a
-        // complete snapshot and repair every row in the same frame.
-        std::fill(dirtyRows.begin(), dirtyRows.end(), true);
-        for (int row = 0; row < plan.rows; ++row)
-            setFullRowSpan(dirtySpans[row], plan.columns);
-        plan.fullFramePending = true;
-        plan.overlayPending = true;
-        screen = _core->rendererSnapshot(
-            dirtyRows, _scrollLine, _scrollAnchorLine, _scrollAnchorWrap);
-        atlasResetDuringBuild =
-            rebuildCommandRows(screen, dirtyRows, dirtySpans, commandsGenerated);
-        staleAtlasRows =
-            !_commandBuffer.rowsUseAtlasGeneration(_atlasGeneration);
-    }
-    if (atlasResetDuringBuild || staleAtlasRows) {
-        qWarning() << "TerminalRenderer: could not stabilize glyph atlas "
-                      "generation for the visible grid";
-        requestFullFrame();
-        return false;
+    if (plan.contentPending) {
+        rebuildCommandRows(screen, dirtyRows, dirtySpans, commandsGenerated);
+        // 块光标复用基础行的字形；异步字形就绪或原位改写也须更新它。
+        if (screen.cursor.visible && screen.cursor.shape == NovaTerm::CursorShape::Block
+            && screen.cursor.position.row >= 0 && screen.cursor.position.row < plan.rows
+            && dirtyRows[std::size_t(screen.cursor.position.row)]) {
+            plan.overlayPending = true;
+        }
     }
     if (plan.overlayPending || plan.fullFramePending) {
         const NovaTerm::CursorState cursor = plan.contentPending
@@ -1296,7 +1278,6 @@ bool TerminalRenderer::buildFrameCommands(FramePlan& plan,
     _renderStatistics.commandGenerationNanoseconds +=
         quint64(commandTimer.nsecsElapsed());
     _renderStatistics.commandsGenerated += commandsGenerated;
-    return true;
 }
 
 void TerminalRenderer::submitGpuPass(QRhiCommandBuffer* cb,
@@ -1705,13 +1686,17 @@ void TerminalRenderer::resizeTerminalToViewport()
         return;
 
     const auto [knownCols, knownRows] = _core->screenSize();
-    if (cols == knownCols && rows == knownRows)
+    const QSize target(cols, rows);
+    const QSize previous = _requestedGridSize.isValid()
+        ? _requestedGridSize : QSize(knownCols, knownRows);
+    if (target == previous && target == QSize(knownCols, knownRows))
         return;
+    _requestedGridSize = target;
 
     // 不再强制回到实时底部、也不再无条件清选区：正在翻看历史时改变列宽应当
     // 停在同一内容处，由 _scrollAnchorLine/_scrollAnchorWrap 在重排完成后还
     // 原（见 reflowBatchReady）。失效的选区在那里一并清除。
-    const bool columnsChanged = cols != _core->columns();
+    const bool columnsChanged = cols != previous.width();
     _core->resize(cols, rows);
     emit terminalSizeChanged(cols, rows);
     // 只有列数变化才需要重排 —— 行数变化不影响折行。
@@ -2327,21 +2312,10 @@ void TerminalRenderer::releaseRhiResources()
 
 void TerminalRenderer::resetGlyphAtlas()
 {
+    _glyphRetryFrame = 0;
     _glyphRasterQueue.cancelBeforeGeneration(_fontManager.generation());
     _glyphCache.clear();
-    NovaTerm::GlyphBitmap solid;
-    solid.key.faceId = 1;
-    solid.key.fontGeneration = _fontManager.generation();
-    solid.key.cluster = QStringLiteral("__novaterm_solid__");
-    solid.key.pixelSize = 1;
-    solid.sourceGeneration = solid.key.fontGeneration;
-    solid.image = QImage(1, 1, QImage::Format_RGBA8888);
-    solid.image.fill(Qt::white);
-    solid.logicalRect = QRectF(0, 0, 1, 1);
-    _solidGlyph = _glyphCache.insert(solid, _frameNumber).value_or(
-        NovaTerm::GlyphLocation{});
     _atlasDpr = devicePixelRatioF();
-    _atlasGeneration = _glyphCache.atlas().generation();
     _atlasTexture.reset();
     _pipeline.reset();
     _srb.reset();
@@ -2351,14 +2325,8 @@ void TerminalRenderer::ensureAtlasTexture()
 {
     if (!_rhi)
         return;
-    if (!qFuzzyCompare(_atlasDpr, devicePixelRatioF())) {
+    if (!qFuzzyCompare(_atlasDpr, devicePixelRatioF()))
         resetGlyphAtlas();
-        // Cached glyph commands refer to atlas pixels generated at the old
-        // DPR. Rebuild every row before drawing against the new atlas.
-        const QMutexLocker lock(&_pendingFrameMutex);
-        _fullFramePending = true;
-        _overlayPending = true;
-    }
     if (_atlasTexture)
         return;
 
@@ -2596,51 +2564,12 @@ void TerminalRenderer::appendQuad(const QRectF& rect, const QRectF& uvRect,
     _instances.push_back(makeInstance(rect, uvRect, color));
 }
 
-void TerminalRenderer::appendSolidRect(const QRectF& rect, const QColor& color,
-                                       const QSize& pixelSize)
-{
-    const qreal atlasWidth = _glyphCache.atlas().config().pageSize.width();
-    const qreal atlasHeight = _glyphCache.atlas().config().pageSize.height();
-    appendQuad(rect,
-               QRectF(_solidGlyph.pixelRect.left() / atlasWidth,
-                      _solidGlyph.pixelRect.top() / atlasHeight,
-                      _solidGlyph.pixelRect.width() / atlasWidth,
-                      _solidGlyph.pixelRect.height() / atlasHeight),
-               color, pixelSize);
-}
-
-void TerminalRenderer::appendTexturedRect(const QRectF& rect, const QRect& atlasRect,
-                                          const QColor& color, const QSize& pixelSize)
-{
-    const qreal atlasWidth = _glyphCache.atlas().config().pageSize.width();
-    const qreal atlasHeight = _glyphCache.atlas().config().pageSize.height();
-    appendQuad(rect,
-               QRectF(atlasRect.left() / atlasWidth,
-                      atlasRect.top() / atlasHeight,
-                      atlasRect.width() / atlasWidth,
-                      atlasRect.height() / atlasHeight),
-               color, pixelSize);
-}
-
 NovaTerm::RenderCommand TerminalRenderer::makeSolidCommand(
     NovaTerm::RenderCommandType type,
     const QRectF& rect,
     const QColor& color) const
 {
-    const qreal atlasWidth = _glyphCache.atlas().config().pageSize.width();
-    const qreal atlasHeight = _glyphCache.atlas().config().pageSize.height();
-    return {
-        type,
-        rect,
-        // 纯色图元固定采样白色 texel 的中心。整格拉伸 texel 边界时，
-        // 高 DPI 下落在矩形边缘的像素会采样到相邻透明留白，形成网格接缝。
-        QRectF((_solidGlyph.pixelRect.left() + 0.5) / atlasWidth,
-               (_solidGlyph.pixelRect.top() + 0.5) / atlasHeight,
-               0.0, 0.0),
-        color,
-        _solidGlyph.pageId,
-        _solidGlyph.pageGeneration
-    };
+    return {type, rect, {}, color};
 }
 
 void TerminalRenderer::requestFullFrame()
@@ -2748,13 +2677,12 @@ void TerminalRenderer::appendCellCommands(
         contents.last().cellColumn = cellColumn;
 }
 
-bool TerminalRenderer::rebuildCommandRows(
+void TerminalRenderer::rebuildCommandRows(
     const NovaTerm::RendererSnapshot& screen,
     const std::vector<bool>& dirtyRows,
     QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,
     quint64& commandsGenerated)
 {
-    const quint64 generationBefore = _atlasGeneration;
     dirtySpans.resize(qsizetype(dirtyRows.size()));
     for (int row = 0; row < int(dirtyRows.size()); ++row) {
         if (!dirtyRows[row])
@@ -2767,7 +2695,6 @@ bool TerminalRenderer::rebuildCommandRows(
         _renderStatistics.dirtyBlocksRebuilt += quint64(
             std::max<qsizetype>(1, dirtySpans[row].size()));
     }
-    return _atlasGeneration != generationBefore;
 }
 
 void TerminalRenderer::rebuildCommandRow(
@@ -2991,8 +2918,44 @@ void TerminalRenderer::appendCursorCommand(
         cursorRect = QRectF(point.x(), point.y() + _cellHeight - 2, _cellWidth, 2);
     else if (cursor.shape == NovaTerm::CursorShape::BarLeft)
         cursorRect = QRectF(point.x(), point.y(), 2, _cellHeight);
+    const auto& row = _commandBuffer.row(position.row);
+    int glyphColumn = position.col;
+    if (cursor.shape == NovaTerm::CursorShape::Block) {
+        // 宽字的两格共享首列的背景命令；光标落在任意一半都覆盖完整字形。
+        const auto after = std::upper_bound(row.backgrounds.cbegin(), row.backgrounds.cend(),
+            position.col, [](int col, const auto& cmd) { return col < cmd.cellColumn; });
+        if (after != row.backgrounds.cbegin()) {
+            const auto& background = *std::prev(after);
+            if (background.rect.right() > point.x()) {
+                cursorRect = background.rect.translated(0, point.y());
+                glyphColumn = background.cellColumn;
+            }
+        }
+    }
     commands.push_back(makeSolidCommand(
         NovaTerm::RenderCommandType::Cursor, cursorRect, color));
+    if (cursor.shape != NovaTerm::CursorShape::Block)
+        return;
+    auto glyph = std::lower_bound(row.contents.cbegin(), row.contents.cend(), glyphColumn,
+        [](const auto& cmd, int col) { return cmd.cellColumn < col; });
+    for (; glyph != row.contents.cend() && glyph->cellColumn == glyphColumn; ++glyph) {
+        auto ink = *glyph;
+        ink.rect.translate(0, point.y());
+        if (!cursorRect.contains(ink.rect)) {
+            const QRectF clipped = ink.rect.intersected(cursorRect);
+            if (clipped.isEmpty())
+                continue;
+            const qreal u = ink.uvRect.width() / ink.rect.width();
+            const qreal v = ink.uvRect.height() / ink.rect.height();
+            ink.uvRect.adjust((clipped.left() - ink.rect.left()) * u,
+                              (clipped.top() - ink.rect.top()) * v,
+                              (clipped.right() - ink.rect.right()) * u,
+                              (clipped.bottom() - ink.rect.bottom()) * v);
+            ink.rect = clipped;
+        }
+        ink.color = qGray(color.rgb()) >= 128 ? Qt::black : Qt::white;
+        commands.push_back(ink);
+    }
 }
 
 void TerminalRenderer::appendSelectionCommands(

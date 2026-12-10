@@ -3,8 +3,8 @@
  * @brief  字形纹理 atlas：把多个字形位图打包到大尺寸纹理页中。
  *
  * GlyphAtlas 维护若干固定尺寸的纹理页（Page），按 shelf-pack（行式打包）
- * 算法分配矩形区域给每个字形。页按像素格式（Alpha8 / Rgba8）分类，
- * 互不混用。当页耗尽且未达内存上限时创建新页；达上限时回收最久未用
+ * 算法分配矩形区域给每个字形。优先按 Alpha8 / Rgba8 分页，
+ * 预算用满时可共享页内空位。页耗尽且未达内存上限时创建新页；达上限时回收最久未用
  * 的页。每个页有独立的 generation，回收或重置后递增，使旧 GlyphLocation
  * 失效，避免采样到错误纹理。
  *
@@ -71,13 +71,14 @@ public:
 
     /**
      * @brief 把栅格化后的字形位图写入 atlas。
-     *        优先尝试现有同格式页；都放不下时创建或回收一页再分配。
+     *        优先按格式分配页，预算已满时先使用其他页的空位，再考虑回收。
      * @param bitmap 栅格化结果。
      * @param frameNumber 当前帧号，更新页的 lastUsedFrame / retireFrame。
+     * @param retryFrame 可选输出。所有页仍在途时返回最早可回收帧号，其他情况为 0。
      * @return 成功返回 GlyphLocation；位图为空或无可用页返回 std::nullopt。
      */
     std::optional<GlyphLocation> insert(const GlyphBitmap& bitmap,
-                                        quint64 frameNumber);
+                                        quint64 frameNumber, quint64* retryFrame = nullptr);
 
     /**
      * @brief 检查 GlyphLocation 是否仍有效（页存在且 generation 匹配）。
@@ -141,7 +142,7 @@ private:
     static quint64 pageBytes(const QSize& size);
     static QVector<QRect> mergeDirtyRects(QVector<QRect> rects,
                                            const QRect& bounds);
-    int createOrRecyclePage(GlyphPixelFormat format, quint64 frameNumber);
+    int createOrRecyclePage(GlyphPixelFormat format, quint64 frameNumber, quint64* retryFrame);
     std::optional<QRect> allocate(Page& page, const QSize& size);
     void resetPage(Page& page, GlyphPixelFormat format, quint64 frameNumber);
 

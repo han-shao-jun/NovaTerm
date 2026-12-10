@@ -346,7 +346,6 @@ private:
     struct GlyphDrainResult
     {
         bool glyphsReady{false};
-        bool atlasInvalidated{false};
         bool hadReadyBitmaps{false};
     };
     struct FramePlan
@@ -365,14 +364,14 @@ private:
     FramePlan consumePendingFrameRequests(bool atlasInvalidated);
     void prepareFrameDirtyState(FramePlan& plan, bool glyphsReady);
     NovaTerm::RendererSnapshot acquireConsistentSnapshot(FramePlan& plan);
-    bool buildFrameCommands(FramePlan& plan, NovaTerm::RendererSnapshot& screen);
+    void buildFrameCommands(FramePlan& plan, const NovaTerm::RendererSnapshot& screen);
     void submitGpuPass(QRhiCommandBuffer* cb, const QSize& pixelSize,
                        const FramePlan& plan, bool bufferReallocated);
     void finalizeFrameStatistics(const FramePlan& plan,
                                  const NovaTerm::RendererSnapshot& screen,
                                  bool hadReadyBitmaps);
 
-    bool rebuildCommandRows(const NovaTerm::RendererSnapshot& screen,
+    void rebuildCommandRows(const NovaTerm::RendererSnapshot& screen,
                             const std::vector<bool>& dirtyRows,
                             QVector<QVector<NovaTerm::DirtyColumnSpan>>& dirtySpans,
                             quint64& commandsGenerated);
@@ -398,10 +397,6 @@ private:
         const QColor& color) const;
     void appendCommandVertices(const NovaTerm::RenderCommand& command,
                                const QSize& pixelSize);
-    void appendSolidRect(const QRectF& rect, const QColor& color,
-                         const QSize& pixelSize);
-    void appendTexturedRect(const QRectF& rect, const QRect& atlasRect,
-                            const QColor& color, const QSize& pixelSize);
     [[nodiscard]] static GpuInstance makeInstance(const QRectF& rect,
                                                   const QRectF& uvRect,
                                                   const QColor& color);
@@ -505,7 +500,6 @@ private:
     std::vector<bool> _glyphPendingRows;
     int _buildingGlyphRow{-1};
     NovaTerm::GlyphCache _glyphCache;
-    NovaTerm::GlyphLocation _solidGlyph;
     // Keep the font's fractional advances.  Rounding every cell separately
     // makes the error accumulate across a line (Cascadia Mono at 16 px is
     // typically 9.6 px wide, not 10 px).
@@ -577,9 +571,10 @@ private:
     int _zoomWheelAccum{0};
 
     QRhi* _rhi{nullptr};
-    quint64 _atlasGeneration{0};
+    quint64 _atlasGeneration{0}; ///< 上次生成正文命令时采用的图集代际。
     qreal _atlasDpr{0.0};
     quint64 _frameNumber{0};
+    quint64 _glyphRetryFrame{0}; ///< 队首位图等待图集页退役；0 表示可以立即消费。
     // ── 跨帧复用的暂存缓冲（避免每帧堆分配/释放）────────────────
     /**
      * @brief placement uniform 的 CPU 侧副本，固定 kPlacementFloatCount 项。
@@ -640,6 +635,7 @@ private:
     int _overlayBaseVertex{0};
     int _overlayCapacityVertices{0};
     int _overlayVertexCount{0};
+    QSize _requestedGridSize; ///< 最近一次提交给异步解析器的网格尺寸。
     bool _fullFramePending{true};
     bool _explicitFullPending{true};
     bool _overlayPending{true};

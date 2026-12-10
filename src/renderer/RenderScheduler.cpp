@@ -67,6 +67,7 @@ void RenderScheduler::setEnabled(bool enabled)
     // 停绘期间不保留离散 damage：恢复时按最新快照统一重建。
     _pending.clear();
     _fullFramePending = true;
+    _coverageOnly = false;
     _overlayPending = true;
     if (_enabled)
         armTimer();
@@ -101,6 +102,7 @@ void RenderScheduler::schedule(const DirtyRegion& region, quint64 revision)
     if (shouldPromoteToFullFrame()) {
         _pending.clear();
         _fullFramePending = true;
+        _coverageOnly = true;
     }
     armTimer();
 }
@@ -111,6 +113,7 @@ void RenderScheduler::scheduleFullFrame(quint64 revision)
         ++_statistics.coalescedFrameRequests;
     _pending.clear();
     _fullFramePending = true;
+    _coverageOnly = false;
     _overlayPending = true;
     _pendingContentRevision = std::max(_pendingContentRevision, revision);
     armTimer();
@@ -141,6 +144,7 @@ void RenderScheduler::cancel()
     _timer.stop();
     _pending.clear();
     _fullFramePending = false;
+    _coverageOnly = false;
     _overlayPending = false;
     _pendingContentRevision = 0;
     _nextDeadlineNanoseconds = 0;
@@ -256,7 +260,8 @@ void RenderScheduler::submitFrame()
     const bool fullFrame = std::exchange(_fullFramePending, false);
     const bool overlayDirty = std::exchange(_overlayPending, false);
     const quint64 contentRevision = std::exchange(_pendingContentRevision, 0);
-    emit frameRequested(regions, fullFrame, overlayDirty, contentRevision);
+    const bool coverageOnly = std::exchange(_coverageOnly, false);
+    emit frameRequested(regions, fullFrame, overlayDirty, contentRevision, coverageOnly);
 }
 
 } // namespace NovaTerm

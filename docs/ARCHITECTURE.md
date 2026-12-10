@@ -387,7 +387,7 @@ Qt HTTP Server 6.8.3 安装头标记 `LicenseRef-Qt-Commercial OR GPL-3.0-only`�
 Windows 上，Ela 的交互缩放同步刷新只用于光栅窗口。启用 RHI 的窗口由 Qt
 调度重绘，可以合并连续尺寸变化引起的绘制请求。
 
-Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell block 缓存的 Render Command（`RenderCommandRow::backgrounds`/`contents` 恒按 `cellColumn` 升序，由 `mergeRowCommandsIncremental()` 线性合并），仅上传变化的 GPU Buffer 区间；块指纹与整行 identity 由 Core 同一次遍历产出。P5 Renderer 使用完整 cluster GlyphKey、字体 fallback、灰度/彩色多页 Atlas、局部纹理上传、实例化 Quad、material batch 和 GPU 行槽位环；Glyph Atlas 和 GPU 资源只属于 Renderer。
+Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell block 缓存的 Render Command（`RenderCommandRow::backgrounds`/`contents` 恒按 `cellColumn` 升序，由 `mergeRowCommandsIncremental()` 线性合并），仅上传变化的 GPU Buffer 区间；块指纹与整行 identity 由 Core 同一次遍历产出。备用屏在同批写入相距较远的位置时限量发布离散脏区，滚动仍沿用矩形搬移与合并。普通备用屏内容帧按块指纹剔除未变块，字体、配色、图集或尺寸失效时重建全帧。快照在模型锁内确定活动屏与尺寸，备用屏只读取活动行。P5 Renderer 使用完整 cluster GlyphKey、字体 fallback、灰度/彩色多页 Atlas、局部纹理上传、实例化 Quad、material batch 和 GPU 行槽位环；Glyph Atlas 和 GPU 资源只属于 Renderer。纯色图元直接输出颜色；块光标在其背景上重绘当前格的字形与装饰。
 
 历史显示行布局（`TerminalRenderer::_historyLayout`）**常驻有效**，不再按是否回看丢弃：
 
@@ -395,7 +395,7 @@ Renderer 读取稳定 Snapshot，把 DirtyRegion 转为 row-local、按 8-cell b
 - scrollback 增长或淘汰走增量维护：头部采用逻辑 head 移动索引（累计 ≥4096 且占存储一半时 compact），尾条逻辑行重折，其后新行逐条追加；宽字符提前软换行填充格在 `VTAdapter` 写入逻辑历史时按 libvterm 内部标记过滤。
 - 整页翻页完成后沿移动方向预读至多一页冷块，缓存就绪通知核对视口映射与历史逻辑版本，匹配时避免重复全屏重绘。
 
-Glyph 位图由 `AsyncGlyphRasterizer` 专用线程生成（请求/去重上限 512，结果上限 32，单图上限 256 KiB），只携带位图不持有 QRhi 对象；字体 generation 取消旧任务，析构停止并 join。GUI 线程在 `QRhiWidget` 绘制回调中消费位图并维护 Atlas 与 QRhi 资源。
+Glyph 位图由 `AsyncGlyphRasterizer` 专用线程生成（请求/去重上限 512，结果上限 32，单图上限 256 KiB），只携带位图不持有 QRhi 对象；字体 generation 取消旧任务，析构停止并 join。GUI 线程在 `QRhiWidget` 绘制回调中消费位图并维护 Atlas 与 QRhi 资源。灰度和彩色字形优先分页存放，预算用满时可使用其他 RGBA8 页的空位，着色方式由每个字形决定。需要回收且所有页都在途时，位图保留在有界结果队列内，渲染器推进到最早回收帧后重新插入。
 
 ### 3.6 Transport
 

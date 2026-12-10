@@ -74,7 +74,8 @@ signals:
     void frameRequested(const QVector<NovaTerm::DirtyRegion>& regions,
                         bool fullFrame,
                         bool overlayDirty,
-                        quint64 contentRevision);
+                        quint64 contentRevision,
+                        bool coverageOnly = false);
 
 private slots:
     void submitFrame();
@@ -99,6 +100,7 @@ private:
     QTimer _timer;
     QVector<DirtyRegion> _pending;
     bool _fullFramePending{false};
+    bool _coverageOnly{false}; ///< 普通脏区提升为全屏，缓存仍可按块复用。
     bool _enabled{true};
     bool _overlayPending{false};
     quint64 _pendingContentRevision{0};

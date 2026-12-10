@@ -237,10 +237,30 @@ void AsyncGlyphRasterizer::run()
 
 std::deque<GlyphBitmap> AsyncGlyphRasterizer::takeResults()
 {
-    const std::lock_guard<std::mutex> lock(_mutex);
     std::deque<GlyphBitmap> result;
-    result.swap(_results);
-    for (const auto& bitmap : result) {
+    consumeResults([&result](const GlyphBitmap& bitmap) {
+        result.push_back(bitmap);
+        return true;
+    });
+    return result;
+}
+
+void AsyncGlyphRasterizer::consumeResults(
+    const std::function<bool(const GlyphBitmap&)>& consume)
+{
+    std::unique_lock<std::mutex> lock(_mutex);
+    // 重新允许 worker 为本批之后到达的结果发送通知。
+    _notified = false;
+    const auto count = _results.size();
+    for (std::size_t i = 0; i < count && !_results.empty(); ++i) {
+        // QImage 共享位图；处理期间队首仍计入 32 项背压和任务去重。
+        const auto bitmap = _results.front();
+        lock.unlock();
+        const bool accepted = consume(bitmap);
+        lock.lock();
+        if (!accepted || _results.empty() || !(_results.front().key == bitmap.key))
+            break;
+        _results.pop_front();
         _pending.remove(bitmap.key);
         if (bitmap.image.isNull()) {
             // 负缓存独立于活动请求。回收最早失败项，避免永久堵塞正常字形。
@@ -250,9 +270,8 @@ std::deque<GlyphBitmap> AsyncGlyphRasterizer::takeResults()
             _failedOrder.enqueue(bitmap.key);
         }
     }
-    _notified = false;
-    _changed.notify_one();
-    return result;
+    if (count != 0)
+        _changed.notify_one();
 }
 
 void AsyncGlyphRasterizer::cancelBeforeGeneration(quint64 generation)

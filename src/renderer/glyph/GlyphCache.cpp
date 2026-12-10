@@ -57,8 +57,10 @@ bool GlyphCache::purgeStaleEntries()
 }
 
 std::optional<GlyphLocation> GlyphCache::insert(const GlyphBitmap& bitmap,
-                                                quint64 frameNumber)
+                                                quint64 frameNumber, quint64* retryFrame)
 {
+    if (retryFrame)
+        *retryFrame = 0;
     // 栅格化期间字体可能已变更：sourceGeneration 与 key.fontGeneration
     // 不一致说明这个位图已过时，直接丢弃避免写入错误字形。
     if (bitmap.sourceGeneration != bitmap.key.fontGeneration) {
@@ -69,7 +71,7 @@ std::optional<GlyphLocation> GlyphCache::insert(const GlyphBitmap& bitmap,
     // glyphCacheHits/Misses 诊断指标（旧实现把每次插入都记成一次 miss）。
     if (auto existing = findEntry(bitmap.key, frameNumber))
         return existing;
-    auto location = _atlas.insert(bitmap, frameNumber);
+    auto location = _atlas.insert(bitmap, frameNumber, retryFrame);
     if (!location) {
         ++_statistics.failed;
         return std::nullopt;

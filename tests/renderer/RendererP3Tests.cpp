@@ -39,6 +39,21 @@ public:
     }
     static std::deque<NovaTerm::GlyphBitmap> takeGlyphs(TerminalRenderer& renderer) { return renderer._glyphRasterQueue.takeResults(); }
     static qreal baseline(const TerminalRenderer& renderer) { return renderer._fm->ascent(); }
+    static QVector<NovaTerm::RenderCommand> overhangingCursorInk(TerminalRenderer& renderer) {
+        setCellMetrics(renderer, 10, 20);
+        renderer._commandBuffer.resize(2, 3);
+        auto& row = renderer._commandBuffer.mutableRow(1);
+        row.contents.push_back({NovaTerm::RenderCommandType::GlyphInstance,
+            QRectF(8, -2, 16, 24), QRectF(0, 0, 0.5, 0.75), Qt::white, 0, 1, 1});
+        NovaTerm::CursorState cursor;
+        cursor.position = {1, 1};
+        cursor.visible = true;
+        cursor.blink = false;
+        cursor.shape = NovaTerm::CursorShape::Block;
+        QVector<NovaTerm::RenderCommand> commands;
+        renderer.appendCursorCommand(commands, cursor, 2, 3);
+        return commands;
+    }
     static void attach(TerminalRenderer& renderer, QRhi* rhi) {
         renderer._rhi = rhi;
         renderer._bufferBudget = NovaTerm::BufferBudget(16384, 1024);
@@ -111,6 +126,22 @@ public:
         }
         return found;
     }
+    static bool fillAndPinOnlyPage(TerminalRenderer& renderer) {
+        NovaTerm::GlyphBitmap bitmap;
+        bitmap.key.cluster = QStringLiteral("fill-page");
+        bitmap.key.fontGeneration = renderer._fontManager.generation();
+        bitmap.sourceGeneration = bitmap.key.fontGeneration;
+        bitmap.image = QImage(253, 253, QImage::Format_RGBA8888);
+        bitmap.image.fill(Qt::transparent);
+        auto location = renderer._glyphCache.insert(bitmap, renderer._frameNumber);
+        if (!location)
+            return false;
+        renderer._glyphCache.atlas().pin(*location, renderer._frameNumber + 8);
+        return true;
+    }
+    static quint64 atlasFailures(const TerminalRenderer& renderer) {
+        return renderer._glyphCache.atlas().statistics().allocationFailures;
+    }
     static bool evictAtlasOnOverlay(TerminalRenderer& renderer) {
         const auto generation = renderer._glyphCache.atlas().generation();
         NovaTerm::GlyphBitmap bitmap;
@@ -125,7 +156,7 @@ public:
         // 足以迫使旧页回收，同时给当前可见字形保留驻留空间。
         bitmap.key.cluster = QStringLiteral("__evict_previous_view__");
         bitmap.image = QImage(220, 240, QImage::Format_RGBA8888);
-        bitmap.image.fill(Qt::white);
+        bitmap.image.fill(Qt::transparent);
         const auto inserted = renderer._glyphCache.insert(bitmap, renderer._frameNumber);
         renderer.requestOverlayFrame();
         return inserted.has_value() && renderer._glyphCache.atlas().generation() != generation;
@@ -147,6 +178,14 @@ class RendererP3Tests : public QObject
     Q_OBJECT
 
 private slots:
+    void blockCursorClipsOverhangingInk() {
+        TerminalCore core(3, 2);
+        TerminalRenderer renderer(&core);
+        const auto overlays = TerminalRendererTestAccess::overhangingCursorInk(renderer);
+        QCOMPARE(overlays.size(), 2);
+        QCOMPARE(overlays.back().rect, QRectF(10, 20, 10, 20));
+        QCOMPARE(overlays.back().uvRect, QRectF(0.0625, 0.0625, 0.3125, 0.625));
+    }
     void highlightMapsTextToWideCells() {
         TerminalCore core(12, 1);
         TerminalRenderer renderer(&core);
@@ -304,6 +343,9 @@ private slots:
     void escapedAssertionPreservesHighlight();
     void spaceCombiningClusterRequestsGlyph();
     void atlasEvictionRepairsOverlayOnlyFrame();
+    void staticAlternateScreenRetriesPinnedAtlas();
+    void alternateSparseFrameAndBlockCursor();
+    void viewportResizeKeepsLatestRequest();
     void atlasEvictionWaitsForColdHistory();
     void benchmarkJumpTargetsAlwaysChangeViewport();
 };
@@ -392,6 +434,45 @@ void RendererP3Tests::spaceCombiningClusterRequestsGlyph()
     QVERIFY(!results.front().image.isNull());
 }
 
+void RendererP3Tests::staticAlternateScreenRetriesPinnedAtlas()
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        QSKIP("需要带 GPU 的窗口平台");
+    TerminalCore core(40, 6);
+    TerminalRenderer renderer(&core);
+    TerminalRendererTestAccess::smallAtlas(renderer);
+    renderer.resize(400, 160);
+    renderer.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&renderer));
+    core.writeInput("\x1b[?1049h\x1b[?25l");
+    QVERIFY(core.waitForIdle());
+    const auto revision = core.modelRevision();
+    QTRY_VERIFY(renderer.renderStatistics().lastRenderedRevision >= revision);
+    QVERIFY(TerminalRendererTestAccess::fillAndPinOnlyPage(renderer));
+    const auto before = renderer.renderStatistics();
+    core.writeInput("X");
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(TerminalRendererTestAccess::atlasFailures(renderer) > 0);
+    // 隐藏光标且不再输入，仅通过正常帧调度等待图集页退役。
+    QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 1500);
+    QCOMPARE(renderer.renderStatistics().glyphRasters - before.glyphRasters, 1u);
+    const auto frames = renderer.renderStatistics().framesRendered;
+    QTest::qWait(180);
+    QCOMPARE(renderer.renderStatistics().framesRendered, frames);
+
+    const auto image = renderer.grabFramebuffer();
+    QVERIFY(!image.isNull());
+    const qreal dpr = renderer.devicePixelRatioF();
+    const int width = qFloor(TerminalRendererTestAccess::cellWidth(renderer) * dpr);
+    const int height = qFloor(TerminalRendererTestAccess::cellHeight(renderer) * dpr);
+    const QRgb background = image.pixel(width + 1, 1);
+    bool hasInk = false;
+    for (int y = 0; y < height && !hasInk; ++y)
+        for (int x = 0; x < width && !hasInk; ++x)
+            hasInk = image.pixel(x, y) != background;
+    QVERIFY(hasInk);
+}
+
 void RendererP3Tests::atlasEvictionRepairsOverlayOnlyFrame()
 {
     if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
@@ -403,13 +484,88 @@ void RendererP3Tests::atlasEvictionRepairsOverlayOnlyFrame()
     renderer.show();
     QVERIFY(QTest::qWaitForWindowExposed(&renderer));
     QVERIFY(core.waitForIdle());
-    QVERIFY(core.writeInput("\x1b[?25lAAAAAAAAAAAAAAAAAAAAAAAA").fullyAccepted());
+    QVERIFY(core.writeInput("\x1b[?1049h\x1b[?25l\x1b[48;2;0;80;120m\x1b[2JAAAAAAAAAAAAAAAAAAAAAAAA").fullyAccepted());
     QVERIFY(core.waitForIdle());
     QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 5000);
     const auto rowsBefore = renderer.renderStatistics().rowsRebuilt;
     QVERIFY(TerminalRendererTestAccess::evictAtlasOnOverlay(renderer));
     QTRY_VERIFY_WITH_TIMEOUT(renderer.renderStatistics().rowsRebuilt > rowsBefore, 1500);
     QTRY_VERIFY_WITH_TIMEOUT(TerminalRendererTestAccess::glyphCommandsReady(renderer), 5000);
+    const QImage frame = renderer.grabFramebuffer();
+    QVERIFY(!frame.isNull());
+    QCOMPARE(frame.pixelColor(40, 45), QColor(0, 80, 120));
+}
+
+void RendererP3Tests::alternateSparseFrameAndBlockCursor()
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        QSKIP("需要带 GPU 的窗口平台");
+    TerminalCore core(120, 40);
+    TerminalRenderer renderer(&core);
+    const qreal w = TerminalRendererTestAccess::cellWidth(renderer);
+    const qreal h = TerminalRendererTestAccess::cellHeight(renderer);
+    renderer.resize(qCeil(w * 120), qCeil(h * 40));
+    renderer.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&renderer));
+    core.writeInput("\x1b[?1049h\x1b[?25l\x1b[HXY");
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(TerminalRendererTestAccess::glyphCommandsReady(renderer));
+    const auto before = renderer.renderStatistics();
+    core.writeInput("\x1b[HYY\x1b[40;119HX");
+    QVERIFY(core.waitForIdle());
+    const auto revision = core.modelRevision();
+    QTRY_VERIFY(renderer.renderStatistics().lastRenderedRevision >= revision);
+    const auto sparse = renderer.renderStatistics();
+    QCOMPARE(sparse.rowsRebuilt - before.rowsRebuilt, 2u);
+    const auto uploaded = sparse.contentUploadBytes - before.contentUploadBytes;
+    QVERIFY(uploaded > 0);
+    QVERIFY(uploaded <= 2 * 8 * 5 * sizeof(TerminalRenderer::GpuInstance));
+    // 全屏擦除后按原值写回首行，最终只改变末行。
+    const auto afterCorners = renderer.renderStatistics();
+    core.writeInput("\x1b[2J\x1b[HYY\x1b[40;119HY");
+    QVERIFY(core.waitForIdle());
+    const auto fullDamageRevision = core.modelRevision();
+    QTRY_VERIFY(renderer.renderStatistics().lastRenderedRevision >= fullDamageRevision);
+    QCOMPARE(renderer.renderStatistics().rowsRebuilt - afterCorners.rowsRebuilt, 1u);
+    const auto beforeCursor = renderer.renderStatistics().framesRendered;
+    core.writeInput("\x1b[H\x1b[2 q\x1b[?25h");
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(renderer.renderStatistics().framesRendered > beforeCursor);
+    const auto frame = renderer.grabFramebuffer();
+    QVERIFY(!frame.isNull());
+    const auto cursorColor = renderer.colorScheme().cursorColor.rgb();
+    const qreal dpr = renderer.devicePixelRatioF();
+    int cursorPixels = 0;
+    int inkPixels = 0;
+    for (int y = 1; y < int(h * dpr) - 1; ++y) {
+        for (int x = 1; x < int(w * dpr) - 1; ++x) {
+            if (frame.pixelColor(x, y).rgb() == cursorColor)
+                ++cursorPixels;
+            else
+                ++inkPixels;
+        }
+    }
+    QVERIFY(cursorPixels > 0);
+    QVERIFY(inkPixels > 0);
+}
+
+void RendererP3Tests::viewportResizeKeepsLatestRequest()
+{
+    TerminalCore core(120, 40);
+    TerminalRenderer renderer(&core);
+    const QSize original(qCeil(TerminalRendererTestAccess::cellWidth(renderer) * 120),
+                         qCeil(TerminalRendererTestAccess::cellHeight(renderer) * 40));
+    renderer.resize(original);
+    renderer.show();
+    QVERIFY(core.waitForIdle());
+    core.writeInput("\x1b[?1049h");
+    QVERIFY(core.waitForIdle());
+    core.writeInput(QByteArray(4 * 1024 * 1024, 'Q'));
+    renderer.resize(original / 2);
+    renderer.resize(original);
+    QVERIFY(core.waitForIdle(10000));
+    QCOMPARE(core.columns(), 120);
+    QCOMPARE(core.rows(), 40);
 }
 
 void RendererP3Tests::atlasEvictionWaitsForColdHistory()

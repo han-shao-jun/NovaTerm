@@ -38,20 +38,20 @@ std::optional<QRect> GlyphAtlas::allocate(Page& page, const QSize& size)
 {
     const int paddedWidth = size.width() + 2 * _config.padding;
     const int paddedHeight = size.height() + 2 * _config.padding;
-    if (paddedWidth > page.image.width() || paddedHeight > page.image.height())
-        return std::nullopt;
-    // 当前行剩余宽度不够：换行，y 前进到下一行顶部。
-    if (page.x + paddedWidth > page.image.width()) {
-        page.x = 1;
-        page.y += page.rowHeight;
-        page.rowHeight = 0;
+    int x = page.x;
+    int y = page.y;
+    const bool wrap = paddedWidth > page.image.width() - x;
+    if (wrap) {
+        x = 1;
+        y += page.rowHeight;
     }
-    if (page.y + paddedHeight > page.image.height())
+    if (paddedHeight > page.image.height() - y)
         return std::nullopt;
-    QRect result(page.x + _config.padding, page.y + _config.padding,
-                 size.width(), size.height());
-    page.x += paddedWidth;
-    page.rowHeight = std::max(page.rowHeight, paddedHeight);
+    // 成功后才提交换行，失败时原行剩余的空间仍可供较小字形使用。
+    QRect result(x + _config.padding, y + _config.padding, size.width(), size.height());
+    page.x = x + paddedWidth;
+    page.y = y;
+    page.rowHeight = wrap ? paddedHeight : std::max(page.rowHeight, paddedHeight);
     return result;
 }
 
@@ -78,7 +78,7 @@ void GlyphAtlas::resetPage(Page& page, GlyphPixelFormat format,
 }
 
 int GlyphAtlas::createOrRecyclePage(GlyphPixelFormat format,
-                                    quint64 frameNumber)
+                                    quint64 frameNumber, quint64* retryFrame)
 {
     const quint64 bytes = pageBytes(_config.pageSize);
     // 内存预算允许：直接新建一页。
@@ -87,6 +87,8 @@ int GlyphAtlas::createOrRecyclePage(GlyphPixelFormat format,
         page.id = _pages.size();
         page.format = format;
         page.image = QImage(_config.pageSize, QImage::Format_RGBA8888);
+        if (page.image.isNull())
+            return -1;
         page.image.fill(Qt::transparent);
         page.image.setPixelColor(0, 0, Qt::white);
         page.lastUsedFrame = frameNumber;
@@ -104,43 +106,59 @@ int GlyphAtlas::createOrRecyclePage(GlyphPixelFormat format,
     // 预算已满：在已退役（retireFrame <= frameNumber）的页中选最久未用的回收。
     int candidate = -1;
     quint64 oldest = std::numeric_limits<quint64>::max();
+    quint64 firstRetireFrame = std::numeric_limits<quint64>::max();
     for (int index = 0; index < _pages.size(); ++index) {
         const Page& page = _pages[index];
+        firstRetireFrame = std::min(firstRetireFrame, page.retireFrame);
         if (page.retireFrame > frameNumber || page.lastUsedFrame >= oldest)
             continue;
         candidate = index;
         oldest = page.lastUsedFrame;
     }
-    if (candidate < 0)
+    if (candidate < 0) {
+        if (retryFrame)
+            *retryFrame = firstRetireFrame;
         return -1;
+    }
     resetPage(_pages[candidate], format, frameNumber);
     ++_statistics.pageEvictions;
     return candidate;
 }
 
 std::optional<GlyphLocation> GlyphAtlas::insert(const GlyphBitmap& bitmap,
-                                                quint64 frameNumber)
+                                                quint64 frameNumber, quint64* retryFrame)
 {
-    if (bitmap.image.isNull()) {
+    if (retryFrame)
+        *retryFrame = 0;
+    // 货架从 (1,1) 开始，两侧还要留出 padding。放不进空页时禁止淘汰已有页。
+    const qint64 margin = 1 + 2 * qint64(_config.padding);
+    if (bitmap.image.isNull()
+        || bitmap.image.width() + margin > _config.pageSize.width()
+        || bitmap.image.height() + margin > _config.pageSize.height()) {
         ++_statistics.allocationFailures;
         return std::nullopt;
     }
     const GlyphPixelFormat format = bitmap.actualFormat.value_or(bitmap.key.format);
     // 优先在现有同格式页中尝试分配。
-    int target = -1;
     std::optional<QRect> rect;
-    for (int index = 0; index < _pages.size(); ++index) {
-        if (_pages[index].format != format)
-            continue;
-        rect = allocate(_pages[index], bitmap.image.size());
-        if (rect) {
-            target = index;
-            break;
+    const auto tryPages = [&](GlyphPixelFormat preferredFormat) {
+        for (Page& page : _pages) {
+            if (page.format == preferredFormat) {
+                rect = allocate(page, bitmap.image.size());
+                if (rect)
+                    return page.id;
+            }
         }
-    }
+        return -1;
+    };
+    int target = tryPages(format);
+    // 所有页均为 RGBA8。预算用满时优先复用另一类页的空位，着色仍由字形自身决定。
+    if (target < 0 && _statistics.currentBytes + pageBytes(_config.pageSize) > _config.byteBudget)
+        target = tryPages(format == GlyphPixelFormat::Alpha8 ? GlyphPixelFormat::Rgba8
+                                                             : GlyphPixelFormat::Alpha8);
     // 现有页都放不下：新建或回收一页。
     if (target < 0) {
-        target = createOrRecyclePage(format, frameNumber);
+        target = createOrRecyclePage(format, frameNumber, retryFrame);
         if (target >= 0)
             rect = allocate(_pages[target], bitmap.image.size());
     }
@@ -167,8 +185,7 @@ std::optional<GlyphLocation> GlyphAtlas::insert(const GlyphBitmap& bitmap,
 bool GlyphAtlas::isValid(const GlyphLocation& location) const
 {
     return location.pageId >= 0 && location.pageId < _pages.size()
-        && _pages[location.pageId].generation == location.pageGeneration
-        && _pages[location.pageId].format == location.format;
+        && _pages[location.pageId].generation == location.pageGeneration;
 }
 
 void GlyphAtlas::touch(const GlyphLocation& location, quint64 frameNumber)

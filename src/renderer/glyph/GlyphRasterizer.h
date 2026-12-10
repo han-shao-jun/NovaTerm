@@ -102,6 +102,8 @@ public:
     AsyncGlyphRasterizer& operator=(AsyncGlyphRasterizer&&) = delete;
     void setReadyCallback(std::function<void()> callback);
     bool enqueue(Task task);
+    /** @brief 单消费者锁外处理本批结果；返回 false 将队首保留至调用方下次重试。 */
+    void consumeResults(const std::function<bool(const GlyphBitmap&)>& consume);
     std::deque<GlyphBitmap> takeResults();
     void cancelBeforeGeneration(quint64 generation);
     void stop();

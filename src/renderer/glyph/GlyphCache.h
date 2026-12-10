@@ -50,11 +50,12 @@ public:
      *        说明栅格化时字体已变更，结果作废直接返回 std::nullopt。
      * @param bitmap 栅格化结果。
      * @param frameNumber 当前帧号。
+     * @param retryFrame 可选输出。仅图集页暂不可回收时返回下一次可重试的帧号。
      * @return 插入成功返回 GlyphLocation；atlas 无可用页或 generation
      *         不匹配时返回 std::nullopt。
      */
     std::optional<GlyphLocation> insert(const GlyphBitmap& bitmap,
-                                        quint64 frameNumber);
+                                        quint64 frameNumber, quint64* retryFrame = nullptr);
 
     /**
      * @brief 清除所有 fontGeneration != generation 的条目。字体变更后

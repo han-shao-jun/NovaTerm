@@ -132,11 +132,15 @@ private slots:
     void rasterQueueIsBoundedDeduplicatedAndGenerationSafe();
     void rasterQueueStopCancelsPendingWork();
     void asyncRasterBurstAndCancellation();
+    void deferredRasterResultKeepsDeduplication();
     void asyncRasterFailuresDoNotExhaustActiveCapacity();
     void historyLogicalHeadPreservesIndices();
     void atlasSeparatesFormatsAndUploadsDirtyRects();
+    void mixedGlyphsFitInLastPage();
     void atlasDefersUploadsAtFrameBudget();
     void atlasEvictionHonorsFramesInFlight();
+    void oversizedGlyphPreservesResidentPage();
+    void failedAtlasAllocationPreservesShelf();
     void atlasResourceRebuildReuploadsResidentPages();
     void glyphCacheRejectsStaleGeneration();
     void glyphCacheWarmHitDoesNotUploadAgain();
@@ -213,6 +217,45 @@ void RendererP5Tests::asyncRasterBurstAndCancellation()
     worker.stop();
     QCOMPARE(worker.size(), 0);
     QVERIFY(!worker.enqueue({stale, font, 10, 20, true}));
+}
+
+void RendererP5Tests::deferredRasterResultKeepsDeduplication()
+{
+    NovaTerm::AsyncGlyphRasterizer worker;
+    NovaTerm::GlyphKey key;
+    key.cluster = QStringLiteral("X");
+    key.fontGeneration = 1;
+    const NovaTerm::AsyncGlyphRasterizer::Task task{
+        key, QFontDatabase::systemFont(QFontDatabase::FixedFont), 10, 20, true};
+    QVERIFY(worker.enqueue(task));
+    qint64 imageKey = 0;
+    QTRY_VERIFY(([&] {
+        worker.consumeResults([&](const NovaTerm::GlyphBitmap& result) {
+            imageKey = result.image.cacheKey();
+            return false;
+        });
+        return imageKey != 0;
+    })());
+    QVERIFY(worker.enqueue(task));
+    QCOMPARE(worker.size(), 1);
+    QCOMPARE(worker.statistics().enqueued, 1u);
+    const auto ready = worker.takeResults();
+    QCOMPARE(ready.size(), 1u);
+    QCOMPARE(ready.front().image.cacheKey(), imageKey);
+    QCOMPARE(worker.size(), 0);
+
+    QVERIFY(worker.enqueue(task));
+    bool deferred = false;
+    QTRY_VERIFY(([&] {
+        worker.consumeResults([&](const NovaTerm::GlyphBitmap&) {
+            deferred = true;
+            return false;
+        });
+        return deferred;
+    })());
+    worker.cancelBeforeGeneration(2);
+    QVERIFY(worker.takeResults().empty());
+    QCOMPARE(worker.size(), 0);
 }
 
 void RendererP5Tests::asyncRasterFailuresDoNotExhaustActiveCapacity()
@@ -645,6 +688,25 @@ void RendererP5Tests::atlasSeparatesFormatsAndUploadsDirtyRects()
     QVERIFY(uploads.front().bytes() < quint64(64 * 64 * 4));
 }
 
+void RendererP5Tests::mixedGlyphsFitInLastPage()
+{
+    NovaTerm::GlyphAtlasConfig config;
+    config.pageSize = QSize(32, 32);
+    config.byteBudget = 32 * 32 * 4;
+    NovaTerm::GlyphAtlas atlas(config);
+    using Format = NovaTerm::GlyphPixelFormat;
+    const auto gray = atlas.insert(bitmap(QStringLiteral("a"), Format::Alpha8), 1);
+    auto emoji = bitmap(QStringLiteral("emoji"), Format::Rgba8);
+    emoji.image.fill(Qt::red);
+    const auto color = atlas.insert(emoji, 2);
+    QVERIFY(gray && color);
+    QVERIFY(atlas.isValid(*gray) && atlas.isValid(*color));
+    QCOMPARE(color->format, Format::Rgba8);
+    QCOMPARE(atlas.pageImage(gray->pageId)->pixelColor(gray->pixelRect.center()), QColor(Qt::white));
+    QCOMPARE(atlas.pageImage(color->pageId)->pixelColor(color->pixelRect.center()), QColor(Qt::red));
+    QCOMPARE(atlas.statistics().pageEvictions, 0u);
+}
+
 void RendererP5Tests::atlasDefersUploadsAtFrameBudget()
 {
     NovaTerm::GlyphAtlasConfig config;
@@ -671,6 +733,41 @@ void RendererP5Tests::atlasDefersUploadsAtFrameBudget()
     QCOMPARE(secondFrame.size(), 1);
     QVERIFY(atlas.takeUploads(256).isEmpty());
     QVERIFY(!atlas.hasPendingUploads());
+}
+
+void RendererP5Tests::oversizedGlyphPreservesResidentPage()
+{
+    NovaTerm::GlyphAtlasConfig config;
+    config.pageSize = QSize(16, 16);
+    config.byteBudget = 16 * 16 * 4;
+    NovaTerm::GlyphAtlas atlas(config);
+    const auto format = NovaTerm::GlyphPixelFormat::Alpha8;
+    const auto resident = atlas.insert(bitmap(QStringLiteral("a"), format, QSize(10, 10)), 1);
+    QVERIFY(resident);
+    quint64 retry = 1;
+    QVERIFY(!atlas.insert(bitmap(QStringLiteral("large"), format, QSize(20, 8)), 10, &retry));
+    QCOMPARE(retry, 0u);
+    QVERIFY(atlas.isValid(*resident));
+    QCOMPARE(atlas.statistics().pageEvictions, 0u);
+}
+
+void RendererP5Tests::failedAtlasAllocationPreservesShelf()
+{
+    NovaTerm::GlyphAtlasConfig config;
+    config.pageSize = QSize(16, 16);
+    config.byteBudget = 16 * 16 * 4;
+    NovaTerm::GlyphAtlas atlas(config);
+    const auto format = NovaTerm::GlyphPixelFormat::Alpha8;
+    const auto first = atlas.insert(bitmap(QStringLiteral("a"), format, QSize(6, 10)), 1);
+    QVERIFY(first);
+    quint64 retry = 0;
+    QVERIFY(!atlas.insert(bitmap(QStringLiteral("b"), format, QSize(8, 8)), 2, &retry));
+    QCOMPARE(retry, 4u);
+    const auto small = atlas.insert(bitmap(QStringLiteral("c"), format, QSize(4, 4)), 2, &retry);
+    QVERIFY(small);
+    QCOMPARE(retry, 0u);
+    QCOMPARE(first->pixelRect.top(), small->pixelRect.top());
+    QVERIFY(atlas.isValid(*first));
 }
 
 void RendererP5Tests::atlasEvictionHonorsFramesInFlight()
