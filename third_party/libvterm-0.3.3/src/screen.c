@@ -53,6 +53,7 @@ struct VTermScreen
   VTermDamageSize damage_merge;
   /* start_row == -1 => no damage */
   VTermRect damaged;
+  unsigned int sparse_damage_count; /* 本次 flush 前已发布的备用屏离散矩形数 */
   VTermRect pending_scrollrect;
   int pending_scroll_downward, pending_scroll_rightward;
 
@@ -83,6 +84,13 @@ static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
 {
   cell->chars[0] = 0;
   cell->pen = screen->pen;
+}
+
+/* 擦除时保留当前颜色与行的双宽/双高属性，清除字符装饰。 */
+static inline void erasecell(const VTermScreen *screen, ScreenCell *cell, int dwl, int dhl)
+{
+  cell->chars[0] = 0;
+  cell->pen = (ScreenPen){ .fg = screen->pen.fg, .bg = screen->pen.bg, .dwl = dwl, .dhl = dhl };
 }
 
 static inline ScreenCell *getcell(const VTermScreen *screen, int row, int col)
@@ -150,7 +158,20 @@ static void damagerect(VTermScreen *screen, VTermRect rect)
 
   case VTERM_DAMAGE_SCREEN:
   case VTERM_DAMAGE_SCROLL:
-    /* Never emit damage event */
+    /* 备用屏常在同批次改写正文和状态栏。提前发布不相邻的旧矩形，
+     * 限制单批通知数；滚动期间沿用原包围盒及其坐标变换。 */
+    if(screen->damage_merge == VTERM_DAMAGE_SCROLL &&
+       screen->buffer == screen->buffers[BUFIDX_ALTSCREEN] &&
+       screen->pending_scrollrect.start_row == -1 && screen->damaged.start_row != -1 &&
+       screen->sparse_damage_count < 32 && screen->callbacks && screen->callbacks->damage &&
+       (screen->damaged.end_row < rect.start_row || rect.end_row < screen->damaged.start_row ||
+        screen->damaged.end_col < rect.start_col || rect.end_col < screen->damaged.start_col)) {
+      VTermRect previous = screen->damaged;
+      screen->damaged = rect;
+      screen->sparse_damage_count++;
+      (*screen->callbacks->damage)(previous, screen->cbdata);
+      return;
+    }
     if(screen->damaged.start_row == -1)
       screen->damaged = rect;
     else {
@@ -189,6 +210,16 @@ static int setwrappadding(VTermPos pos, void *user)
   return 1;
 }
 
+/* 单行改写触及宽字的一半时，将另一半纳入同一次修改和 damage。 */
+static VTermRect whole_glyphs_in_row(const ScreenCell *row, int cols, VTermRect rect)
+{
+  if(rect.start_col > 0 && row[rect.start_col].chars[0] == (uint32_t)-1)
+    rect.start_col--;
+  if(rect.end_col < cols && row[rect.end_col].chars[0] == (uint32_t)-1)
+    rect.end_col++;
+  return rect;
+}
+
 static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
 {
   VTermScreen *screen = user;
@@ -196,6 +227,14 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
 
   if(!cell)
     return 0;
+
+  const int width = info->width < screen->cols - pos.col ? info->width : screen->cols - pos.col;
+  VTermRect rect = {pos.row, pos.row+1, pos.col, pos.col+width};
+  rect = whole_glyphs_in_row(cell - pos.col, screen->cols, rect);
+  if(rect.start_col < pos.col)
+    erasecell(screen, cell - 1, info->dwl, info->dhl);
+  if(rect.end_col > pos.col + width)
+    erasecell(screen, cell + width, info->dwl, info->dhl);
 
   int i;
   for(i = 0; i < VTERM_MAX_CHARS_PER_CELL && info->chars[i]; i++) {
@@ -205,17 +244,11 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
   if(i < VTERM_MAX_CHARS_PER_CELL)
     cell->chars[i] = 0;
 
-  for(int col = 1; col < info->width; col++) {
-    getcell(screen, pos.row, pos.col + col)->chars[0] = (uint32_t)-1;
-    getcell(screen, pos.row, pos.col + col)->pen.wrap_padding = 0;
+  for(int col = 1; col < width; col++) {
+    cell[col].chars[0] = (uint32_t)-1;
+    cell[col].pen.wrap_padding = 0;
+    cell[col].pen.protected_cell = info->protected_cell;
   }
-
-  VTermRect rect = {
-    .start_row = pos.row,
-    .end_row   = pos.row+1,
-    .start_col = pos.col,
-    .end_col   = pos.col+info->width,
-  };
 
   cell->pen.protected_cell = info->protected_cell;
   cell->pen.dwl            = info->dwl;
@@ -320,14 +353,7 @@ static int erase_internal(VTermRect rect, int selective, void *user)
       if(selective && cell->pen.protected_cell)
         continue;
 
-      cell->chars[0] = 0;
-      cell->pen = (ScreenPen){
-        /* Only copy .fg and .bg; leave things like rv in reset state */
-        .fg = screen->pen.fg,
-        .bg = screen->pen.bg,
-      };
-      cell->pen.dwl = info->doublewidth;
-      cell->pen.dhl = info->doubleheight;
+      erasecell(screen, cell, info->doublewidth, info->doubleheight);
     }
   }
 
@@ -345,8 +371,25 @@ static int erase_user(VTermRect rect, int selective, void *user)
 
 static int erase(VTermRect rect, int selective, void *user)
 {
-  erase_internal(rect, selective, user);
-  return erase_user(rect, 0, user);
+  VTermScreen *screen = user;
+  if(rect.start_col == 0 && rect.end_col == screen->cols) {
+    erase_internal(rect, selective, user);
+    return erase_user(rect, 0, user);
+  }
+
+  if(rect.start_col >= rect.end_col)
+    return 1;
+  VTermRect damage = rect;
+  for(int row = rect.start_row; row < rect.end_row; row++) {
+    VTermRect line = {row, row + 1, rect.start_col, rect.end_col};
+    const ScreenCell *cells = getcell(screen, row, 0);
+    if(!cells)
+      continue;
+    line = whole_glyphs_in_row(cells, screen->cols, line);
+    erase_internal(line, selective, user);
+    rect_expand(&damage, &line);
+  }
+  return erase_user(damage, 0, user);
 }
 
 static int scrollrect(VTermRect rect, int downward, int rightward, void *user)
@@ -1016,6 +1059,7 @@ static VTermScreen *screen_new(VTerm *vt)
   screen->state = state;
 
   screen->damage_merge = VTERM_DAMAGE_CELL;
+  screen->sparse_damage_count = 0;
   screen->damaged.start_row = -1;
   screen->pending_scrollrect.start_row = -1;
 
@@ -1167,7 +1211,7 @@ int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCe
 
 /* NovaTerm 扩展：按行批量取出一段连续 Cell（见 vterm.h 说明）。
  * 与 vterm_screen_get_cell 等价，但整行只解析一次行指针，宽字符宽度改用
- * "右侧相邻格是延续标记"在单次左到右扫描中回填，省掉每格第二次 getcell。 */
+ * 同一行内直接读取右邻格的延续标记，省掉每格第二次 getcell。 */
 int vterm_screen_get_cells(const VTermScreen *screen, int row,
                            int start_col, int end_col,
                            VTermScreenCell *cells)
@@ -1212,11 +1256,8 @@ int vterm_screen_get_cells(const VTermScreen *screen, int row,
     cell->fg = intcell->pen.fg;
     cell->bg = intcell->pen.bg;
 
-    cell->width = 1;
-    /* 延续标记出现在宽字符右侧：见到标记就把前一格修正为 width = 2，
-     * 与逐格接口的 pos.col + 1 判定完全等价。 */
-    if(intcell->chars[0] == (uint32_t)-1 && col > start_col)
-      cells[col - start_col - 1].width = 2;
+    /* 区间的最后一格也可能是宽字首格，宽度取决于屏幕的右邻格。 */
+    cell->width = col + 1 < screen->cols && rowcells[col + 1].chars[0] == (uint32_t)-1 ? 2 : 1;
   }
 
   return end_col - start_col;
@@ -1290,6 +1331,7 @@ void *vterm_screen_get_unrecognised_fbdata(VTermScreen *screen)
 
 void vterm_screen_flush_damage(VTermScreen *screen)
 {
+  screen->sparse_damage_count = 0;
   if(screen->pending_scrollrect.start_row != -1) {
     vterm_scroll_rect(screen->pending_scrollrect, screen->pending_scroll_downward, screen->pending_scroll_rightward,
         moverect_user, erase_user, screen);

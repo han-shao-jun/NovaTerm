@@ -367,14 +367,7 @@ static int on_text(const char bytes[], size_t len, void *user)
 
     for( ; i < glyph_ends; i++) {
       chars[i - glyph_starts] = codepoints[i];
-      int this_width = vterm_unicode_width(codepoints[i]);
-#ifdef DEBUG
-      if(this_width < 0) {
-        fprintf(stderr, "Text with negative-width codepoint U+%04x\n", codepoints[i]);
-        abort();
-      }
-#endif
-      width += this_width;
+      width += vterm_unicode_width(codepoints[i]);
     }
 
     while(i < npoints && vterm_unicode_is_combining(codepoints[i]))
@@ -382,6 +375,10 @@ static int on_text(const char bytes[], size_t len, void *user)
 
     chars[glyph_ends - glyph_starts] = 0;
     i--;
+
+    /* 解码成控制码的字符簇不占格，也不推进光标。 */
+    if(width < 0)
+      continue;
 
 #ifdef DEBUG_GLYPH_COMBINE
     int printpos;
@@ -594,6 +591,11 @@ static void savecursor(VTermState *state, int save)
     VTermPos oldpos = state->pos;
 
     state->pos = state->saved[bufidx].pos;
+    /* 保存期间窗口可能缩小，向观察者发布前先裁剪到当前网格。 */
+    if(state->pos.row >= state->rows)
+      state->pos.row = state->rows - 1;
+    if(state->pos.col >= THISROWWIDTH(state))
+      state->pos.col = THISROWWIDTH(state) - 1;
 
     settermprop_bool(state, VTERM_PROP_CURSORVISIBLE, state->saved[bufidx].mode.cursor_visible);
     settermprop_bool(state, VTERM_PROP_CURSORBLINK,   state->saved[bufidx].mode.cursor_blink);
@@ -2165,7 +2167,9 @@ void vterm_state_reset(VTermState *state, int hard)
   state->mode.autowrap        = 1;
   state->mode.insert          = 0;
   state->mode.newline         = 0;
-  state->mode.alt_screen      = 0;
+  /* DECSTR 保留活动屏；RIS 通过属性回调同步屏幕缓冲与 lineinfo。 */
+  if(hard && state->mode.alt_screen)
+    settermprop_bool(state, VTERM_PROP_ALTSCREEN, 0);
   state->mode.origin          = 0;
   state->mode.leftrightmargin = 0;
   state->mode.bracketpaste    = 0;
