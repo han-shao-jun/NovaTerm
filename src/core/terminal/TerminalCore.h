@@ -165,13 +165,15 @@ public:
      *        渲染器的 revision 补回检查对 row revision 不超过它的行走 revision 分支、
      *        根本不读指纹（`TerminalRenderer.cpp` render 的补回段）。传 0（默认）
      *        表示对所有非脏行计算指纹，与旧行为一致。
+     * @param expectedColumns 非零且与当前列数不符时，与行数变化一样物化所有行。
      * @return 渲染快照，包含可见行 Cell 与行身份指纹。
      */
     NovaTerm::RendererSnapshot rendererSnapshot(
         const std::vector<bool>& dirtyRows, int scrollLine,
         NovaTerm::LineId anchorLine = 0,
         NovaTerm::isize anchorWrap = 0,
-        NovaTerm::u64 rendererContentRevision = 0) const;
+        NovaTerm::u64 rendererContentRevision = 0,
+        int expectedColumns = 0) const;
     NovaTerm::u64 modelRevision() const;
     NovaTerm::CursorState cursorState() const;
     void flushDamage();

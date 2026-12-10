@@ -91,6 +91,7 @@ struct TerminalSnapshot
 struct RendererSnapshot
 {
     static constexpr int IdentityBlockColumns = 8;
+    bool alternateScreen{false}; ///< 与活动行同锁采样，备用屏不拼接历史。
     bool historyPending{false};
     NovaTerm::HistoryReadStatus historyStatus{NovaTerm::HistoryReadStatus::Found};
     std::vector<PinnedHistoryLine> historyPins;

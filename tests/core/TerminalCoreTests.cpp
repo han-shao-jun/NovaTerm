@@ -149,6 +149,14 @@ private slots:
     void reverseIndexScrollPreservesContent();
     void partialScrollRegionPreservesOutsideRows();
     void alternateScreenKeepsIndependentRowRing();
+    void alternateResizeRestoresVisibleCursor();
+    void alternateResetKeepsCursorSlotsSeparate();
+    void alternateSnapshotIgnoresHistoryOffset();
+    void resizedSparseSnapshotContainsEveryRow();
+    void alternateCornersPublishSparseDamage();
+    void wideHalfOverwriteIsIndependentOfFlush();
+    void nonprintingCodepointKeepsTextPosition();
+    void eraseEitherHalfOfWideGlyph();
     void alternateScreenPreservesSavedCursor_data();
     void alternateScreenPreservesSavedCursor();
     void ansiCursorSaveRestoreDoesNotMoveOrDamage();
@@ -1720,11 +1728,7 @@ void TerminalCoreTests::batchedScreenEditsMatchIncrementalInput()
                     + " input=" + input.toHex();
                 QVERIFY2(batchedCell->chars == incrementalCell->chars,
                          context.constData());
-                // 注意：这里刻意不比较 width。宽字符的 width 由"右邻格是否为
-                // 延续标记"推导，而它只在脏矩形覆盖到自身时才被刷新，因此
-                // 分批边界不同会让 width 停留在旧值 —— 这是本次批量改造之前
-                // 就存在的缺陷（回退 VTAdapter 的按行同步同样复现），单独在
-                // wideCharacterWidthSurvivesBatchedSync 里按确定路径断言。
+                QVERIFY2(batchedCell->width == incrementalCell->width, context.constData());
                 QVERIFY2(std::memcmp(&batchedCell->attributes,
                                      &incrementalCell->attributes,
                                      sizeof(NovaTerm::CellAttributes)) == 0,
@@ -1807,6 +1811,130 @@ void TerminalCoreTests::partialScrollRegionPreservesOutsideRows()
     QCOMPARE(cell.chars[0], uint32_t('D'));
     QVERIFY(core.getCell(3, 0, cell));
     QCOMPARE(cell.chars[0], uint32_t(0));
+}
+
+void TerminalCoreTests::alternateResizeRestoresVisibleCursor()
+{
+    TerminalCore core(80, 24);
+    core.writeInput("\x1b[24;1H\x1b[?1049h");
+    QVERIFY(core.waitForIdle());
+    core.resize(80, 12);
+    QVERIFY(core.waitForIdle());
+    core.writeInput("\x1b[12;1H\x1b[?1049l");
+    QVERIFY(core.waitForIdle());
+    QCOMPARE(core.rendererSnapshot({}, 0).cursor.position.row, 11);
+}
+
+void TerminalCoreTests::alternateResetKeepsCursorSlotsSeparate()
+{
+    TerminalCore core(20, 12);
+    core.writeInput("\x1b[10;1H\x1b[?1049h\x1b[!p\x1b[2;3H\x1b" "7");
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.isAlternateScreen());
+    core.writeInput("\x1b[?1049l");
+    QVERIFY(core.waitForIdle());
+    QCOMPARE(core.cursorPosition().row, 9);
+    QCOMPARE(core.cursorPosition().col, 0);
+    core.writeInput("\x1b[?1049h\x1b" "c");
+    QVERIFY(core.waitForIdle());
+    QVERIFY(!core.isAlternateScreen());
+}
+
+void TerminalCoreTests::resizedSparseSnapshotContainsEveryRow()
+{
+    TerminalCore core(80, 12);
+    const std::vector<bool> dirty(12, false);
+    core.writeInput("\x1b[?1049h");
+    QVERIFY(core.waitForIdle());
+    for (const auto rows : {12, 8, 20}) {
+        core.resize(40, rows);
+        QVERIFY(core.waitForIdle());
+        const auto frame = core.rendererSnapshot(dirty, 0, 0, 0, core.modelRevision(), 80);
+        QCOMPARE(frame.rows, rows);
+        QCOMPARE(frame.columns, 40);
+        for (int row = 0; row < rows; ++row)
+            QVERIFY(frame.cellAt(row, 39));
+    }
+}
+
+void TerminalCoreTests::alternateSnapshotIgnoresHistoryOffset()
+{
+    TerminalCore core(20, 3);
+    core.writeInput("H\r\nI\r\nJ\r\nK\x1b[?1049h\x1b[HA\x1b[2;1HB\x1b[3;1HC");
+    QVERIFY(core.waitForIdle());
+    const auto snapshot = core.rendererSnapshot({}, 1);
+    QCOMPARE(snapshot.historyAnchor, 0u);
+    QCOMPARE(snapshot.cellAt(0, 0)->chars[0], uint32_t('A'));
+    QCOMPARE(snapshot.cellAt(2, 0)->chars[0], uint32_t('C'));
+}
+
+void TerminalCoreTests::alternateCornersPublishSparseDamage()
+{
+    TerminalCore core(120, 40);
+    core.writeInput("\x1b[?1049h");
+    QVERIFY(core.waitForIdle());
+    QCoreApplication::processEvents();
+    QSignalSpy damage(&core, &TerminalCore::damage);
+    core.writeInput("\x1b[1;1HX\x1b[40;119HY");
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(!damage.isEmpty());
+    int cells = 0;
+    for (const auto& call : damage) {
+        const auto rect = call[0].value<NovaTerm::DirtyRegion>();
+        cells += (rect.endRow - rect.startRow) * (rect.endColumn - rect.startColumn);
+    }
+    QVERIFY(cells <= 16);
+}
+
+void TerminalCoreTests::eraseEitherHalfOfWideGlyph()
+{
+    for (int column : {8, 9}) {
+        TerminalCore core(20, 3);
+        core.writeInput("\x1b[?1049h\x1b[1;8H\xe4\xb8\xad");
+        QVERIFY(core.waitForIdle());
+        core.writeInput(QByteArray("\x1b[1;") + QByteArray::number(column) + "H\x1b[X");
+        QVERIFY(core.waitForIdle());
+        const auto screen = core.snapshot();
+        for (int index : {7, 8}) {
+            QCOMPARE(screen.cellAt(0, index)->chars[0], 0u);
+            QCOMPARE(screen.cellAt(0, index)->width, 1);
+        }
+    }
+}
+
+void TerminalCoreTests::wideHalfOverwriteIsIndependentOfFlush()
+{
+    for (const bool split : {false, true}) {
+        for (const int column : {8, 9}) {
+            TerminalCore core(20, 3);
+            QByteArray prefix("\x1b[?1049h\x1b[1;8H\xe4\xb8\xad");
+            if (split) {
+                core.writeInput(prefix);
+                QVERIFY(core.waitForIdle());
+                prefix.clear();
+            }
+            core.writeInput(prefix + "\x1b[1;" + QByteArray::number(column) + "H\x1b[4mX");
+            QVERIFY(core.waitForIdle());
+            const auto snapshot = core.snapshot();
+            for (int col = 8; col <= 9; ++col) {
+                const auto* cell = snapshot.cellAt(0, col - 1);
+                QCOMPARE(cell->width, 1);
+                QCOMPARE(cell->chars[0], col == column ? uint32_t('X') : 0u);
+                QCOMPARE(bool(cell->attributes.underline), col == column);
+            }
+        }
+    }
+}
+
+void TerminalCoreTests::nonprintingCodepointKeepsTextPosition()
+{
+    TerminalCore core(20, 3);
+    core.writeInput(QStringLiteral("abc\u0080Z").toUtf8());
+    QVERIFY(core.waitForIdle());
+    const auto screen = core.snapshot();
+    QCOMPARE(screen.cellAt(0, 2)->chars[0], uint32_t('c'));
+    QCOMPARE(screen.cellAt(0, 3)->chars[0], uint32_t('Z'));
+    QCOMPARE(core.cursorPosition().col, 4);
 }
 
 void TerminalCoreTests::alternateScreenKeepsIndependentRowRing()

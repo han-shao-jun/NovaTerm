@@ -1636,7 +1636,7 @@ NovaTerm::TerminalState TerminalCore::terminalStateLocked(
 NovaTerm::RendererSnapshot TerminalCore::rendererSnapshot(
     const std::vector<bool>& dirtyRows, int scrollLine,
     NovaTerm::LineId anchorLine, isize anchorWrap,
-    u64 rendererContentRevision) const
+    u64 rendererContentRevision, int expectedColumns) const
 {
     std::lock_guard<std::mutex> locker(_runtime->modelMutex);
     NovaTerm::RendererSnapshot snapshot;
@@ -1644,14 +1644,17 @@ NovaTerm::RendererSnapshot TerminalCore::rendererSnapshot(
     snapshot.columns = _runtime->screen.columns();
     snapshot.rows = _runtime->screen.rows();
     snapshot.cursor = _runtime->cursor;
+    snapshot.alternateScreen = _runtime->adapter->alternateScreen();
+    if (snapshot.alternateScreen)
+        scrollLine = 0;
     snapshot.visibleRowRevisions.resize(std::size_t(snapshot.rows));
     snapshot.visibleRowIdentities.resize(std::size_t(snapshot.rows));
     snapshot.visibleRowBlockIdentities.resize(std::size_t(snapshot.rows));
     snapshot.visibleRows.resize(std::size_t(snapshot.rows));
 
-    // dirtyRows 与当前行数不一致时（窗口刚 resize 过），无法按位判断
-    // 脏行，只能强制全量拷贝所有行。
-    const bool copyAllRows = isize(dirtyRows.size()) != snapshot.rows;
+    // 行列任一维变化，旧命令缓存都无法复用；在同一把模型锁内物化整屏。
+    const bool copyAllRows = isize(dirtyRows.size()) != snapshot.rows
+        || (expectedColumns > 0 && expectedColumns != snapshot.columns);
     NovaTerm::ScrollbackSnapshot history;
     NovaTerm::ViewportSnapshot historyViewport;
     if (scrollLine > 0) {
