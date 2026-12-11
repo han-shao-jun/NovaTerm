@@ -94,8 +94,8 @@ bool SessionInputArbiter::activateTransferLease(quint64 transferId)
 }
 qint64 SessionInputArbiter::submitTransferInput(quint64 transferId, QByteArrayView data)
 {
-    if (!transferId || transferId != _transferId || !_transferActive
-        || !_transferWriter || !_transport || !_transport->isConnected()) return -1;
+    if (!_transferActive || transferId != _transferId
+        || !_transport || !_transport->isConnected()) return -1;
     return _transferWriter(data);
 }
 void SessionInputArbiter::releaseTransferLease(quint64 transferId)

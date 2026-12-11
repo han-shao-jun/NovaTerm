@@ -59,10 +59,8 @@ public:
 
     /**
      * @brief 校验当前映射是否为合法排列：每行恰好对应一个不重复的槽位。
-     *        用于渲染帧前的兜底检查。
+     *        用于验证构造和旋转后的映射。
      * @param rows 期望行数。
-     * @note  逻辑上是 const（不改映射），去重表用 mutable scratch：调用点在
-     *        渲染热路径上，不能每次分配一张去重表。
      */
     [[nodiscard]] bool isValidPermutation(int rows) const;
 
@@ -75,7 +73,6 @@ public:
 private:
     int _capacity{0};            // 已分配过的最大槽位号 +1
     QVector<RowPlacement> _placements;
-    mutable QVector<bool> _seenSlots;  ///< isValidPermutation 的复用去重表
 };
 
 } // namespace NovaTerm

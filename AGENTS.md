@@ -64,6 +64,8 @@ SSH 使用 libssh，渲染使用 QRhi，界面使用 ElaWidgetTools。
 - Session 不持有 QWidget、TerminalView 或 Renderer；SessionDirectory 是非 owning 的目录。
 - UI Theme、Terminal Scheme、Font Config 分离。应用主题变化不得覆盖用户选择的终端配色。
 - 异步回调必须检查对象存活、原连接身份和 generation；析构前解除可能回调已销毁状态的连接。
+- 校验放在输入边界。同一份未变更的数据避免重复校验，异步结果提交时复核可能变化的权限与状态。由构造或控制流保证的内部不变量用测试或调试断言验证，避免在逐帧、逐包、逐行路径做发布版兜底扫描。
+- 定时器优先由事件驱动或按最近期限单次触发。新增周期定时器前确认其必要性、频率、实例数及启停条件。无待处理对象时停止，任务结束后按结果保留期限清理，避免并行轮询和重复重试。
 - 密码、token、私钥口令不写入日志和普通配置；持久配置仅保存 credentialRef。
 
 ## 编码与依赖
@@ -81,7 +83,7 @@ SSH 使用 libssh，渲染使用 QRhi，界面使用 ElaWidgetTools。
 完整环境及跨平台命令见 README。当前工作区已有 `build/Release`，继续使用已有生成器：
 
 ```bash
-cmake --build build/Release --target NovaTerm -j 4
+cmake --build build/Release --target NovaTerm -j 16
 ctest --test-dir build/Release -N
 ctest --test-dir build/Release -R '^目标名$' --output-on-failure
 ```

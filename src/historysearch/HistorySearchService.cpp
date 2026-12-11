@@ -118,15 +118,31 @@ struct HistorySearchService::Impl {
         limits.maxStatesPerPrincipal = std::clamp<size_t>(limits.maxStatesPerPrincipal, 1, 2);
         workers.setMaxThreadCount(2);
         clock.start();
-        sweep.setInterval(1000);
+        sweep.setSingleShot(true);
         QObject::connect(&sweep, &QTimer::timeout, owner, [this] { expire(); });
-        sweep.start();
+    }
+
+    qint64 deadline(const State& state) const
+    {
+        return std::min(state.retry.created + limits.lifetimeMilliseconds,
+                        state.retry.touched + limits.idleMilliseconds);
     }
 
     bool stale(const State& state) const
     {
-        return clock.elapsed() - state.retry.created >= limits.lifetimeMilliseconds
-            || clock.elapsed() - state.retry.touched >= limits.idleMilliseconds;
+        return clock.elapsed() >= deadline(state);
+    }
+
+    void scheduleExpiry()
+    {
+        if (states.empty()) {
+            sweep.stop();
+            return;
+        }
+        auto next = deadline(*states.front());
+        for (const auto& state : states)
+            next = std::min(next, deadline(*state));
+        sweep.start(int(std::max<qint64>(0, next - clock.elapsed())));
     }
 
     void expire()
@@ -140,6 +156,7 @@ struct HistorySearchService::Impl {
                 ++it;
             }
         }
+        scheduleExpiry();
     }
 
     std::shared_ptr<State> findByCursor(const QString& cursor, bool& isCachedRetry) const
@@ -491,6 +508,7 @@ struct HistorySearchService::Impl {
         if (!page.error.isEmpty() || (job->terminal && state.retry.cachedCursor.isEmpty())) {
             removeState(job->state);
         }
+        scheduleExpiry();
         job->callback(std::move(page));
     }
 
@@ -730,6 +748,7 @@ void HistorySearchService::searchAsync(
     }
     if (isNewState) {
         impl.states.push_back(state);
+        impl.scheduleExpiry();
     }
     state->retry.busy = true;
     ++impl.active;
@@ -754,6 +773,7 @@ bool HistorySearchService::cancel(const QString& cursor, const ResourceContext& 
             && state.config.context.tokenEpoch == context.tokenEpoch) {
             state.cancelled = true;
             _impl->states.erase(it);
+            _impl->scheduleExpiry();
             return true;
         }
     }

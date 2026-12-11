@@ -397,9 +397,9 @@ void ChunkedScrollback::tailFrom(LineId sinceId, isize maxLines,
     // 先往回定位 effectiveSince 的行号（只读 id、不拷贝），并施加 maxLines 上限。
     // 只依赖 lineAt 的 id 随 documentRow 单调升序，不依赖 id 连续无空洞。
     const isize maxCollect = std::max<isize>(1, maxLines);
-    isize startRow = _lineCount;
-    isize scanned = 0;
-    for (isize row = _lineCount - 1; row >= 0; --row) {
+    isize startRow = _lineCount - 1;
+    isize scanned = 1;
+    for (isize row = startRow - 1; effectiveSince < out.lastLineId && row >= 0; --row) {
         const auto info = lineInfoAt(row);
         if (!info.id || info.id < effectiveSince)
             break;  // 越过起点（id 空洞时的兜底）
@@ -410,10 +410,6 @@ void ChunkedScrollback::tailFrom(LineId sinceId, isize maxLines,
         }
         if (info.id == effectiveSince)
             break;
-    }
-    if (startRow >= _lineCount) {  // 未定位到（effectiveSince<=last 时理论必命中）
-        out.resync = true;
-        return;
     }
 
     // 正向深拷贝 [startRow .. lineCount)。深拷贝的是尾部少量逻辑行的 cells，

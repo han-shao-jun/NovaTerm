@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <optional>
 
 namespace NovaTerm {
 namespace {
@@ -42,14 +43,15 @@ bool BoundedByteQueue::enqueue(ByteView data, int timeoutMs,
 
     std::unique_lock<std::mutex> locker(_mutex);
     const bool timed = timeoutMs >= 0;
-    const auto deadline =
-        SteadyClock::now() + std::chrono::milliseconds(timed ? timeoutMs : 0);
+    std::optional<SteadyClock::time_point> deadline;
     // 队列满时阻塞生产者，直到队列非满或被停止。超时立即返回失败，
     // 语义与原 QWaitCondition::wait 返回 false 一致。
     while (!_stopped && writableBytes() < data.size) {
         ++_producerWaits;
         if (timed) {
-            if (_notFull.wait_until(locker, deadline)
+            if (!deadline)
+                deadline = SteadyClock::now() + std::chrono::milliseconds(timeoutMs);
+            if (_notFull.wait_until(locker, *deadline)
                 == std::cv_status::timeout) {
                 if (queuedBytesAfter)
                     *queuedBytesAfter = _size;
@@ -80,12 +82,13 @@ isize BoundedByteQueue::take(char* destination, isize maxBytes, int timeoutMs,
 
     std::unique_lock<std::mutex> locker(_mutex);
     const bool timed = timeoutMs >= 0;
-    const auto deadline =
-        SteadyClock::now() + std::chrono::milliseconds(timed ? timeoutMs : 0);
+    std::optional<SteadyClock::time_point> deadline;
     // 队列空时阻塞消费者，直到非空、收到外部事件或被停止。
     while (!_stopped && _size == 0 && !_consumerWakePending) {
         if (timed) {
-            if (_notEmpty.wait_until(locker, deadline)
+            if (!deadline)
+                deadline = SteadyClock::now() + std::chrono::milliseconds(timeoutMs);
+            if (_notEmpty.wait_until(locker, *deadline)
                 == std::cv_status::timeout) {
                 return 0;
             }

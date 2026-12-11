@@ -57,17 +57,14 @@ bool RowSlotMap::isValidPermutation(int rows) const
         return false;
 
     // 校验：每行 widgetRow 与索引一致，gpuSlot 在 [0,rows) 且不重复。
-    // 去重表是成员 scratch：isValidPermutation() 每个渲染帧都会被调用一次，
-    // 局部 QVector<bool> 会在渲染热路径上每次分配一次。
-    _seenSlots.resize(rows);
-    std::fill(_seenSlots.begin(), _seenSlots.end(), false);
+    QVector<bool> seenSlots(rows, false);
     for (int widgetRow = 0; widgetRow < rows; ++widgetRow) {
         const RowPlacement& placement = _placements[widgetRow];
         if (placement.widgetRow != widgetRow || placement.gpuSlot < 0
-            || placement.gpuSlot >= rows || _seenSlots[placement.gpuSlot]) {
+            || placement.gpuSlot >= rows || seenSlots[placement.gpuSlot]) {
             return false;
         }
-        _seenSlots[placement.gpuSlot] = true;
+        seenSlots[placement.gpuSlot] = true;
     }
     return true;
 }

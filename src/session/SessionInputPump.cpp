@@ -103,8 +103,6 @@ void SessionInputPump::forwardFramerRemainder(const QByteArray& bytes)
 
 void SessionInputPump::forwardVisibleBytes(const QByteArray& data)
 {
-    if (data.isEmpty())
-        return;
     if (!_pending.isEmpty()) {
         const qsizetype available = MaxPendingBytes - (_pending.size() - _pendingHead);
         if (data.size() > available) {

@@ -510,8 +510,7 @@ public:
             case PassthroughScan::Probe:
                 scanProbe.push_back(byte);
                 consumed(i);
-                if (size_t(scanProbe.size()) <= kTmuxMagicLen
-                    && std::memcmp(scanProbe.data(), kTmuxMagic,
+                if (std::memcmp(scanProbe.data(), kTmuxMagic,
                                    size_t(scanProbe.size())) == 0) {
                     if (size_t(scanProbe.size()) == kTmuxMagicLen) {
                         passthroughBody.clear();

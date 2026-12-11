@@ -997,7 +997,7 @@ void TerminalRenderer::render(QRhiCommandBuffer* cb)
     buildFrameCommands(plan, screen);
 
     const auto bufferReallocated = ensureVertexBuffer(plan.rows, plan.columns);
-    if (!bufferReallocated || !_vertexBuffer) {
+    if (!bufferReallocated) {
         const QMutexLocker lock(&_pendingFrameMutex);
         _fullFramePending = true;
         _overlayPending = true;
@@ -1089,7 +1089,8 @@ void TerminalRenderer::prepareFrameDirtyState(FramePlan& plan, bool glyphsReady)
         plan.fullFramePending = true;
         plan.overlayPending = true;
     }
-    if (!_rowSlotMap.isValidPermutation(rows)) {
+    const bool liveScroll = plan.pendingLiveScrollRows > 0;
+    if (_rowSlotMap.placements().size() != rows || liveScroll) {
         resetWidgetRowMapping(rows);
         plan.fullFramePending = true;
         plan.overlayPending = true;
@@ -1101,11 +1102,7 @@ void TerminalRenderer::prepareFrameDirtyState(FramePlan& plan, bool glyphsReady)
 
     // 活动屏幕上滚只说明"有行进入了 scrollback"，并不能证明每一行保留的
     // GPU 行都能被同一次排列表示；只保留已验证的全屏重建路径，见 gpu/RowSlotMap.h。
-    if (plan.pendingLiveScrollRows > 0) {
-        resetWidgetRowMapping(rows);
-        plan.fullFramePending = true;
-        plan.overlayPending = true;
-        plan.contentPending = true;
+    if (liveScroll) {
         plan.pendingDirtyRegions.clear();
         ++_renderStatistics.revisionPromotedFullFrames;
     }
@@ -1585,12 +1582,6 @@ void TerminalRenderer::updateHistoryLayout()
     }
     if (evicted > 0)
         _historyLayout.remove(0, evicted);
-    if (_historyLayout.isEmpty()) {
-        // resync 已挡住 lastLaidOut < firstLineId 的情况，此处理论不可达；
-        // 保守兜底，避免中间段缺失时错误增量。
-        scheduleReflow();
-        return;
-    }
 
     // ── 尾部对齐 + 重折：删掉 lineId >= fromLineId 的显示行，再对 tail.lines
     //    逐条重折追加。这一步统一覆盖两种尾部变化：
@@ -3018,7 +3009,6 @@ std::optional<bool> TerminalRenderer::ensureVertexBuffer(int rows, int columns)
         _overlayCapacityVertices);
     if (overlayBase64 + quint64(overlayCapacity) > quint64(std::numeric_limits<int>::max()) / sizeof(GpuInstance)) return std::nullopt;
     const quint64 requiredBytes64 = (overlayBase64 + quint64(overlayCapacity)) * sizeof(GpuInstance);
-    if (requiredBytes64 > quint64(std::numeric_limits<int>::max())) return std::nullopt;
     const int overlayBase = int(overlayBase64);
     const int requiredBytes = int(requiredBytes64);
     const auto capacity = _bufferBudget.capacityFor(requiredBytes64);

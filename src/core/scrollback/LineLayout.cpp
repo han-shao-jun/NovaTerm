@@ -75,9 +75,6 @@ std::vector<DisplayLine> LineLayout::wrapLine(
             if (used >= columns)
                 break;
         }
-        // 防御：极端情况（cell.width 异常）下保证每行至少前进 1 个 Cell。
-        if (end <= start)
-            end = start + 1;
         result.push_back({line.id, start, end, wrap++, false});
         start = end;
     }
