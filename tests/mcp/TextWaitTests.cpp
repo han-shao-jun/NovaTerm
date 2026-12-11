@@ -94,6 +94,49 @@ QJsonObject data(const QJsonObject& result) { return result.value("data").toObje
 class TextWaitTests final : public QObject {
     Q_OBJECT
 private slots:
+    void idleLogWaitsCompleteOneScanPerWake() {
+        Fixture f;
+        int reads = 0;
+        TerminalTextWait waiter{f.access, f.directory, f.observation, "test", f.key, nullptr, {},
+            [&](const QString& client, const ReadContextRequest& request) {
+                ++reads;
+                return readLogContext(f.access, f.directory, "test", client, f.key, request);
+            }};
+        auto request = f.request();
+        request.wait = std::chrono::seconds(30);
+        for (int i = 0; i < 5; ++i)
+            waiter.call(f.client, QString::number(i), request, [](auto) {});
+        QCOMPARE(reads, 5);
+        emit f.session.activityChanged();
+        QTRY_VERIFY(reads >= 10);
+        QCoreApplication::processEvents();
+        const int settled = reads;
+        QTest::qWait(100);
+        QCOMPARE(reads, settled);
+    }
+
+    void coldPageReadyWakesQuietTerminal() {
+        Fixture f;
+        auto request = f.request();
+        request.sinceToken = f.bookmark(LogInitialPosition::Tail);
+        request.wait = std::chrono::seconds(30);
+        f.output("PASS\r\nnext\r\nend\r\n");
+        QCoreApplication::processEvents();
+        bool ready = false;
+        TerminalTextWait waiter{f.access, f.directory, f.observation, "test", f.key, nullptr, {},
+            [&](const QString& client, const ReadContextRequest& read) -> Result<QJsonObject> {
+                if (!ready) return QJsonObject{{"status", "pending"}, {"nextToken", *request.sinceToken}};
+                return readLogContext(f.access, f.directory, "test", client, f.key, read);
+            }};
+        std::optional<QJsonObject> result;
+        waiter.call(f.client, "cold", request, [&](auto value) { result = value; });
+        QVERIFY(!result);
+        ready = true;
+        emit f.core.historyDataReady();
+        QTRY_VERIFY_WITH_TIMEOUT(result, 1000);
+        QCOMPARE(data(*result).value("status").toString(), "matched");
+    }
+
     void fragmentedUtf8AndHardBreak() {
         TextWaitMatcher matcher({QStringLiteral("\u542f\u52a8PASS")}, WaitTextMatch::Any, true);
         QVERIFY(!matcher.feed(QStringLiteral("\u542f\u52a8PA")));

@@ -112,6 +112,24 @@ struct Fixture {
 class TerminalTaskTests final : public QObject {
     Q_OBJECT
 private slots:
+    void frequentQueriesPreserveTaskLease() {
+        Fixture f;
+        const auto accepted = f.call(f.start());
+        QVERIFY(accepted.value("ok").toBool());
+        QTRY_COMPARE(f.transport.written, QByteArray("work\r"));
+        const auto task = accepted.value("data").toObject().value("taskId").toString();
+        auto* controller = f.session.terminalController();
+        // 缩短首次租期，续租仍走真实的控制器和任务定时器。
+        controller->_idle.start(1000);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 1200) {
+            QVERIFY(f.call(f.query(task)).value("ok").toBool());
+            QTest::qWait(40);
+        }
+        QCOMPARE(controller->owner(), f.client);
+    }
+
     void authorizationRevokedDuringInputAdmissionRollsBackOrRetainsId() {
         // 获取控制权后、提交前撤权：预留回滚且不写入，恢复授权后同一 operationId 可重新受理。
         // 提交后撤权：输入已受理并保留 ID，重试不得再次写入终端。

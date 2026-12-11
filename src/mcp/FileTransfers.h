@@ -26,6 +26,8 @@ public:
     /** @brief 解析当前已连接 SSH 会话的传输绑定（不新建连接）。 */
     [[nodiscard]] static std::optional<SessionBinding> liveBinding(
         SessionDirectory& sessions, const QString& sessionId);
+    [[nodiscard]] static std::optional<SessionBinding> liveBinding(
+        const SessionDirectory::Entry& entry);
     FileTransfers(const FileTransfers&) = delete;
     FileTransfers& operator=(const FileTransfers&) = delete;
     Result<QJsonObject> call(const QString& client, quint64 identity, const QString& connection,
@@ -40,10 +42,13 @@ public:
 private:
     struct Record;
     struct Authority { TransferPath local, remote; SessionBinding binding; QPointer<TerminalSession> session; };
+    std::optional<Result<QJsonObject>> replayChecked(const QString& client, quint64 identity,
+        SftpFileTransferDirection direction, const StartFileUploadRequest& normalized) const;
     Result<Authority> authorize(const QString&, quint64, const StartFileUploadRequest&);
     bool valid(const std::shared_ptr<Record>&);
     void cancel(const std::shared_ptr<Record>&, const QString& failure = {});
     void check();
+    void scheduleCheck();
     QJsonObject project(const Record&) const;
     qint64 now() const;
     AccessStore& _access;

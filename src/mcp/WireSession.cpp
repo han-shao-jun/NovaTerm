@@ -36,10 +36,12 @@ public:
         : q(owner), _prefix(std::move(prefix)), _monotonicClock(std::move(monotonicClock))
     {
         _clock.start();
-        _timeouts.setInterval(std::chrono::milliseconds{100});
+        _timeouts.setSingleShot(true);
         QObject::connect(&_timeouts, &QTimer::timeout, q, [this] {
             const auto ids = _calls.keys();
             for (const auto &id : ids) {
+                if (!_calls.contains(id))
+                    continue;
                 const auto call = _calls.value(id);
                 if (call.deadline <= now()) {
                     if (call.sent)
@@ -52,9 +54,23 @@ public:
                                    "Request deadline exceeded."));
                 }
             }
-            if (_calls.isEmpty())
-                _timeouts.stop();
+            scheduleTimeouts();
         });
+    }
+    void scheduleTimeouts()
+    {
+        _timeouts.stop();
+        if (_calls.isEmpty())
+            return;
+        const auto current = now();
+        qint64 earliest = _calls.cbegin()->deadline;
+        for (auto it = std::next(_calls.cbegin()); it != _calls.cend(); ++it)
+            earliest = qMin(earliest, it->deadline);
+        qint64 delay = qMax(qint64{0}, earliest - current);
+        // 仅在测试注入虚拟时钟时按 100ms 截断，以便推进虚拟时间后及时触发。
+        if (_monotonicClock)
+            delay = qMin(delay, qint64{100});
+        _timeouts.start(int(delay));
     }
     qint64 now() const { return _monotonicClock ? _monotonicClock() : _clock.elapsed(); }
     struct Call {
@@ -112,8 +128,7 @@ public:
         const auto call = _calls.take(id);
         auto response = rpcResult(call.rpcId, toolResult(result));
         output(response, call.mrtr, true, call.route);
-        if (_calls.isEmpty())
-            _timeouts.stop();
+        scheduleTimeouts();
     }
     void receive(const QJsonObject &message)
     {
@@ -151,6 +166,7 @@ public:
                     if (call.sent)
                         emit q->backendEvent(BackendCancel{call.wireId});
                     emit q->completed(call.route);
+                    scheduleTimeouts();
                 }
             }
             return;
@@ -262,7 +278,7 @@ public:
         // 期限与执行侧同表推导；未接线时另加等附件预算，避免排队期间先于业务收口。
         call.deadline = now() + toolDeadline(call.typed).wire.count() + (_available ? 0 : 3000);
         _calls.insert(identifier, std::move(call));
-        _timeouts.start();
+        scheduleTimeouts();
         if (_available)
             flush();
         else

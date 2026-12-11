@@ -21,6 +21,8 @@ public:
     /** @brief 解析当前已打开串口会话的传输绑定（不主动打开串口）。 */
     [[nodiscard]] static std::optional<SerialFileBinding> liveBinding(
         SessionDirectory& sessions, const QString& sessionId);
+    [[nodiscard]] static std::optional<SerialFileBinding> liveBinding(
+        const SessionDirectory::Entry& entry);
     SerialFileTransfers(const SerialFileTransfers&) = delete;
     SerialFileTransfers& operator=(const SerialFileTransfers&) = delete;
     Result<QJsonObject> call(const QString& client, quint64 identity, const QString& connection,
@@ -40,6 +42,7 @@ private:
     bool admit(const std::shared_ptr<Record>&);
     void cancel(const std::shared_ptr<Record>&);
     void check();
+    void scheduleCheck();
     void observe(const std::shared_ptr<Record>&, const SerialTransferProgress&);
     void finish(const std::shared_ptr<Record>&, const SerialTransferResult&);
     void settle(const std::shared_ptr<Record>&, const QString& state, const QString& error);

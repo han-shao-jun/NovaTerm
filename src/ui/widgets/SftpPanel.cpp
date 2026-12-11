@@ -785,10 +785,9 @@ void SftpPanel::handleOperationFinished(const QString& operation)
         startNextDownload();
         return;
     }
-    const bool changesRemoteDirectory = operation != QStringLiteral("download");
-    setBusy(false, operation == QStringLiteral("download")
-        ? tr("Download completed.") : tr("Operation completed."));
-    if (changesRemoteDirectory)
+    if (operation == QStringLiteral("download"))
+        setBusy(false, tr("Download completed."));
+    else
         requestDirectory(_currentPath);
 }
 
@@ -958,7 +957,7 @@ bool SftpPanel::hasPendingUserOperations() const
 {
     return _sshTransport && (!_backendConnected || _busy || _uploadBatchActive
         || _deleteBatchActive || _downloadBatchActive || !_pendingUploads.isEmpty()
-        || (!_authorizedUploadId && _sftpSession->hasPendingOperations()));
+        || (!_authorizedUploadId && !_sftpSession->isCommandQueueIdle()));
 }
 SftpSession* SftpPanel::fileTransferSession(SshTransport* expected) const
 {
@@ -1137,6 +1136,8 @@ void SftpPanel::refreshAvailability()
     }
 
     updateSelectionActions();
+    if (enabled)
+        emit fileTransferReadinessChanged();
 }
 
 void SftpPanel::setFileTreeHint(const QString& text)

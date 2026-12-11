@@ -191,6 +191,7 @@ public:
     [[nodiscard]] QList<ObservationCompletion> revoke(const ClientId& client, const SessionId& session);
     [[nodiscard]] bool hasWaiters() const noexcept { return !_waiting.isEmpty(); }
     [[nodiscard]] qsizetype waiterCount() const noexcept { return _waiting.size(); }
+    [[nodiscard]] std::optional<qint64> nextDelay() const;
     [[nodiscard]] bool captureAvailable(const CaptureRecord& capture, const ClientId& client,
         const SessionReference& session, ClientAccessVersion grant, quint64 cacheGeneration = 0) const;
 

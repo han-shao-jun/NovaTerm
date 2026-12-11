@@ -402,6 +402,27 @@ QList<ObservationWait> ObservationState::waiters() const
     return result;
 }
 
+std::optional<qint64> ObservationState::nextDelay() const
+{
+    if (_waiting.isEmpty())
+        return std::nullopt;
+    const auto now = _clock();
+    std::optional<qint64> earliest;
+    for (const auto& entry : _waiting) {
+        qint64 due = entry.deadline;
+        if (entry.mode == WaitCondition::Change || entry.mode == WaitCondition::Attention) {
+            const auto activity = _activity.constFind(entry.wait.session.session);
+            if (activity != _activity.cend()) {
+                const qint64 quietAt = activity->outputAt + 150;
+                if (quietAt > now)
+                    due = (std::min)(due, quietAt);
+            }
+        }
+        earliest = earliest ? (std::min)(*earliest, due) : due;
+    }
+    return (std::max)(qint64{0}, *earliest - now);
+}
+
 std::optional<ObservationCompletion> ObservationState::evaluate(const RequestId& request,
     const ObservationFacts& facts)
 {

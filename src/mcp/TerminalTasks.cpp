@@ -94,7 +94,7 @@ public:
           instance(std::move(app)), logKey(std::move(key))
     {
         clock.start();
-        timer.setInterval(250);
+        timer.setSingleShot(true);
         QObject::connect(&timer, &QTimer::timeout, q, [this] { sweep(true); });
         QObject::connect(&sessions, &SessionDirectory::invalidated, q,
             [this](const QString& session) { revoke({}, session); });
@@ -137,6 +137,7 @@ public:
         row->status = state;
         row->reason = reason;
         row->ended = clock.elapsed();
+        scheduleSweep();
     }
 
     void bind(const Row& row)
@@ -164,7 +165,6 @@ public:
             return;
         }
         auto* ctrl = current->session->terminalController();
-        const auto observation = ctrl->observation(row->client);
         const auto operation = ctrl->operation();
         const bool same = matches(*row, ctrl);
         if (same && !terminal(row->status)) {
@@ -186,6 +186,7 @@ public:
         }
         if (terminal(row->status))
             return;
+        const auto observation = ctrl->observation(row->client);
         // 原始输入只能按现有 Controller 证据关联执行，不能猜测执行已开始。
         if (same && row->execution.isEmpty())
             row->execution = ctrl->executionId();
@@ -337,8 +338,25 @@ public:
         records.erase(std::remove_if(records.begin(), records.end(), [now](const Row& row) {
             return row->ended && now - *row->ended >= Budget::TerminalTaskRetention.count();
         }), records.end());
-        if (records.isEmpty())
+        scheduleSweep();
+    }
+
+    void scheduleSweep()
+    {
+        if (stopped || records.isEmpty()) {
             timer.stop();
+            return;
+        }
+        const auto now = clock.elapsed();
+        std::optional<qint64> next;
+        for (const auto& row : records) {
+            const auto due = row->ended
+                ? *row->ended + Budget::TerminalTaskRetention.count() : now + 250;
+            next = next ? qMin(*next, due) : due;
+        }
+        const int delay = int(qMax(qint64{0}, *next - now));
+        if (!timer.isActive() || delay < timer.remainingTime())
+            timer.start(delay);
     }
 
     void start(const QString& client, const QString& key, const StartTerminalTaskRequest& request,
@@ -367,11 +385,10 @@ public:
             done(failure("PERMISSION_DENIED", "Relaxed permission is disabled for this connection."));
             return;
         }
-        const auto invalid = validateTerminalActions(request.actions);
-        if (!invalid.isEmpty() || request.operation.isEmpty()
+        if (request.actions.empty() || request.operation.isEmpty()
             || request.actions.front().kind == TerminalActionKind::Release
             || request.timeout.count() < 1 || request.timeout > Budget::TerminalTaskMaxTimeout) {
-            done(failure("INVALID_ARGUMENT", invalid.isEmpty() ? "Invalid task input or timeout." : invalid));
+            done(failure("INVALID_ARGUMENT", "Invalid task input or timeout."));
             return;
         }
 
@@ -424,11 +441,11 @@ public:
         row->baseline = std::get<QJsonObject>(page);
         row->startKey = "terminal-task/" + row->id + "/start";
         records.append(row);
-        timer.start();
         if (!wait(key, row, std::move(done))) {
             records.removeOne(row);
             return;
         }
+        scheduleSweep();
 
         InteractTerminalRequest input{
             request.session, request.epoch, executionToken,

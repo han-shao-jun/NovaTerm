@@ -106,6 +106,14 @@ void CaptureStore::sweep(qint64 now)
     }
 }
 
+std::optional<qint64> CaptureStore::earliestExpiry() const
+{
+    std::optional<qint64> earliest;
+    for (auto it = _records.cbegin(); it != _records.cend(); ++it)
+        earliest = earliest ? (std::min)(*earliest, it->expires) : it->expires;
+    return earliest;
+}
+
 void CaptureStore::clear() { _records.clear(); }
 
 std::size_t CaptureStore::size() const { return std::size_t(_records.size()); }

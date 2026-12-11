@@ -9,6 +9,7 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <QSet>
 #include <QTimeZone>
 #include <QTimer>
 #include <algorithm>
@@ -68,6 +69,7 @@ public:
         bool initialized{false};
         bool screenTruncated{false};
         bool screenNeedsScan{false};
+        bool needsRetry{false};
         Completion done;
     };
 
@@ -83,7 +85,9 @@ public:
     QTimer timer;
     QHash<QString, std::shared_ptr<State>> retained;
     QHash<QString, std::shared_ptr<State>> jobs;
-    int offset{0};
+    QSet<TerminalSession*> watched;
+    QStringList pendingRound;
+    bool anotherRound{false};
 
     Impl(TerminalTextWait* owner, AccessStore& a, SessionDirectory& s, ObservationService& o,
          QString id, QByteArray key, std::function<qint64()> clockSource, LogReader reader)
@@ -144,10 +148,58 @@ public:
             && entry.session->core()->cacheGeneration() == state.generation;
     }
 
-    void schedule(int delay = 0)
+    void watch(TerminalSession* session)
+    {
+        if (!session || watched.contains(session))
+            return;
+        watched.insert(session);
+        const auto wake = [this] { requestRound(); };
+        QObject::connect(session, &TerminalSession::activityChanged, q, wake);
+        QObject::connect(session, &TerminalSession::stateChanged, q, wake);
+        if (auto* core = session->core()) {
+            QObject::connect(core, &TerminalCore::cacheInvalidated, q, wake);
+            QObject::connect(core, &TerminalCore::historyDataReady, q, wake);
+        }
+        QObject::connect(session, &QObject::destroyed, q, [this, session] { watched.remove(session); });
+    }
+
+    void requestRound()
+    {
+        anotherRound = true;
+        schedule(0);
+    }
+
+    void schedule(int delay)
     {
         if (!jobs.isEmpty() && (!timer.isActive() || timer.remainingTime() > delay))
             timer.start(delay);
+    }
+
+    void scheduleNext()
+    {
+        if (jobs.isEmpty()) {
+            pendingRound.clear();
+            anotherRound = false;
+            timer.stop();
+            return;
+        }
+        if (anotherRound || !pendingRound.isEmpty()) {
+            schedule(0);
+            return;
+        }
+        const auto current = now();
+        std::optional<qint64> next;
+        bool retrySoon = bool(monotonicClock);
+        for (const auto& state : std::as_const(jobs)) {
+            const auto due = std::min(state->deadline, state->expires);
+            next = next ? std::min(*next, due) : due;
+            if (state->needsRetry)
+                retrySoon = true;
+        }
+        qint64 delay = std::max<qint64>(0, *next - current);
+        if (retrySoon)
+            delay = std::min<qint64>(delay, 50);
+        schedule(int(delay));
     }
 
     void finish(const QString& requestKey, const std::shared_ptr<State>& state,
@@ -260,12 +312,12 @@ public:
                 }
                 // 失效提示只是元数据，不自动替换调用方的游标或基线。
             }
-        }
-        if (!valid(*state)) {
-            retained.remove(resume);
-            if (done)
-                done(reject(ErrorCode::SessionNotAvailable));
-            return;
+            if (!valid(*state)) {
+                retained.remove(resume);
+                if (done)
+                    done(reject(ErrorCode::SessionNotAvailable));
+                return;
+            }
         }
         if (done)
             done(success(result));
@@ -348,11 +400,12 @@ public:
         state->deadline = now() + request.wait.count();
         state->done = std::move(done);
         jobs.insert(requestKey, state);
+        watch(entry->session);
 
         const QPointer<TerminalTextWait> guard(q);
         step(requestKey, state);
         if (guard)
-            schedule(50);
+            scheduleNext();
     }
 
     void step(const QString& requestKey, const std::shared_ptr<State>& state)
@@ -382,6 +435,7 @@ public:
 
     void readLog(const QString& requestKey, const std::shared_ptr<State>& state)
     {
+        state->needsRetry = false;
         ReadContextRequest request;
         request.session = state->request.session;
         request.epoch = state->request.epoch;
@@ -401,6 +455,7 @@ public:
                 finish(requestKey, state, "scan_budget_exhausted");
             } else if (error->code == ErrorCode::Busy) {
                 state->sourceStatus = "busy";
+                state->needsRetry = true;
                 if (now() >= state->deadline) {
                     if (!state->nextToken.isEmpty()) {
                         finish(requestKey, state, "timeout");
@@ -440,6 +495,7 @@ public:
 
         const auto fragments = page.value("fragments").toArray();
         if (fragments.isEmpty()) {
+            state->needsRetry = status == "busy";
             // 阻塞来源可能返回空页；保留既有游标，
             // 仅有位置元数据不能证明文本已经扫描。
             if (state->nextPosition.isEmpty())
@@ -481,10 +537,11 @@ public:
         else if (state->scanned >= state->request.scanBytes)
             finish(requestKey, state, "scan_budget_exhausted");
         else if (status != "ok") {
+            state->needsRetry = true;
             if (now() >= state->deadline)
                 finish(requestKey, state, "timeout");
         } else if (page.value("hasMore").toBool())
-            schedule();
+            requestRound();
         else if (now() >= state->deadline)
             finish(requestKey, state, "timeout");
     }
@@ -492,8 +549,10 @@ public:
     void readScreen(const QString& requestKey, const std::shared_ptr<State>& state,
                     const SessionDirectory::Entry& entry)
     {
+        state->needsRetry = false;
         const auto read = observation.screen(entry, state->generation);
         if (!read) {
+            state->needsRetry = true;
             if (now() >= state->deadline) {
                 if (state->initialized)
                     finish(requestKey, state, "timeout");
@@ -552,6 +611,10 @@ public:
                 return;
             }
         }
+        if (entry.session && entry.session->core()
+            && entry.session->core()->modelRevision() != read->state.revision) {
+            state->needsRetry = true;
+        }
         if (now() >= state->deadline)
             finish(requestKey, state, "timeout");
     }
@@ -559,22 +622,22 @@ public:
     void poll()
     {
         const QPointer<TerminalTextWait> guard(q);
-        const auto keys = jobs.keys();
+        if (pendingRound.isEmpty()) {
+            pendingRound = jobs.keys();
+            anotherRound = false;
+        }
         QElapsedTimer work;
         work.start();
-        const int count = std::min(4, int(keys.size()));
-        int visited = 0;
-        for (; visited < count && (visited == 0 || work.elapsed() < 8); ++visited) {
-            const auto& key = keys[(offset + visited) % keys.size()];
+        for (int visited = 0; visited < 4 && !pendingRound.isEmpty()
+             && (visited == 0 || work.elapsed() < 8); ++visited) {
+            const auto key = pendingRound.takeFirst();
             const auto state = jobs.value(key);
             if (state)
                 step(key, state);
             if (!guard)
                 return;
         }
-        if (!keys.isEmpty())
-            offset = (offset + visited) % int(keys.size());
-        schedule(50);
+        scheduleNext();
     }
 
     void cancel(const QString& requestKey)

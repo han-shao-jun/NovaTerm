@@ -425,6 +425,29 @@ private slots:
         emit backend->errorOccurred("Connection failed");
         QCOMPARE(failed, 1);
     }
+    void renameKeepsDirectoryRefreshAheadOfWaitingTransfer()
+    {
+        SshTransport transport(SshConfig{});
+        SshTransportTestAccess::verified(transport);
+        SftpPanel panel;
+        panel.setSessionContext("Board", &transport);
+        auto* backend = panel.findChild<SftpSession*>();
+        QVERIFY(backend);
+        SftpSessionSafetyTestAccess::connected(*backend, "/board");
+        SftpSessionSafetyTestAccess::drainQueue(*backend);
+        emit backend->directoryListed("/board", {});
+        bool ready = false;
+        connect(&panel, &SftpPanel::fileTransferReadinessChanged, this, [&] {
+            ready = panel.fileTransferSession(&transport) != nullptr;
+        });
+        emit backend->operationFinished("rename", "/board/new");
+        QVERIFY(!ready);
+        QCOMPARE(SftpSessionSafetyTestAccess::queued(*backend), 1);
+        SftpSessionSafetyTestAccess::drainQueue(*backend);
+        emit backend->directoryListed("/board", {});
+        QVERIFY(ready);
+    }
+
     void directTransferPreparationReusesHiddenOwnerAndWaitsForIdle()
     {
         SshTransport transport(SshConfig{});

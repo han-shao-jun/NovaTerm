@@ -231,7 +231,6 @@ public:
                     peer->socket->abort();
             }
         });
-        _timer.start();
     }
     ~HttpWorker() override
     {
@@ -301,6 +300,8 @@ public:
         peer->endpoint = {socket->peerAddress(), socket->peerPort()};
         peer->created = peer->progress = _clock.elapsed();
         _peers.insert(peer->endpoint, peer);
+        if (!_timer.isActive())
+            _timer.start();
         // 此槽先于 Qt handler 的 readyRead 注册，在解析前核算新到字节。
         connect(socket, &QTcpSocket::readyRead, this, [this, peer] { guard(peer); });
         connect(socket, &QTcpSocket::bytesWritten, this, [this, peer](qint64 amount) {
@@ -727,6 +728,8 @@ private:
         // 即使旧连接迟到断开，也只能移除它自己占有的 endpoint 条目。
         if (_peers.value(peer->endpoint) == peer)
             _peers.remove(peer->endpoint);
+        if (_peers.isEmpty())
+            _timer.stop();
         {
             std::lock_guard<std::mutex> lock(_queues->mutex);
             _queues->inputBytes -= peer->chargedRaw;

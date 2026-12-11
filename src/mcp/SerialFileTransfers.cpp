@@ -135,7 +135,7 @@ SerialFileTransfers::SerialFileTransfers(AccessStore& access, SessionDirectory& 
     if (!_resolve)
         _resolve = [](TerminalSession& session) { return session.serialFileTransfer(); };
     _clock.start();
-    _timer.setInterval(100);
+    _timer.setSingleShot(true);
     connect(&_timer, &QTimer::timeout, this, [this] { check(); });
     connect(&_access, &AccessStore::changed, this, [this] { check(); });
     connect(&_sessions, &SessionDirectory::changed, this, [this] { check(); });
@@ -155,15 +155,21 @@ std::optional<SerialFileBinding> SerialFileTransfers::liveBinding(
     SessionDirectory& sessions, const QString& id)
 {
     const auto entry = sessions.find(id);
-    if (!entry || !entry->session || entry->kind != TransportKind::Serial
-        || entry->state != SessionState::Running || entry->session->state() != SessionState::Running
-        || entry->session->transport() != entry->transport
-        || entry->session->statistics().generation != entry->generation) {
+    return entry ? liveBinding(*entry) : std::nullopt;
+}
+
+std::optional<SerialFileBinding> SerialFileTransfers::liveBinding(
+    const SessionDirectory::Entry& entry)
+{
+    if (!entry.session || entry.kind != TransportKind::Serial
+        || entry.state != SessionState::Running || entry.session->state() != SessionState::Running
+        || entry.session->transport() != entry.transport
+        || entry.session->statistics().generation != entry.generation) {
         return std::nullopt;
     }
-    const auto* serial = qobject_cast<SerialTransport*>(entry->transport.data());
+    const auto* serial = qobject_cast<SerialTransport*>(entry.transport.data());
     if (!serial || !serial->isConnected() || serial->hasPendingDisconnect()
-        || !serial->config().isValid() || serial->config().dataBits != QSerialPort::Data8) {
+        || !serial->config().hasValidPortSettings() || serial->config().dataBits != QSerialPort::Data8) {
         return std::nullopt;
     }
     const auto io = serial->ioStatistics();
@@ -178,11 +184,11 @@ std::optional<SerialFileBinding> SerialFileTransfers::liveBinding(
         QJsonDocument(fields).toJson(QJsonDocument::Compact),
         QCryptographicHash::Sha256).toHex());
     std::optional<QString> fingerprint;
-    if (!entry->targetFingerprint.isEmpty())
-        fingerprint = entry->targetFingerprint;
+    if (!entry.targetFingerprint.isEmpty())
+        fingerprint = entry.targetFingerprint;
     return SerialFileBinding{
-        {SessionId{entry->id}, AttachmentId{entry->attachmentId},
-         Epoch{entry->epoch}, Generation{entry->generation}, fingerprint},
+        {SessionId{entry.id}, AttachmentId{entry.attachmentId},
+         Epoch{entry.epoch}, Generation{entry.generation}, fingerprint},
         io.generation, digest
     };
 }
@@ -301,6 +307,7 @@ void SerialFileTransfers::settle(const std::shared_ptr<Record>& record,
     for (const auto& callback : record->callbacks)
         QObject::disconnect(callback);
     record->callbacks.clear();
+    scheduleCheck();
 }
 
 void SerialFileTransfers::finish(const std::shared_ptr<Record>& record,
@@ -492,7 +499,7 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
                        record->error.isEmpty() ? QString("FILE_TRANSFER_BUSY") : record->error);
             }
         }
-        _timer.start();
+        scheduleCheck();
         return project(*record);
     }
 
@@ -563,8 +570,21 @@ void SerialFileTransfers::check()
             _records.remove(record->id);
         }
     }
-    if (_records.isEmpty())
-        _timer.stop();
+    scheduleCheck();
+}
+
+void SerialFileTransfers::scheduleCheck()
+{
+    _timer.stop();
+    const auto current = now();
+    std::optional<qint64> next;
+    for (const auto& record : _records) {
+        const auto deadline = record->active ? current + 100
+            : record->finishedAt + Budget::FileTransferRetention.count();
+        next = next ? qMin(*next, deadline) : deadline;
+    }
+    if (next)
+        _timer.start(int(qMax(qint64{0}, *next - current)));
 }
 
 void SerialFileTransfers::disconnect(const QString& connection)

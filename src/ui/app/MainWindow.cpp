@@ -90,9 +90,7 @@ public:
         , _expected(std::move(expected))
         , _request(std::move(request))
         , _delivery(std::move(delivery))
-        , _timer(new QTimer(this))
     {
-        _timer->setInterval(50);
         _connections.append(connect(backend, &SftpSession::authorizedFileProgress, this,
             [this](quint64 current, quint64 bytes, quint64 total) {
                 if (_request.requestId == current && _delivery.progress) {
@@ -111,7 +109,18 @@ public:
                     finish(result);
                 }
             }));
+        _connections.append(connect(backend, &SftpSession::connected, this, [this] { attempt(); }));
+        _connections.append(connect(backend, &SftpSession::commandQueueIdle, this, [this] { attempt(); }));
+        _connections.append(connect(panel, &SftpPanel::fileTransferReadinessChanged, this, [this] { attempt(); }));
+        _connections.append(connect(&owner->directory(), &SessionDirectory::changed, this, [this] { attempt(); }));
+        _connections.append(connect(&owner->directory(), &SessionDirectory::invalidated, this, [this] { attempt(); }));
         _connections.append(connect(backend, &QObject::destroyed, this, [this] {
+            fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+        }));
+        _connections.append(connect(panel, &QObject::destroyed, this, [this] {
+            fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
+        }));
+        _connections.append(connect(session, &QObject::destroyed, this, [this] {
             fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
         }));
         _connections.append(panel->onFileTransferConnectionFailure(this, [this] {
@@ -124,12 +133,23 @@ public:
                 fail(QStringLiteral("SESSION_NOT_AVAILABLE"));
             }
         }));
-        _connections.append(connect(_timer, &QTimer::timeout, this, &PendingMcpSftpTransfer::attempt));
+        if (_request.control) {
+            QPointer<PendingMcpSftpTransfer> guard(this);
+            _request.control->setCancelCallback([guard] {
+                if (!guard) return;
+                QMetaObject::invokeMethod(guard.data(), &PendingMcpSftpTransfer::attempt, Qt::QueuedConnection);
+            });
+        }
+    }
+
+    ~PendingMcpSftpTransfer() override
+    {
+        if (_request.control)
+            _request.control->clearCancelCallback();
     }
 
     void start()
     {
-        _timer->start();
         attempt();
     }
 
@@ -158,7 +178,8 @@ private:
         }
         // 队列准入复用面板自身的互斥锁与忙碌检查，与人工传输一致。
         _started = true;
-        _timer->stop();
+        if (_request.control)
+            _request.control->clearCancelCallback();
         if (!_panel->uploadAuthorizedFile(_request)) {
             fail(QStringLiteral("FILE_TRANSFER_BUSY"));
         }
@@ -182,9 +203,8 @@ private:
             return;
         }
         _settled = true;
-        if (_timer) {
-            _timer->stop();
-        }
+        if (_request.control)
+            _request.control->clearCancelCallback();
         for (const auto& connection : _connections) {
             QObject::disconnect(connection);
         }
@@ -203,7 +223,6 @@ private:
     NovaTerm::Mcp::SessionBinding _expected;
     SftpFileUploadRequest _request;
     NovaTerm::Mcp::FileTransfers::Delivery _delivery;
-    QTimer* _timer{nullptr};
     QList<QMetaObject::Connection> _connections;
     bool _started{false};
     bool _settled{false};

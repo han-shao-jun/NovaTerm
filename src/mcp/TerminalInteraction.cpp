@@ -86,8 +86,10 @@ public:
     Impl(TerminalInteraction* owner, AccessStore* store, SessionDirectory* directory,
          ObservationService* observationService, Capabilities::CapabilityDispatcher& dispatcher, Clock stateClock)
         : q(owner), access(store), sessions(directory), observation(observationService),
-          key(randomBytes()), state(stateClock ? std::move(stateClock) : Clock{[this] { return clock.elapsed(); }}), dispatcher(dispatcher) {
-        clock.start(); poll.setInterval(250);
+          key(randomBytes()), customClock(bool(stateClock)),
+          state(stateClock ? std::move(stateClock) : Clock{[this] { return clock.elapsed(); }}), dispatcher(dispatcher) {
+        clock.start();
+        poll.setSingleShot(true);
         wake.setSingleShot(true);
         QObject::connect(&wake, &QTimer::timeout, q, [this] { flush(); });
         QObject::connect(&poll, &QTimer::timeout, q, [this] { flush(); });
@@ -106,10 +108,12 @@ public:
     ObservationService* observation;
     QByteArray key;
     QElapsedTimer clock;
+    bool customClock{false};
     ObservationState state;
     Capabilities::CapabilityDispatcher& dispatcher;
     std::map<QString, ActiveObservation> activeObservations;
     bool observationsClosed{false};
+    bool snapshotRetryPending{false};
     QTimer poll;
     QTimer wake;
     QSet<TerminalSession*> watched;
@@ -140,8 +144,23 @@ public:
         if (state.hasWaiters() && !wake.isActive()) wake.start(0);
     }
     void updatePolling() {
-        if (!state.hasWaiters()) { poll.stop(); wake.stop(); }
-        else if (!poll.isActive()) poll.start();
+        if (!state.hasWaiters()) {
+            poll.stop();
+            wake.stop();
+            snapshotRetryPending = false;
+            return;
+        }
+        const auto next = state.nextDelay();
+        if (!next) {
+            poll.stop();
+            return;
+        }
+        qint64 delay = *next;
+        if (snapshotRetryPending)
+            delay = qMin(delay, qint64{50});
+        else if (customClock)
+            delay = qMin(delay, qint64{250});
+        poll.start(int(delay));
     }
     std::shared_ptr<const TerminalContextProvider::Snapshot> baseSnapshot(
         const SessionDirectory::Entry& entry, bool allowScreen = true) {
@@ -346,9 +365,6 @@ public:
         const SessionReference reference{input.session, input.epoch};
         if (!leaseMatchesSession(lease, reference))
             return finalize(Capabilities::Rejection::ResourceMismatch);
-        const auto invalid = validateTerminalActions(input.actions);
-        if (!invalid.isEmpty())
-            return finalize(Result<InputAdmission>{Error{ErrorCode::InvalidArgument, invalid}});
         const ClientId client{lease.context().principal.value()};
         const auto currentFacts = facts(client, reference);
         const auto prepared = state.prepareInput(client, input, claims, currentFacts);
@@ -809,6 +825,7 @@ public:
         if (flushing) return;
         const QPointer<TerminalInteraction> guard(q);
         flushing = true;
+        snapshotRetryPending = false;
         for (const auto& job : state.waiters()) {
             const auto entry = sessions->find(job.session.session.str());
             ObservationFacts facts;
@@ -824,6 +841,8 @@ public:
                 facts.commandFinished = ctrl->observation(job.client.str()).value("command").toObject().value("state") == "finished";
                 snapshot = baseSnapshot(*entry, includeViewportOf(job.typed).value_or(true));
                 facts.snapshotAvailable = bool(snapshot);
+                if (!snapshot)
+                    snapshotRetryPending = true;
                 if (snapshot) {
                     facts.model = snapshot->state.revision;
                     for (auto it = snapshot->state.viewport.crbegin(); it != snapshot->state.viewport.crend(); ++it) {
@@ -1035,7 +1054,7 @@ public:
         if (snapshot.state.viewportPrefixMissing)
             data.insert("viewportPrefixMissing", true);
 
-        const bool canInput = capabilities(job.client.str(), entry.id)
+        const bool canInput = capabilityMetadata(sessionCapabilities(entry, job.client.str(), *access))
             .value("availability").toObject().value("inputAvailable").toBool();
         if (canInput)
             data.insert("inputToken", signToken(inputState(job.client.str(), entry), key));

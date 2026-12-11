@@ -159,6 +159,8 @@ public:
             return false;
         Context context{client, {}, modern, now()};
         contexts.insert(peer, context);
+        if (!timer.isActive())
+            timer.start();
         return true;
     }
     void close(const QString &peer)
@@ -166,6 +168,8 @@ public:
         if (!contexts.contains(peer))
             return;
         const auto context = contexts.take(peer);
+        if (contexts.isEmpty())
+            timer.stop();
         QSet<WireSession *> selected;
         if (context.wire)
             selected.insert(context.wire);
@@ -394,7 +398,6 @@ HttpMcpEndpoint::~HttpMcpEndpoint()
 void HttpMcpEndpoint::start(quint16 port, const QString &lanAddress)
 {
     _impl->stopping = false;
-    _impl->timer.start();
     _impl->io.start(port, lanAddress);
 }
 void HttpMcpEndpoint::stop() { _impl->stop(); }

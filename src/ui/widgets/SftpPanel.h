@@ -62,6 +62,8 @@ signals:
     void synchronizeTerminalPathRequested(const QString& path);
     /** 请求读取当前 SSH Shell 目录，以反向同步 SFTP 面板。 */
     void synchronizeSftpPathFromTerminalRequested();
+    /** SFTP 面板连接或忙碌状态变化，可能使挂起的授权传输具备就绪条件。 */
+    void fileTransferReadinessChanged();
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;

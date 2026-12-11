@@ -46,8 +46,16 @@ signals:
     void changed();
     void invalidated(const QString& sessionId);
 private:
+    struct FingerprintCache {
+        bool valid{false};
+        bool sshConnected{false};
+        quint16 sshPort{0};
+        QString sshHostKey;
+        QString sshUsername;
+    };
     void refresh(TerminalSession* session);
     QHash<TerminalSession*, Entry> _entries;
+    QHash<TerminalSession*, FingerprintCache> _fingerprintCache;
     QMap<QString, TerminalSession*> _byId;
     quint64 _revision{1};
 };

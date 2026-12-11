@@ -78,6 +78,7 @@ public:
     void removeClient(const QString& client);
     void removeClientSession(const QString& client, const QString& session);
     void sweep(qint64 now);
+    [[nodiscard]] std::optional<qint64> earliestExpiry() const;
     void clear();
     [[nodiscard]] std::size_t size() const;
     [[nodiscard]] std::size_t size(CaptureScope scope, const QString& owner) const;

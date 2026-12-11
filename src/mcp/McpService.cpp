@@ -176,7 +176,7 @@ public:
             listenAddress = requested.isEmpty() || (!parsed.isNull() && parsed.isLoopback())
                 ? QStringLiteral("127.0.0.1") : requested;
         }
-        timer.setInterval(100);
+        timer.setSingleShot(true);
         QObject::connect(&timer, &QTimer::timeout, q, [this] { expireJobs(); });
         QObject::connect(&io, &HttpMcpEndpoint::listening, q, [this](bool ok, const QString& url) {
             if (!started) return;
@@ -372,8 +372,7 @@ public:
             send(connectionId, id, error("BUSY", true, 250));
             return;
         }
-        timer.setInterval(100);
-        timer.start();
+        scheduleTimer();
         schedule();
     }
 
@@ -426,10 +425,7 @@ public:
         maximumRequestMs = (std::max)(maximumRequestMs, clock.elapsed() - pending->created);
         if (reply && !payload.isEmpty() && connections.contains(pending->connection))
             send(pending->connection, pending->id, std::move(payload));
-        if (requests.empty()) {
-            if (observation.captures().size() == 0) timer.stop();
-            else { timer.setInterval(1000); timer.start(); }
-        }
+        scheduleTimer();
         schedule();
     }
     void complete(const QString& key, QJsonObject payload)
@@ -512,6 +508,17 @@ public:
             }
         }
     }
+    void scheduleTimer()
+    {
+        timer.stop();
+        std::optional<qint64> next;
+        for (const auto& [_, pending] : requests)
+            next = next ? (std::min)(*next, pending->deadline) : pending->deadline;
+        if (const auto captureExpiry = observation.captures().earliestExpiry())
+            next = next ? (std::min)(*next, *captureExpiry) : *captureExpiry;
+        if (next)
+            timer.start(int((std::max)(qint64{0}, *next - clock.elapsed())));
+    }
     void expireJobs()
     {
         for (const auto& key : requestKeys()) {
@@ -520,10 +527,7 @@ public:
             cancel(key, error("DEADLINE_EXCEEDED"), true);
         }
         cleanup();
-        if (requests.empty()) {
-            if (observation.captures().size() == 0) timer.stop();
-            else timer.setInterval(1000);
-        }
+        scheduleTimer();
     }
     void cleanup()
     {
@@ -549,6 +553,9 @@ public:
         const SessionReference& reference, const QString& local, const QString& remote,
         const QString& operation, bool serial, bool overwrite)
     {
+        if (!access.enabled()) return std::nullopt;
+        const auto entry = sessions.find(reference.session.str());
+        if (!entry || entry->epoch != reference.epoch.str()) return std::nullopt;
         UploadConfirmations::Intent intent;
         intent.client = client; intent.identity = QString::number(access.identityVersion(client));
         intent.memoryIdentity = QString::number(access.tokenEpoch());
@@ -557,25 +564,18 @@ public:
         intent.protocol = serial ? "zmodem" : "sftp"; intent.overwrite = overwrite;
         SessionBinding binding;
         if (serial) {
-            const auto live = SerialFileTransfers::liveBinding(sessions, reference.session.str());
-            if (!live || live->connection.epoch != reference.epoch) return std::nullopt;
+            const auto live = SerialFileTransfers::liveBinding(*entry);
+            const auto* transport = qobject_cast<SerialTransport*>(entry->transport.data());
+            if (!live || !transport) return std::nullopt;
             binding = live->connection;
             intent.binding = live->configDigest + '/' + QString::number(live->ioGeneration);
             intent.targetKey = "serial/" + live->configDigest;
-        } else {
-            const auto live = FileTransfers::liveBinding(sessions, reference.session.str());
-            if (!live || live->epoch != reference.epoch) return std::nullopt;
-            binding = *live;
-        }
-        const auto entry = sessions.find(reference.session.str());
-        if (!entry || entry->epoch != reference.epoch.str()) return std::nullopt;
-        if (serial) {
-            const auto* transport = qobject_cast<SerialTransport*>(entry->transport.data());
-            if (!transport) return std::nullopt;
             intent.target = transport->config().portName + " (ZMODEM)";
         } else {
+            const auto live = FileTransfers::liveBinding(*entry);
             const auto* transport = qobject_cast<SshTransport*>(entry->transport.data());
-            if (!transport) return std::nullopt;
+            if (!live || !transport) return std::nullopt;
+            binding = *live;
             const auto& config = transport->sessionConfig();
             intent.target = config.username + '@' + config.host + ':' + QString::number(config.port);
             const QJsonArray target{config.host, int(config.port), config.username, transport->serverHostKeyFingerprint()};
@@ -583,7 +583,6 @@ public:
         }
         intent.binding += '/' + binding.attachment.str() + '/' + QString::number(binding.generation.value())
             + '/' + binding.targetFingerprint.value_or(QString{});
-        if (!access.enabled() || access.identityVersion(client) != intent.identity.toULongLong()) return std::nullopt;
         return intent;
     }
     bool confirmUpload(const QString& key, const std::optional<UploadConfirmations::Intent>& intent,

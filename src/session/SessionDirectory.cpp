@@ -21,14 +21,18 @@ QString targetFingerprint(
     };
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (kind == TransportKind::LocalShell) {
-        const auto machineId = QSysInfo::machineUniqueId();
-        if (machineId.isEmpty()) return {};
-        // 保持已有本机凭据绑定的身份域，不再依赖诊断程序或执行器。
+        // 本机 machineUniqueId 在进程生命周期内恒定，缓存避免每次查询重复读系统与 SHA-256。
+        static const QString cached = [&]() -> QString {
+            const auto machineId = QSysInfo::machineUniqueId();
+            if (machineId.isEmpty()) return {};
+            // 保持已有本机凭据绑定的身份域，不再依赖诊断程序或执行器。
 #ifdef Q_OS_WIN
-        return fingerprint(machineId + '\0' + "windows-local-v1");
+            return fingerprint(machineId + '\0' + "windows-local-v1");
 #else
-        return fingerprint(machineId + '\0' + "linux-local-v1");
+            return fingerprint(machineId + '\0' + "linux-local-v1");
 #endif
+        }();
+        return cached;
     }
 #endif
     if (kind == TransportKind::Ssh) {
@@ -107,6 +111,7 @@ void SessionDirectory::remove(TerminalSession* session)
     const QString id = it->id;
     _byId.remove(id);
     _entries.erase(it);
+    _fingerprintCache.remove(session);
     ++_revision;
     emit invalidated(id);
     emit changed();
@@ -123,8 +128,36 @@ void SessionDirectory::refresh(TerminalSession* session)
     const auto state = session->state();
     const bool identityChanged = it->id != id || it->generation != generation
         || it->transport != session->transport();
-    const auto target = targetFingerprintFor(session);
-    const bool targetChanged = state == SessionState::Running && target != it->targetFingerprint;
+    QString target = it->targetFingerprint;
+    bool targetChanged = false;
+    if (state == SessionState::Running) {
+        auto& cache = _fingerprintCache[session];
+        bool needsRecompute = !cache.valid || identityChanged
+            || it->state != SessionState::Running || it->kind != kind;
+        if (!needsRecompute && kind == TransportKind::Ssh) {
+            const auto* ssh = qobject_cast<SshTransport*>(session->transport());
+            const bool connected = ssh && ssh->isConnected();
+            const QString hostKey = connected ? ssh->serverHostKeyFingerprint() : QString{};
+            const quint16 port = connected ? ssh->sessionConfig().port : 0;
+            const QString username = connected ? ssh->sessionConfig().username : QString{};
+            if (cache.sshConnected != connected || cache.sshHostKey != hostKey
+                || cache.sshPort != port || cache.sshUsername != username) {
+                needsRecompute = true;
+            }
+        }
+        if (needsRecompute) {
+            target = targetFingerprintFor(session);
+            cache.valid = true;
+            if (kind == TransportKind::Ssh) {
+                const auto* ssh = qobject_cast<SshTransport*>(session->transport());
+                cache.sshConnected = ssh && ssh->isConnected();
+                cache.sshHostKey = cache.sshConnected ? ssh->serverHostKeyFingerprint() : QString{};
+                cache.sshPort = cache.sshConnected ? ssh->sessionConfig().port : 0;
+                cache.sshUsername = cache.sshConnected ? ssh->sessionConfig().username : QString{};
+            }
+            targetChanged = target != it->targetFingerprint;
+        }
+    }
     if (!identityChanged && !targetChanged && it->state == state && it->kind == kind)
         return;
     const QString oldId = it->id;

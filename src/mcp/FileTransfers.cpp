@@ -34,7 +34,7 @@ FileTransfers::FileTransfers(AccessStore& access, SessionDirectory& sessions,
       _instance(std::move(instance)), _start(std::move(start)), _now(std::move(now))
 {
     _clock.start();
-    _timer.setInterval(100);
+    _timer.setSingleShot(true);
     connect(&_timer, &QTimer::timeout, this, [this] { check(); });
     connect(&_access, &AccessStore::changed, this, [this] { check(); });
     connect(&_sessions, &SessionDirectory::changed, this, [this] { check(); });
@@ -45,22 +45,27 @@ std::optional<SessionBinding> FileTransfers::liveBinding(
     SessionDirectory& sessions, const QString& id)
 {
     const auto entry = sessions.find(id);
-    if (!entry || !entry->session || entry->kind != TransportKind::Ssh
-        || entry->state != SessionState::Running || entry->session->state() != SessionState::Running
-        || entry->session->transport() != entry->transport
-        || entry->session->statistics().generation != entry->generation
-        || entry->targetFingerprint.isEmpty()) {
+    return entry ? liveBinding(*entry) : std::nullopt;
+}
+std::optional<SessionBinding> FileTransfers::liveBinding(
+    const SessionDirectory::Entry& entry)
+{
+    if (!entry.session || entry.kind != TransportKind::Ssh
+        || entry.state != SessionState::Running || entry.session->state() != SessionState::Running
+        || entry.session->transport() != entry.transport
+        || entry.session->statistics().generation != entry.generation
+        || entry.targetFingerprint.isEmpty()) {
         return std::nullopt;
     }
-    const auto* ssh = qobject_cast<SshTransport*>(entry->transport.data());
+    const auto* ssh = qobject_cast<SshTransport*>(entry.transport.data());
     if (!ssh || !ssh->isConnected() || ssh->hasPendingDisconnect()
         || ssh->serverHostKeyFingerprint().isEmpty()
         || ssh->property("novatermHostKeyDecisionPending").toBool()) {
         return std::nullopt;
     }
     return SessionBinding{
-        SessionId{entry->id}, AttachmentId{entry->attachmentId},
-        Epoch{entry->epoch}, Generation{entry->generation}, entry->targetFingerprint
+        SessionId{entry.id}, AttachmentId{entry.attachmentId},
+        Epoch{entry.epoch}, Generation{entry.generation}, entry.targetFingerprint
     };
 }
 qint64 FileTransfers::now() const { return _now ? _now() : _clock.elapsed(); }
@@ -72,17 +77,12 @@ Result<FileTransfers::Authority> FileTransfers::authorize(const QString& client,
     const auto local = splitTransferPath(request.localPath, false);
     const auto remote = splitTransferPath(request.remotePath, true);
     if (!local || !remote) return Error{ErrorCode::InvalidArgument};
-    const auto binding = liveBinding(_sessions, request.reference.session.str());
-    if (!binding || binding->epoch != request.reference.epoch) return accessDenied();
     const auto entry = _sessions.find(request.reference.session.str());
-    if (!entry || !entry->session || entry->epoch != request.reference.epoch.str()
-        || !_access.enabled() || _access.identityVersion(client) != identity)
-        return accessDenied();
+    if (!entry || entry->epoch != request.reference.epoch.str()) return accessDenied();
+    const auto binding = liveBinding(*entry);
+    if (!binding) return accessDenied();
     // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
     if (!_access.canTransferFiles(client, *entry)) return accessDenied();
-    const SessionBinding current{SessionId{entry->id}, AttachmentId{entry->attachmentId}, Epoch{entry->epoch},
-        Generation{entry->generation}, entry->targetFingerprint};
-    if (!sameTransferBinding(current, *binding)) return accessDenied();
     return Authority{*local, *remote, *binding, entry->session};
 }
 bool FileTransfers::valid(const std::shared_ptr<Record>& record)
@@ -101,6 +101,18 @@ QJsonObject FileTransfers::project(const Record& record) const
         {"published", record.published}, {"publication", record.publication}, {"temporary", record.temporary},
         {"errorCode", record.error.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(record.error)}, {"contentVerified", false}};
 }
+std::optional<Result<QJsonObject>> FileTransfers::replayChecked(const QString& client, quint64 identity,
+    SftpFileTransferDirection direction, const StartFileUploadRequest& normalized) const
+{
+    for (const auto& record : _records) {
+        if (record->client != client || record->identity != identity || record->request.operationId != normalized.operationId) continue;
+        if (!record->active && now() - record->finishedAt >= Budget::FileTransferRetention.count()) continue;
+        if (record->upload.direction != direction || !sameUpload(record->request, normalized))
+            return Result<QJsonObject>{Error{ErrorCode::TargetOperationConflict}};
+        return Result<QJsonObject>{project(*record)};
+    }
+    return std::nullopt;
+}
 std::optional<Result<QJsonObject>> FileTransfers::replay(const QString& client, quint64 identity,
     const FileTransferRequest& request) const
 {
@@ -115,20 +127,9 @@ std::optional<Result<QJsonObject>> FileTransfers::replay(const QString& client, 
     if (!fields) return std::nullopt;
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
         return Result<QJsonObject>{accessDenied()};
-    const auto normalize = [](StartFileUploadRequest value) {
-        if (const auto local = splitTransferPath(value.localPath, false)) value.localPath = local->absolute;
-        if (const auto remote = splitTransferPath(value.remotePath, true)) value.remotePath = remote->absolute;
-        return value;
-    };
-    const auto normalized = normalize(*fields);
-    for (const auto& record : _records) {
-        if (record->client != client || record->identity != identity || record->request.operationId != fields->operationId) continue;
-        if (!record->active && now() - record->finishedAt >= Budget::FileTransferRetention.count()) continue;
-        if (record->upload.direction != direction || !sameUpload(normalize(record->request), normalized))
-            return Result<QJsonObject>{Error{ErrorCode::TargetOperationConflict}};
-        return Result<QJsonObject>{project(*record)};
-    }
-    return std::nullopt;
+    if (const auto local = splitTransferPath(fields->localPath, false)) fields->localPath = local->absolute;
+    if (const auto remote = splitTransferPath(fields->remotePath, true)) fields->remotePath = remote->absolute;
+    return replayChecked(client, identity, direction, *fields);
 }
 Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity, const QString& connection,
     const FileTransferRequest& request)
@@ -143,7 +144,9 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
         direction = SftpFileTransferDirection::Download;
     }
     if (fields) {
-        if (const auto previous = replay(client, identity, request)) return *previous;
+        if (const auto local = splitTransferPath(fields->localPath, false)) fields->localPath = local->absolute;
+        if (const auto remote = splitTransferPath(fields->remotePath, true)) fields->remotePath = remote->absolute;
+        if (const auto previous = replayChecked(client, identity, direction, *fields)) return *previous;
         const auto* upload = &*fields;
         int count = 0, active = 0;
         const auto records = _records.values();
@@ -165,7 +168,10 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
         auto record = std::make_shared<Record>();
         record->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         record->client = client; record->identity = identity; record->connection = connection;
-        record->request = *upload; record->binding = authority.binding; record->session = authority.session;
+        record->request = *upload;
+        record->request.localPath = authority.local.absolute;
+        record->request.remotePath = authority.remote.absolute;
+        record->binding = authority.binding; record->session = authority.session;
         record->startedAt = now();
         record->upload = {++_nextRequest, authority.local.root, authority.local.name,
             authority.remote.root, authority.remote.name, std::make_shared<SftpFileUploadControl>(), direction, upload->overwrite};
@@ -202,6 +208,7 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
                     || (record->error.isEmpty() && record->upload.control->state.load() == SftpFileUploadControl::State::Cancelled);
                 record->state = result.published ? "completed" : result.publication == "unknown" ? "unknown"
                     : cancelled ? "cancelled" : "failed";
+                scheduleCheck();
             }};
         // Recheck current file authority immediately before the SFTP queue handoff.
         if (!valid(record) || !record->session || !_start || !_start(*record->session, record->upload, std::move(delivery))) {
@@ -211,7 +218,7 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
                 record->upload.control->cancel();
             }
         }
-        _timer.start();
+        scheduleCheck();
         return project(*record);
     }
     const auto id = std::holds_alternative<QueryFileTransferRequest>(request)
@@ -245,7 +252,24 @@ void FileTransfers::check()
             else if (!valid(record)) cancel(record, "PERMISSION_DENIED");
         } else if (currentTime - record->finishedAt >= Budget::FileTransferRetention.count()) _records.remove(record->id);
     }
-    if (_records.isEmpty()) _timer.stop();
+    scheduleCheck();
+}
+
+void FileTransfers::scheduleCheck()
+{
+    _timer.stop();
+    std::optional<qint64> next;
+    for (const auto& record : _records) {
+        const auto deadline = record->active
+            ? record->startedAt + Budget::FileUploadTimeout.count()
+            : record->finishedAt + Budget::FileTransferRetention.count();
+        // 取消后等待 worker 回执，超时已触发的记录不再唤醒定时器。
+        if (record->active && record->state == "cancel_requested" && deadline <= now())
+            continue;
+        next = next ? qMin(*next, deadline) : deadline;
+    }
+    if (next)
+        _timer.start(int(qMax(qint64{0}, *next - now())));
 }
 void FileTransfers::disconnect(const QString& connection)
 {

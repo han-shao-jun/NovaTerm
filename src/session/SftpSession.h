@@ -66,8 +66,11 @@ public:
     [[nodiscard]] bool canStartConnection() const noexcept;
     /** @brief 非阻塞读取真实队列/在途命令；取锁失败保守视为忙碌。 */
     [[nodiscard]] bool hasPendingOperations() const;
+    /// 传输准入使用准确的队列状态，只持锁读取，不等待命令执行。
+    [[nodiscard]] bool isCommandQueueIdle() const;
 
 signals:
+    void commandQueueIdle();
     void connected(const QString& homePath);
     void disconnected();
     void directoryListed(const QString& path,
@@ -181,6 +184,8 @@ private:
     static void postNotification(const std::shared_ptr<WorkerControl>& control,
                                  quint64 generation,
                                  std::function<void(SftpSession&)> callback);
+    static void finishCommand(const std::shared_ptr<WorkerControl>& control,
+                              quint64 generation, quint64 directoryRequest);
     static void finishWorker(const std::shared_ptr<WorkerControl>& control,
                              quint64 generation);
     // Terminal facts survive connection generation changes; QObject context still guards lifetime.

@@ -33,6 +33,10 @@ class SftpSessionSafetyTestAccess
 public:
     using Control = SftpSession::WorkerControl;
 
+    static void finishCommand(SftpSession& session) {
+        SftpSession::finishCommand(session._control, session._control->generation, 0);
+    }
+
     static std::shared_ptr<Control> control(SftpSession& session)
     {
         return session._control;
@@ -127,6 +131,19 @@ class SftpSessionSafetyTests final : public QObject
     Q_OBJECT
 
 private slots:
+    void idleNotificationExposesCompletedQueue() {
+        SftpSession session;
+        const auto control = SftpSessionSafetyTestAccess::control(session);
+        control->commandActive = true;
+        bool observedIdle = false;
+        connect(&session, &SftpSession::commandQueueIdle, this, [&] {
+            observedIdle = session.isCommandQueueIdle();
+        });
+        QVERIFY(!session.isCommandQueueIdle());
+        SftpSessionSafetyTestAccess::finishCommand(session);
+        QTRY_VERIFY(observedIdle);
+    }
+
     void abandonedWorkerAllowsRetryAfterItFinishes()
     {
         SftpSession session;

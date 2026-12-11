@@ -58,6 +58,7 @@ public:
     QJsonObject operation() const;
 
 private:
+    friend class TerminalTaskTests;
     struct TaskInputGuard
     {
         QString client;

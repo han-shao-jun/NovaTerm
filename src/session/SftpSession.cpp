@@ -11,6 +11,7 @@
 #include <libssh/libssh.h>
 #include <libssh/sftp.h>
 
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QDirIterator>
@@ -75,11 +76,19 @@ public:
         }
     }
     Reason finish() {
-        {
-            std::lock_guard<std::mutex> lock(_mutex);
-            _finished = true;
+        if (_control) {
+            {
+                std::lock_guard<std::mutex> lock(_control->stateMutex);
+                _finished.store(true, std::memory_order_release);
+            }
+            _control->stateChanged.notify_all();
+        } else {
+            {
+                std::lock_guard<std::mutex> lock(_mutex);
+                _finished.store(true, std::memory_order_release);
+            }
+            _wake.notify_one();
         }
-        _wake.notify_one();
         if (_thread.joinable()) _thread.join();
         closeDuplicate();
         return _reason;
@@ -110,25 +119,41 @@ private:
             std::chrono::steady_clock::now() - _started).count();
     }
     void watch() {
-        std::unique_lock<std::mutex> lock(_mutex);
-        while (!_finished) {
-            _wake.wait_for(lock, std::chrono::milliseconds(25), [this] { return _finished; });
-            if (_finished) break;
-            const auto age = elapsed();
-            const bool expired = age >= NovaTerm::Mcp::Budget::FileUploadTimeout.count()
-                || age - _lastProgress.load(std::memory_order_acquire)
-                    >= NovaTerm::Mcp::Budget::FileUploadStallTimeout.count();
-            const bool cancelled = _stopped() || !_control
-                || _control->state.load(std::memory_order_acquire) == SftpFileUploadControl::State::Cancelled;
-            if (!expired && !cancelled) continue;
-            _reason = expired ? Reason::Timeout : Reason::Cancelled;
-            if (_control) _control->ioInterrupted.store(true, std::memory_order_release);
+        const auto runLoop = [&](std::unique_lock<std::mutex>& lock, std::condition_variable& cv) {
+            while (!_finished.load(std::memory_order_acquire)) {
+                const auto age = elapsed();
+                const auto lastProgress = _lastProgress.load(std::memory_order_acquire);
+                const auto totalRemaining = NovaTerm::Mcp::Budget::FileUploadTimeout.count() - age;
+                const auto stallRemaining =
+                    NovaTerm::Mcp::Budget::FileUploadStallTimeout.count() - (age - lastProgress);
+                const bool expired = totalRemaining <= 0 || stallRemaining <= 0;
+                const bool cancelled = _stopped() || !_control
+                    || _control->state.load(std::memory_order_acquire) == SftpFileUploadControl::State::Cancelled;
+                if (expired || cancelled) {
+                    _reason = expired ? Reason::Timeout : Reason::Cancelled;
+                    if (_control) _control->ioInterrupted.store(true, std::memory_order_release);
 #ifdef Q_OS_WIN
-            ::shutdown(_fd, SD_BOTH);
+                    ::shutdown(_fd, SD_BOTH);
 #else
-            ::shutdown(_fd, SHUT_RDWR);
+                    ::shutdown(_fd, SHUT_RDWR);
 #endif
-            break;
+                    return;
+                }
+                const auto waitMs = std::min(totalRemaining, stallRemaining);
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitMs);
+                cv.wait_until(lock, deadline, [this] {
+                    return _finished.load(std::memory_order_acquire) || _stopped()
+                        || (_control && _control->state.load(std::memory_order_acquire)
+                            == SftpFileUploadControl::State::Cancelled);
+                });
+            }
+        };
+        if (_control) {
+            std::unique_lock<std::mutex> lock(_control->stateMutex);
+            runLoop(lock, _control->stateChanged);
+        } else {
+            std::unique_lock<std::mutex> lock(_mutex);
+            runLoop(lock, _wake);
         }
     }
     socket_t _fd;
@@ -139,7 +164,7 @@ private:
     quint64 _lastBytes{0}; // worker thread only
     std::mutex _mutex;
     std::condition_variable _wake;
-    bool _finished{false};
+    std::atomic_bool _finished{false};
     Reason _reason{Reason::None}; // read after thread joins
     std::thread _thread;
 };
@@ -969,6 +994,12 @@ bool SftpSession::hasPendingOperations() const
     return control->commandActive || !control->commands.isEmpty();
 }
 
+bool SftpSession::isCommandQueueIdle() const
+{
+    QMutexLocker lock(&_control->queueMutex);
+    return !_control->commandActive && _control->commands.isEmpty();
+}
+
 void SftpSession::stopWorker(int waitMs)
 {
     ++_control->generation; // 使已排队的旧会话 GUI 回调失效。
@@ -978,8 +1009,10 @@ void SftpSession::stopWorker(int waitMs)
     QList<quint64> cancelledDirectories;
     {
         QMutexLocker lock(&_control->queueMutex);
-        if (_control->activeFileUpload)
-            _control->activeFileUpload->cancel();
+        if (_control->activeFileUpload) {
+            if (!_control->activeFileUpload->cancel())
+                _control->activeFileUpload->notify();
+        }
         for (const auto& command : std::as_const(_control->commands)) {
             if (command.type == CommandType::UploadAuthorizedFile) {
                 command.fileUpload.control->cancel();
@@ -1279,7 +1312,16 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
             QMutexLocker lock(&control->queueMutex);
             if (control->commands.isEmpty()
                 && control->running.load(std::memory_order_acquire)) {
-                control->queueReady.wait(&control->queueMutex, 200);
+                if (keepaliveMs > 0) {
+                    const qint64 remaining = keepaliveMs - keepaliveTimer.elapsed();
+                    if (remaining > 0) {
+                        control->queueReady.wait(
+                            &control->queueMutex,
+                            QDeadlineTimer(std::chrono::milliseconds(remaining)));
+                    }
+                } else {
+                    control->queueReady.wait(&control->queueMutex);
+                }
             }
             if (!control->running.load(std::memory_order_acquire)
                 || !ssh_is_connected(session)
@@ -1302,14 +1344,9 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
                 control->activeFileUpload = command.fileUpload.control;
         }
 
-        const auto commandFinished = qScopeGuard(
-            [control, directoryRequest = command.type == CommandType::List ? command.requestId : 0] {
-                QMutexLocker lock(&control->queueMutex);
-                control->commandActive = false;
-                control->activeFileUpload.reset();
-                control->directoryRequests.remove(directoryRequest);
-                control->cancelledDirectoryRequests.remove(directoryRequest);
-            });
+        const auto commandFinished = qScopeGuard([&] {
+            finishCommand(control, generation, command.type == CommandType::List ? command.requestId : 0);
+        });
 
         if (!dispatchWorkerCommand(sftp, session, control, generation, command))
             break;
@@ -1318,6 +1355,20 @@ void SftpSession::workerMain(std::shared_ptr<WorkerControl> control,
     // SFTP channel 必须先于底层 SSH session 关闭。
     connection->sftp.reset();
     ssh_disconnect(session);
+}
+
+void SftpSession::finishCommand(const std::shared_ptr<WorkerControl>& control,
+                                quint64 generation, quint64 directoryRequest)
+{
+    {
+        QMutexLocker lock(&control->queueMutex);
+        control->commandActive = false;
+        control->activeFileUpload.reset();
+        control->directoryRequests.remove(directoryRequest);
+        control->cancelledDirectoryRequests.remove(directoryRequest);
+        if (!control->commands.isEmpty()) return;
+    }
+    postNotification(control, generation, [](SftpSession& session) { emit session.commandQueueIdle(); });
 }
 
 bool SftpSession::dispatchWorkerCommand(
@@ -1917,11 +1968,11 @@ void SftpSession::finalizeAuthorizedUpload(
         return;
     }
     ready();
-    QElapsedTimer decision;
-    decision.start();
-    while (control->state.load(std::memory_order_acquire) == State::AwaitingPublication
-           && decision.elapsed() < NovaTerm::Mcp::Budget::FileUploadPublicationTimeout.count())
-        QThread::msleep(5);
+    const auto publicationDeadline = std::chrono::steady_clock::now()
+        + NovaTerm::Mcp::Budget::FileUploadPublicationTimeout;
+    control->waitUntil(publicationDeadline, [&] {
+        return control->state.load(std::memory_order_acquire) != State::AwaitingPublication;
+    });
     if (!guard()) {
         control->cancel();
         result.errorCode = QStringLiteral("TRANSFER_PATH_CHANGED");
