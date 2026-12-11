@@ -17,7 +17,6 @@
 #include <mutex>
 
 class QThread;
-class QTimer;
 namespace NovaTerm::Windows { class ConPtySession; }
 namespace NovaTerm::Linux { class PtySession; }
 
@@ -94,10 +93,8 @@ private:
     // 超限才报 Overload，避免大粘贴整段被拒、又不至于无界占用内存。
     static constexpr qsizetype MaxPendingInputBytes = 64 * 1024 * 1024;
     static constexpr qsizetype InputChunkBytes = 256 * 1024;
-    static constexpr int InputRetryIntervalMs = 5;
     QByteArray _pendingInput;
     qsizetype _pendingInputHead{0};
-    QTimer* _inputRetryTimer{nullptr};
 
     void flushPendingInput();
     void clearPendingInput();

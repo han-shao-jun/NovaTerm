@@ -14,6 +14,7 @@
 #define SERIALPORT_H
 
 #include <QStringList>
+#include <QTimer>
 #include <QWidget>
 #include <QtSerialPort>
 #include <algorithm>
@@ -36,7 +37,7 @@
 /**
  * @brief 串口设备发现与热插拔监控组件。
  *
- * 维护当前可用串口列表与正在使用的串口列表，设备插拔时通过
+ * 通过设备通知刷新可用串口列表，变化时通过
  * update()/disconnected() 信号通知上层刷新 UI 或处理断连。
  */
 class SerialPortInfo : public QWidget
@@ -62,10 +63,12 @@ public:
 
     /**
      * @brief 枚举当前系统可用的串口。
-     * @return 串口名列表（Windows 为 "COMx[:描述]"，Linux 仅保留 ttyUSB 与 ttyACM 前缀设备）。
+     * @return 串口名列表，含可选描述。Linux 仅保留 ttyUSB 与 ttyACM 前缀设备。
      * @note 结果按自然排序（数字大小敏感）。
      */
     static QStringList availablePorts();
+    /** @brief 返回最近一次枚举的快照，供界面初始化。 */
+    QStringList currentPorts() const { return _portsAvailable; }
 
 Q_SIGNALS:
     /**
@@ -85,17 +88,20 @@ protected:
     bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 #endif
 
-    /**
-     * @brief 注册设备插拔通知（平台相关）。
-     */
-    void registerEvent();
-
 private:
-    QStringList portsAvailable; // 当前可用串口列表
-    QStringList portsUsing;     // 正在被使用的串口列表
+#if defined(Q_OS_WINDOWS) || defined(Q_OS_LINUX)
+    void registerEvent();
+#endif
+    void refreshPorts();
+    void portRemoved(const QString& name);
+
+    QTimer _deviceRefreshTimer;
+    QStringList _portsAvailable;
+    QStringList _portsUsing;    // 正在被使用的串口列表
 #ifdef Q_OS_WINDOWS
     // RegisterDeviceNotification 返回的串口通知句柄；析构时注销避免泄漏。
     HDEVNOTIFY m_deviceNotifier = nullptr;
+    QHash<QString, QString> _interfacesByPort;
 #elif defined(Q_OS_LINUX)
     struct udev *m_udev = nullptr;
     struct udev_monitor *m_udevMonitor = nullptr;

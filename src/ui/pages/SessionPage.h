@@ -20,7 +20,9 @@
 #include <ElaTabWidget.h>
 #include <ElaLineEdit.h>
 #include <QByteArray>
+#include <QStringList>
 
+class SerialPortInfo;
 
 // 会话选择页面（ElaScrollPage）。包含 4 个标签页（本地 Shell / SSH / 串口 / Telnet），
 // 页面底部固定 Confirm / Cancel 按钮，右侧各协议表单独立滚动。
@@ -75,6 +77,8 @@ private:
     void initSshUi();
     void initSerialUi();
     void initTelnetUi();
+    QStringList selectedSerialPortNames() const;
+    void refreshSerialPorts(const QStringList& ports, const QStringList& selectedPorts);
 
     QWidget* _centralWidget{nullptr};
     QWidget* _footerWidget{nullptr};
@@ -99,6 +103,8 @@ private:
     ElaLineEdit* _sshLabel{nullptr};
 
     ElaMultiSelectComboBox* _portCombo{nullptr};
+    SerialPortInfo* _serialPortInfo{nullptr};
+    QString _historicalSerialPort;
     ElaComboBox* _baudRateCombo{nullptr};
     ElaComboBox* _parityCombo{nullptr};
     ElaComboBox* _dataBitsCombo{nullptr};

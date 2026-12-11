@@ -11,7 +11,6 @@
 
 #include <QDebug>
 #include <QProcessEnvironment>
-#include <QTimer>
 
 // ═══════════════════════════════════════════════════════════════════
 //  跨平台公共部分
@@ -86,7 +85,7 @@ QString LocalShellTransport::errorString() const
 }
 
 // 用户输入统一经积压缓冲送入平台会话：小写入立即入队（与旧路径等价），
-// 大粘贴按 InputChunkBytes 分块，会话队列满时留待重试定时器继续。
+// 大粘贴按 InputChunkBytes 分块，会话队列腾出容量后继续发送。
 void LocalShellTransport::write(const QByteArray& data)
 {
     if (!hasSession() || _state != LifecycleState::Running || data.isEmpty())
@@ -116,19 +115,8 @@ void LocalShellTransport::flushPendingInput()
     while (_pendingInputHead < _pendingInput.size()) {
         const qsizetype size = qMin(InputChunkBytes,
                                     _pendingInput.size() - _pendingInputHead);
-        if (!enqueueToSession(_pendingInput.mid(_pendingInputHead, size))) {
-            // 会话队列已满（或正在关闭）：稍后重试；关闭时 closed 回调会清空积压。
-            if (!_inputRetryTimer) {
-                _inputRetryTimer = new QTimer(this);
-                _inputRetryTimer->setSingleShot(true);
-                _inputRetryTimer->setInterval(InputRetryIntervalMs);
-                connect(_inputRetryTimer, &QTimer::timeout,
-                        this, &LocalShellTransport::flushPendingInput);
-            }
-            if (!_inputRetryTimer->isActive())
-                _inputRetryTimer->start();
+        if (!enqueueToSession(_pendingInput.mid(_pendingInputHead, size)))
             return;
-        }
         _pendingInputHead += size;
         emit bytesWritten(size);
     }
@@ -140,8 +128,6 @@ void LocalShellTransport::clearPendingInput()
 {
     _pendingInput.clear();
     _pendingInputHead = 0;
-    if (_inputRetryTimer)
-        _inputRetryTimer->stop();
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -179,6 +165,11 @@ bool LocalShellTransport::connectToHost()
     auto* session = new PtySession(_config, _cols, _rows, this);
     _linuxSession = session;
     const quint64 generation = ++_linuxGeneration;
+
+    connect(session, &PtySession::inputCapacityAvailable, this, [this, session, generation] {
+        if (_linuxGeneration == generation && _linuxSession == session)
+            flushPendingInput();
+    }, Qt::QueuedConnection);
 
     connect(session, &PtySession::started, this, [this, session, generation] {
         if (_linuxGeneration != generation || _linuxSession != session)
@@ -337,6 +328,11 @@ bool LocalShellTransport::connectToHost()
         emit connected();
     });
     const QPointer<ConPtySession> sessionGuard(session);
+    connect(session, &ConPtySession::inputCapacityAvailable, this,
+            [this, sessionGuard, generation] {
+        if (sessionGuard && _windowsGeneration == generation && _windowsSession == sessionGuard)
+            flushPendingInput();
+    }, Qt::QueuedConnection);
     QObject::connect(session, &ConPtySession::dataReady, this,
                      [this, sessionGuard, generation](const QByteArray& data) {
         if (!sessionGuard || _windowsGeneration != generation

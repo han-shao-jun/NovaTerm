@@ -905,7 +905,7 @@ add_subdirectory(resources)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_link_libraries(novaterm_session_panel_tests PRIVATE udev)
     elseif(WIN32)
-        target_link_libraries(novaterm_session_panel_tests PRIVATE user32)
+        target_link_libraries(novaterm_session_panel_tests PRIVATE user32 cfgmgr32)
     endif()
     add_test(NAME novaterm_session_panel_tests
              COMMAND novaterm_session_panel_tests)

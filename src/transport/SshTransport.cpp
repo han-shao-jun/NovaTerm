@@ -1229,12 +1229,12 @@ private:
             requestedFileSystems = _s.monitorIncludeFileSystems;
             requestedGeneration = _s.monitorGeneration;
         }
-        _lastMonitorEnabled = monitorEnabled;
+        _monitorRequestPending = monitorEnabled && requestedMonitorId != 0;
 
         if (!monitorEnabled || (_monitorChannel && requestedGeneration != _monitorGeneration))
             closeMonitor();
 
-        if (monitorEnabled && !_monitorChannel
+        if (_monitorRequestPending && !_monitorChannel
             && _workerTimer.elapsed() >= _monitorNextRetryMs) {
             _monitorChannel = ssh_channel_new(_session);
             if (!_monitorChannel) {
@@ -1395,7 +1395,7 @@ private:
             clampDeadline(pollTimeoutMs, _s.keepAliveMs - _keepaliveTimer.elapsed());
         if (_commandChannel)
             clampDeadline(pollTimeoutMs, CommandTimeoutMs - _commandTimer.elapsed());
-        if (_lastMonitorEnabled && !_monitorChannel)
+        if (_monitorRequestPending && !_monitorChannel)
             clampDeadline(pollTimeoutMs, _monitorNextRetryMs - _workerTimer.elapsed());
         if (_monitorChannel && _monitorState != ExecState::Running)
             clampDeadline(pollTimeoutMs, MonitorEstablishTimeoutMs - _monitorTimer.elapsed());
@@ -1497,7 +1497,7 @@ private:
     QElapsedTimer _monitorTimer;
     qint64 _monitorNextRetryMs{0};
     int _monitorFailureCount{0};
-    bool _lastMonitorEnabled{false};
+    bool _monitorRequestPending{false};
 };
 
 void SshTransport::workerMain(std::shared_ptr<WorkerState> state, quint64 generation)

@@ -4,7 +4,7 @@
  *
  * start() 解析可执行路径、组装 argv/environ、openpty + fork + execve，
  * 通过 errorPipe 回传子进程启动失败原因。reader/writer 基于 QSocketNotifier
- * 事件驱动；子进程退出由 25ms QTimer 轮询 waitpid 检测。
+ * 事件驱动；支持 pidfd 的系统通过退出通知回收子进程。
  */
 #include "PtySession.h"
 
@@ -27,6 +27,7 @@
 #include <pty.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -273,7 +274,7 @@ void PtySession::start()
         return;
     }
 
-    // 启动成功：建立读/写通知与退出轮询定时器
+    // 启动成功：建立读写和子进程退出通知。
     _readNotifier = new QSocketNotifier(_masterFd, QSocketNotifier::Read, this);
     connect(_readNotifier, &QSocketNotifier::activated,
             this, &PtySession::drainOutput);
@@ -281,10 +282,18 @@ void PtySession::start()
     _writeNotifier->setEnabled(false);
     connect(_writeNotifier, &QSocketNotifier::activated,
             this, &PtySession::flushInput);
-    _exitTimer = new QTimer(this);
-    _exitTimer->setInterval(25);
-    connect(_exitTimer, &QTimer::timeout, this, &PtySession::checkChildExit);
-    _exitTimer->start();
+#ifdef SYS_pidfd_open
+    _pidFd = static_cast<int>(::syscall(SYS_pidfd_open, child, 0));
+#endif
+    if (_pidFd >= 0) {
+        _exitNotifier = new QSocketNotifier(_pidFd, QSocketNotifier::Read, this);
+        connect(_exitNotifier, &QSocketNotifier::activated, this, &PtySession::checkChildExit);
+    } else {
+        // 老内核及禁用 pidfd 的环境仍需回收子进程。
+        _exitTimer = new QTimer(this);
+        connect(_exitTimer, &QTimer::timeout, this, &PtySession::checkChildExit);
+        _exitTimer->start(25);
+    }
     {
         std::lock_guard<std::mutex> lock(_inputMutex);
         _acceptingInput = true;
@@ -301,10 +310,15 @@ bool PtySession::tryEnqueueInput(const QByteArray& data)
         return true;
     {
         std::lock_guard<std::mutex> lock(_inputMutex);
-        if (!_acceptingInput || static_cast<std::size_t>(data.size()) > InputCapacity - _inputBytes)
+        const auto size = static_cast<std::size_t>(data.size());
+        if (!_acceptingInput || size > InputCapacity)
             return false;
+        if (size > InputCapacity - _inputBytes) {
+            _waitingInputBytes = size;
+            return false;
+        }
         _inputQueue.push_back(data);
-        _inputBytes += static_cast<std::size_t>(data.size());
+        _inputBytes += size;
     }
     QMetaObject::invokeMethod(this, &PtySession::flushInput, Qt::QueuedConnection);
     return true;
@@ -334,10 +348,8 @@ void PtySession::flushInput()
         if (written < 0 && errno == EINTR)
             continue;
         // 写缓冲区满：开启写通知，等下次可写事件再继续
-        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            _writeNotifier->setEnabled(true);
-            return;
-        }
+        if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+            break;
         // 其他写入错误：上报并关闭
         const int error = written < 0 ? errno : EIO;
         _writeNotifier->setEnabled(false);
@@ -345,11 +357,17 @@ void PtySession::flushInput()
         reportIoError(QStringLiteral("PTY write"), error);
         return;
     }
-    _writeNotifier->setEnabled(false);
+    _writeNotifier->setEnabled(!_inputQueue.empty());
+    const bool notifyCapacity = _waitingInputBytes && _waitingInputBytes <= InputCapacity - _inputBytes;
+    if (notifyCapacity)
+        _waitingInputBytes = 0;
+    lock.unlock();
+    if (notifyCapacity)
+        emit inputCapacityAvailable();
 }
 
 // 读通知槽函数：循环读取 master 输出并通过 dataReady 信号投递
-// EIO 通常表示子进程已关闭 slave 端，视为正常结束（由退出轮询处理）
+// EIO 通常表示子进程已关闭 slave 端，退出状态由 waitpid 收集。
 // buffer 不做零初始化：read 只填充实际读到的字节，后续也仅拷贝 count
 // 字节，逐次 memset 64 KiB 是纯热路径浪费（ConPTY 的 reader 线程则把
 // 缓冲声明在循环外、整个线程只初始化一次）。
@@ -420,6 +438,14 @@ void PtySession::requestClose()
         _writeNotifier->setEnabled(false);
     if (_childPid > 0) {
         ::kill(-static_cast<pid_t>(_childPid), SIGHUP);
+        QTimer::singleShot(1000, this, [this] {
+            if (_childPid > 0)
+                ::kill(-static_cast<pid_t>(_childPid), SIGTERM);
+        });
+        QTimer::singleShot(1500, this, [this] {
+            if (_childPid > 0)
+                ::kill(-static_cast<pid_t>(_childPid), SIGKILL);
+        });
         checkChildExit();
     } else {
         if (!_exitEmitted) {
@@ -430,14 +456,16 @@ void PtySession::requestClose()
     }
 }
 
-// 25ms 轮询：WNOHANG 非阻塞回收子进程
-// 关闭流程中的渐进式强制终止：1s 后 SIGTERM，1.5s 后 SIGKILL（40/60 次 × 25ms）
+// WNOHANG 同时适用于退出通知和主动关闭时的立即回收。
 void PtySession::checkChildExit()
 {
     if (_childPid <= 0)
         return;
     int status = 0;
-    const pid_t result = ::waitpid(static_cast<pid_t>(_childPid), &status, WNOHANG);
+    pid_t result;
+    do {
+        result = ::waitpid(static_cast<pid_t>(_childPid), &status, WNOHANG);
+    } while (result < 0 && errno == EINTR);
     if (result == static_cast<pid_t>(_childPid)) {
         // 子进程已退出：先 drain 残留输出，再解析状态码
         _childPid = -1;
@@ -446,21 +474,12 @@ void PtySession::checkChildExit()
         finalizeClose();
         return;
     }
-    if (result < 0 && errno != EINTR) {
+    if (result < 0) {
         const int error = errno;
         _childPid = -1;
         reportIoError(QStringLiteral("waitpid"), error);
         finalizeClose();
-        return;
     }
-    if (_state != State::Closing)
-        return;
-    // 关闭中渐进升级信号强度
-    ++_closePolls;
-    if (_closePolls == 40)
-        ::kill(-static_cast<pid_t>(_childPid), SIGTERM);
-    else if (_closePolls >= 60)
-        ::kill(-static_cast<pid_t>(_childPid), SIGKILL);
 }
 
 // 解析 waitpid 状态并发射 exited 信号：区分正常退出/信号终止/用户关闭
@@ -514,9 +533,15 @@ void PtySession::failStart(const QString& error)
     finalizeClose();
 }
 
-// 关闭读/写通知并释放 master fd
+// 停止通知并释放文件描述符。
 void PtySession::closeDescriptors()
 {
+    if (_exitNotifier)
+        _exitNotifier->setEnabled(false);
+    if (_pidFd >= 0) {
+        ::close(_pidFd);
+        _pidFd = -1;
+    }
     if (_readNotifier)
         _readNotifier->setEnabled(false);
     if (_writeNotifier)

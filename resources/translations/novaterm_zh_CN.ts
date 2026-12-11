@@ -1955,6 +1955,16 @@ Built with:
         <translation>可选的口令</translation>
     </message>
     <message>
+        <location filename="../../src/ui/pages/SessionPage.cpp"/>
+        <source>Show password</source>
+        <translation>显示密码</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/pages/SessionPage.cpp"/>
+        <source>Hide password</source>
+        <translation>隐藏密码</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/pages/SessionPage.cpp" line="653"/>
         <location filename="../../src/ui/pages/SessionPage.cpp" line="921"/>
         <source>Terminal Type</source>
@@ -2000,6 +2010,11 @@ Built with:
         <location filename="../../src/ui/pages/SessionPage.cpp" line="733"/>
         <source>No serial ports detected</source>
         <translation>未检测到串口</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/pages/SessionPage.cpp"/>
+        <source>%1 (unavailable)</source>
+        <translation>%1（不可用）</translation>
     </message>
     <message>
         <location filename="../../src/ui/pages/SessionPage.cpp" line="785"/>

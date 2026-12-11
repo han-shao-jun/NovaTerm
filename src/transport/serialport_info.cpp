@@ -9,22 +9,61 @@
 #include "serialport_info.h"
 
 #include <QCollator>
-#include <QTimer>
+#include <QPointer>
+#ifdef Q_OS_WINDOWS
+#include <cfgmgr32.h>
+#include <ntddser.h>
+#include <vector>
+#endif
+
+namespace {
+constexpr int DeviceRefreshDelayMs = 150;
+#ifdef Q_OS_WINDOWS
+// 登记时保存设备接口路径，拔出后接口属性可能已不可查询。
+QString interfaceForPort(const QString& name)
+{
+    GUID guid = GUID_DEVINTERFACE_COMPORT;
+    std::vector<wchar_t> interfaces;
+    CONFIGRET result;
+    do {
+        ULONG length = 0;
+        if (CM_Get_Device_Interface_List_SizeW(&length, &guid, nullptr, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
+            return {};
+        interfaces.resize(length);
+        result = CM_Get_Device_Interface_ListW(&guid, nullptr, interfaces.data(), length, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+    } while (result == CR_BUFFER_SMALL);
+    if (result != CR_SUCCESS)
+        return {};
+    for (auto* path = interfaces.data(); *path; path += wcslen(path) + 1) {
+        wchar_t port[MAX_PATH];
+        ULONG bytes = sizeof(port);
+        DEVPROPTYPE type;
+        if (CM_Get_Device_Interface_PropertyW(path, &DEVPKEY_DeviceInterface_Serial_PortName, &type,
+                reinterpret_cast<BYTE*>(port), &bytes, 0) == CR_SUCCESS && type == DEVPROP_TYPE_STRING
+            && name.compare(QString::fromWCharArray(port), Qt::CaseInsensitive) == 0)
+            return QString::fromWCharArray(path);
+    }
+    return {};
+}
+#endif
+}
 
 SerialPortInfo::SerialPortInfo(QWidget *parent) : QWidget(parent)
 {
-    setParent(parent);
     hide();
+    _deviceRefreshTimer.setSingleShot(true);
+    _deviceRefreshTimer.setInterval(DeviceRefreshDelayMs);
+    connect(&_deviceRefreshTimer, &QTimer::timeout, this, &SerialPortInfo::refreshPorts);
+
 #ifdef Q_OS_WINDOWS
     // RegisterDeviceNotification 需要 HWND，故 registerEvent() 内部会调用 winId()。
     // 若在 SessionPage 构造阶段立即调用，会迫使 Qt 在布局就绪前创建原生窗口层级，
     // 导致首帧残留脏绘制，直到对话框被重新调整大小才刷新。故推迟到事件循环。
-    QTimer::singleShot(0, this, [this]() { registerEvent(); });
-#else
+    QTimer::singleShot(0, this, &SerialPortInfo::registerEvent);
+#elif defined(Q_OS_LINUX)
     registerEvent();
 #endif
-    portsAvailable = availablePorts();
-    portsUsing.clear();
+    _portsAvailable = availablePorts();
 }
 
 SerialPortInfo::~SerialPortInfo()
@@ -38,6 +77,8 @@ SerialPortInfo::~SerialPortInfo()
         m_deviceNotifier = nullptr;
     }
 #elif defined(Q_OS_LINUX)
+    if (m_udevNotifier)
+        m_udevNotifier->setEnabled(false);
     if (m_udevMonitor) {
         udev_monitor_unref(m_udevMonitor);
         m_udevMonitor = nullptr;
@@ -47,6 +88,31 @@ SerialPortInfo::~SerialPortInfo()
         m_udev = nullptr;
     }
 #endif
+}
+
+void SerialPortInfo::refreshPorts()
+{
+    const QStringList ports = availablePorts();
+    if (ports == _portsAvailable)
+        return;
+
+    _portsAvailable = ports;
+    const QPointer<SerialPortInfo> self(this);
+    const QStringList usingSnapshot = _portsUsing;
+    for (const auto& port : usingSnapshot) {
+        const auto portName = port.section(QLatin1Char(':'), 0, 0);
+        const bool stillAvailable = std::any_of(_portsAvailable.cbegin(), _portsAvailable.cend(),
+            [&portName](const QString& entry) {
+                return entry.section(QLatin1Char(':'), 0, 0) == portName;
+            });
+        if (!stillAvailable && unregisterUsingSerialPort(port)) {
+            emit disconnected(port);
+            if (!self)
+                return;
+        }
+    }
+    if (_portsAvailable == ports)
+        emit update(ports);
 }
 
 #ifdef Q_OS_WINDOWS
@@ -60,14 +126,10 @@ SerialPortInfo::~SerialPortInfo()
 void SerialPortInfo::registerEvent()
 {
     // 仅订阅串口设备接口（GUID_DEVINTERFACE_COMPORT）。
-    static const GUID ComPortInterfaceGuid = {
-        0x86e0d1e0, 0x8089, 0x11d0,
-        {0x9c, 0xe4, 0x08, 0x00, 0x3e, 0x30, 0x1f, 0x73}
-    };
     DEV_BROADCAST_DEVICEINTERFACE filter{};
     filter.dbcc_size = sizeof(DEV_BROADCAST_DEVICEINTERFACE);
     filter.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
-    filter.dbcc_classguid = ComPortInterfaceGuid;
+    filter.dbcc_classguid = GUID_DEVINTERFACE_COMPORT;
     m_deviceNotifier = RegisterDeviceNotification(
         HANDLE(this->winId()), &filter, DEVICE_NOTIFY_WINDOW_HANDLE);
     if (!m_deviceNotifier) {
@@ -89,45 +151,40 @@ bool SerialPortInfo::nativeEvent(const QByteArray &eventType, void *message, qin
     Q_UNUSED(result);
     if (!message)
         return false;
-    MSG *msg = reinterpret_cast<MSG *>(message); // 第一层解算
+    const auto* msg = static_cast<const MSG*>(message);
     if (msg->message != WM_DEVICECHANGE)
         return false;
-    const PDEV_BROADCAST_HDR lParam =
-        reinterpret_cast<PDEV_BROADCAST_HDR>(msg->lParam); // 第二层解算
-    if (!lParam)
-        return false;
     switch (msg->wParam) {
-    case DBT_DEVICEARRIVAL: // 设备插入
-        if (lParam->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE) {
-            qDebug() << "DBT_DEVICEARRIVAL";
-            portsAvailable = availablePorts();
-            emit update(portsAvailable);
-        }
+    case DBT_DEVNODES_CHANGED:
+        _deviceRefreshTimer.start();
         break;
-    case DBT_DEVICEREMOVECOMPLETE: // 设备移除
-        if (lParam->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE) {
-            qDebug() << "DBT_DEVICEREMOVECOMPLETE";
-            portsAvailable = availablePorts();
-            if (!portsUsing.empty()) {
-                const QStringList usingSnapshot = portsUsing;
-                for (const auto &uart : usingSnapshot) {
-                    if (!portsAvailable.contains(uart)) {
-                        qDebug() << uart;
-                        emit disconnected(uart);
-                        this->unregisterUsingSerialPort(uart); // 移除正在被使用串口
-                    }
+    case DBT_DEVICEARRIVAL:
+    case DBT_DEVICEREMOVECOMPLETE: {
+        const auto* device = reinterpret_cast<const DEV_BROADCAST_HDR*>(msg->lParam);
+        if (device && (device->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE
+                       || device->dbch_devicetype == DBT_DEVTYP_PORT)) {
+            _deviceRefreshTimer.start();
+            if (msg->wParam == DBT_DEVICEREMOVECOMPLETE && !_portsUsing.isEmpty()) {
+                if (device->dbch_devicetype == DBT_DEVTYP_PORT) {
+                    const auto* port = reinterpret_cast<const DEV_BROADCAST_PORT_W*>(device);
+                    portRemoved(QString::fromWCharArray(port->dbcp_name));
+                } else {
+                    const auto* iface = reinterpret_cast<const DEV_BROADCAST_DEVICEINTERFACE_W*>(device);
+                    const auto registration = _interfacesByPort.key(QString::fromWCharArray(iface->dbcc_name).toCaseFolded());
+                    if (!registration.isEmpty())
+                        portRemoved(registration.section(QLatin1Char(':'), 0, 0));
                 }
             }
-            emit update(portsAvailable);
         }
         break;
+    }
     default:
         break;
     }
     return false;
 }
 
-#else  // Q_OS_LINUX
+#elif defined(Q_OS_LINUX)
 
 /**
  * @brief 注册linux平台串口插拔事件（通过 udev 监控 tty 设备变化）
@@ -149,8 +206,11 @@ void SerialPortInfo::registerEvent()
     }
 
     // 只监听 tty 子系统的设备变化（串口属于 tty 子系统）
-    udev_monitor_filter_add_match_subsystem_devtype(m_udevMonitor, "tty", nullptr);
-    udev_monitor_enable_receiving(m_udevMonitor);
+    if (udev_monitor_filter_add_match_subsystem_devtype(m_udevMonitor, "tty", nullptr) < 0
+        || udev_monitor_enable_receiving(m_udevMonitor) < 0) {
+        qWarning() << "SerialPortInfo: Failed to start udev monitor";
+        return;
+    }
 
     int fd = udev_monitor_get_fd(m_udevMonitor);
     m_udevNotifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
@@ -162,37 +222,16 @@ void SerialPortInfo::registerEvent()
  */
 void SerialPortInfo::onDeviceChanged()
 {
-    struct udev_device *dev = udev_monitor_receive_device(m_udevMonitor);
-    if (!dev) {
+    auto* device = udev_monitor_receive_device(m_udevMonitor);
+    if (!device)
         return;
-    }
 
-    QString action = QString::fromLatin1(udev_device_get_action(dev));
-    QString devnode = QString::fromLatin1(udev_device_get_devnode(dev));
-    udev_device_unref(dev);
-
-    // 只处理 /dev/tty* 设备（串口设备）
-    if (!devnode.startsWith("/dev/tty")) {
-        return;
-    }
-
-    qDebug() << "Serial port" << action << ":" << devnode;
-
-    portsAvailable = availablePorts();
-
-    if (action == "remove") {
-        if (!portsUsing.empty()) {
-            const QStringList usingSnapshot = portsUsing;
-            for (const auto &uart : usingSnapshot) {
-                if (!portsAvailable.contains(uart)) {
-                    qDebug() << uart;
-                    emit disconnected(uart);
-                    this->unregisterUsingSerialPort(uart); // 移除正在被使用串口
-                }
-            }
-        }
-    }
-    emit update(portsAvailable);
+    const bool removed = qstrcmp(udev_device_get_action(device), "remove") == 0;
+    const auto name = QString::fromLocal8Bit(udev_device_get_sysname(device));
+    udev_device_unref(device);
+    _deviceRefreshTimer.start();
+    if (removed)
+        portRemoved(name);
 }
 
 #endif
@@ -201,7 +240,26 @@ void SerialPortInfo::onDeviceChanged()
  * @brief 注册要使用的串口
  * @param comport 串口名带描述符，用":"隔开
  */
-void SerialPortInfo::registerUsingSerialPort(const QString &comport) { portsUsing.append(comport); }
+void SerialPortInfo::registerUsingSerialPort(const QString &comport)
+{
+    _portsUsing.append(comport);
+#ifdef Q_OS_WINDOWS
+    const auto name = comport.section(QLatin1Char(':'), 0, 0);
+    _interfacesByPort.insert(comport, interfaceForPort(name).toCaseFolded());
+#endif
+}
+
+void SerialPortInfo::portRemoved(const QString& name)
+{
+    const auto registered = _portsUsing;
+    const QPointer<SerialPortInfo> self(this);
+    for (const auto& port : registered) {
+        if (port.section(QLatin1Char(':'), 0, 0) == name && unregisterUsingSerialPort(port)) {
+            emit disconnected(port);
+            if (!self) return;
+        }
+    }
+}
 
 /**
  * @brief 取消注册使用的串口
@@ -210,7 +268,12 @@ void SerialPortInfo::registerUsingSerialPort(const QString &comport) { portsUsin
  */
 bool SerialPortInfo::unregisterUsingSerialPort(const QString &comport)
 {
-    return portsUsing.removeOne(comport);
+    const bool removed = _portsUsing.removeOne(comport);
+#ifdef Q_OS_WINDOWS
+    if (!_portsUsing.contains(comport))
+        _interfacesByPort.remove(comport);
+#endif
+    return removed;
 }
 
 /**
@@ -222,12 +285,10 @@ QStringList SerialPortInfo::availablePorts()
     QStringList portList;
 
     for (const auto &info : QSerialPortInfo::availablePorts()) {
-#ifdef Q_OS_WINDOWS
         const QString portName = info.portName();
-#else
+#ifdef Q_OS_LINUX
         // Linux 的 tty 子系统包含控制台、虚拟终端以及未实际连接的
         // ttyS 设备。串口助手默认只显示常见的 USB 串口设备。
-        const QString portName = info.portName();
         if (!portName.startsWith(QLatin1String("ttyUSB")) &&
             !portName.startsWith(QLatin1String("ttyACM"))) {
             continue;
@@ -239,7 +300,6 @@ QStringList SerialPortInfo::availablePorts()
             displayName.append(QLatin1Char(':')).append(info.description());
         }
 
-        qDebug() << "Available port:" << displayName;
         portList.append(displayName);
     }
 

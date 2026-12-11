@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NovaTerm VERSION 0.2.208 LANGUAGES CXX C)
+project(NovaTerm VERSION 0.2.209 LANGUAGES CXX C)
 
 # ═══════════════════════════════════════════════════════════════════
 #  1. 通用平台编译参数
@@ -438,7 +438,7 @@ qt_import_plugins(NovaTerm
 
 # 静态 OpenSSL 在 Windows 上的平台依赖库
 if(WIN32)
-    target_link_libraries(NovaTerm PRIVATE ws2_32 crypt32 user32 advapi32)
+    target_link_libraries(NovaTerm PRIVATE ws2_32 crypt32 user32 advapi32 cfgmgr32)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

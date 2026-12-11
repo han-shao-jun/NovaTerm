@@ -8,13 +8,16 @@
 #include "SessionPage.h"
 #include "session/RuntimeConfigCodec.h"
 #include "ElaComboBox.h"
+#include "ElaIcon.h"
 #include "ElaPushButton.h"
 #include "ElaScrollArea.h"
 #include "ElaScrollPageArea.h"
 #include "ElaText.h"
+#include "ElaTheme.h"
 #include "transport/serialport_info.h"
 #include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/MessagePrompts.h"
+#include <QAction>
 #include <QFileDialog>
 #include <QDir>
 #include <QGridLayout>
@@ -28,6 +31,11 @@
 #include <QVBoxLayout>
 
 namespace {
+
+QString serialPortNameFromDisplay(const QString& displayName)
+{
+    return displayName.section(QLatin1Char(':'), 0, 0).trimmed();
+}
 
 // QComboBox 默认 UserRole 保存 Shell 类型，额外角色保存 WSL 发行版名称。
 constexpr int WslDistributionRole = Qt::UserRole + 1;
@@ -221,14 +229,9 @@ SessionPage::SessionPage(QWidget* parent)
             this, &SessionPage::dialogRejected);
     connect(confirmBtn, &QPushButton::clicked, this, [this]() {
         if (_tabWidget->currentIndex() == 2) {
-            QStringList selectedPorts;
-            for (int index : _portCombo->getCurrentSelectionIndex()) {
-                if (index >= 0 && index < _portCombo->count())
-                    selectedPorts.append(_portCombo->itemText(index));
-            }
+            const QStringList selectedPorts = selectedSerialPortNames();
             SerialConfig config;
-            config.portName = selectedPorts.value(0)
-                                  .section(QLatin1Char(':'), 0, 0).trimmed();
+            config.portName = selectedPorts.value(0);
             config.baudRate = _baudRateCombo->currentText().toInt();
             config.parity = static_cast<QSerialPort::Parity>(
                 _parityCombo->currentData().toInt());
@@ -245,21 +248,20 @@ SessionPage::SessionPage(QWidget* parent)
             config.interactiveLineEnding = _serialCommandLineEnding->currentData().toString();
             config.interactiveRemoteEcho = _serialRemoteEcho->isChecked();
 
-            if (!config.interactivePromptPattern.isEmpty()
-                && !QRegularExpression(config.interactivePromptPattern).isValid()) {
+            if (!config.hasValidPromptPattern()) {
                 NovaTerm::Ui::warn(this, tr("Serial Session"),
                     tr("Provide a valid MCP prompt regular expression, or leave it empty to disable commands."));
                 return;
             }
 
-            if (!config.isValid()) {
+            if (!config.hasValidPortSettings() || !config.hasValidSessionSettings()) {
                 NovaTerm::Ui::warn(this, tr("Serial Session"),
                                    tr("Select a serial port and provide a valid baud rate."));
                 return;
             }
             // 一次确认构造多份独立快照，仅端口名不同；其余参数完全共用。
             for (const QString& selectedPort : selectedPorts) {
-                config.portName = selectedPort.section(QLatin1Char(':'), 0, 0).trimmed();
+                config.portName = selectedPort;
                 emit serialSessionRequested(config);
             }
             return;
@@ -444,21 +446,8 @@ void SessionPage::applyRuntimeConfig(const RuntimeConfig& runtime,
     case TransportKind::Serial: {
         const SerialConfig config = NovaTerm::RuntimeConfigCodec::toSerial(
             runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
-        const QString& portName = config.portName;
-        int portIndex = -1;
-        for (int index = 0; index < _portCombo->count(); ++index) {
-            if (_portCombo->itemText(index)
-                    .section(QLatin1Char(':'), 0, 0).trimmed() == portName) {
-                portIndex = index;
-                break;
-            }
-        }
-        if (portIndex < 0 && !portName.isEmpty()) {
-            _portCombo->addItem(portName);
-            portIndex = _portCombo->count() - 1;
-        }
-        _portCombo->setCurrentSelection(
-            portIndex >= 0 ? QList<int>{portIndex} : QList<int>{});
+        _historicalSerialPort = config.portName;
+        refreshSerialPorts(_serialPortInfo->currentPorts(), {config.portName});
         _baudRateCombo->setCurrentText(QString::number(config.baudRate));
         const auto setCurrentData = [](QComboBox* combo, int value) {
             const int index = combo->findData(value);
@@ -624,7 +613,19 @@ void SessionPage::initSshUi()
     auto* passwordLabel = addFormLabel(authGrid, 2, tr("Password"), authCard);
     _sshPassword = new ElaLineEdit(authCard);
     _sshPassword->setPlaceholderText(tr("Password"));
-    _sshPassword->setEchoMode(QLineEdit::Password);
+    auto* passwordToggle = _sshPassword->addAction(QIcon(), QLineEdit::TrailingPosition);
+    passwordToggle->setCheckable(true);
+    const auto updatePasswordVisibility = [this, passwordToggle]() {
+        const bool visible = passwordToggle->isChecked();
+        _sshPassword->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+        passwordToggle->setText(visible ? tr("Hide password") : tr("Show password"));
+        passwordToggle->setIcon(ElaIcon::getInstance()->getElaIcon(
+            visible ? ElaIconType::EyeSlash : ElaIconType::Eye, 16,
+            ElaThemeColor(eTheme->getThemeMode(), BasicText)));
+    };
+    connect(passwordToggle, &QAction::toggled, this, updatePasswordVisibility);
+    connect(eTheme, &ElaTheme::themeModeChanged, passwordToggle, updatePasswordVisibility);
+    updatePasswordVisibility();
     addFormField(authGrid, 2, _sshPassword);
 
     auto* privateKeyLabel = addFormLabel(authGrid, 3, tr("Private Key"), authCard);
@@ -669,10 +670,12 @@ void SessionPage::initSshUi()
     _sshLabel->setPlaceholderText(tr("Optional session name"));
     addFormField(termGrid, 2, _sshLabel);
 
-    const auto updateAuthenticationFields = [this, browseKeyButton,
+    const auto updateAuthenticationFields = [this, browseKeyButton, passwordToggle,
                                              passwordLabel, privateKeyLabel, passphraseLabel](int index) {
         // 只显示当前认证方式需要的字段；隐藏行在网格中不占空间也不留间距。
         const bool usePrivateKey = index == 1;
+        if (usePrivateKey)
+            passwordToggle->setChecked(false);
         passwordLabel->setVisible(!usePrivateKey);
         _sshPassword->setVisible(!usePrivateKey);
         privateKeyLabel->setVisible(usePrivateKey);
@@ -698,6 +701,41 @@ void SessionPage::initSshUi()
 }
 
 
+QStringList SessionPage::selectedSerialPortNames() const
+{
+    QStringList selectedPorts;
+    for (int index : _portCombo->getCurrentSelectionIndex()) {
+        if (index >= 0 && index < _portCombo->count())
+            selectedPorts.append(_portCombo->itemData(index).toString());
+    }
+    return selectedPorts;
+}
+
+void SessionPage::refreshSerialPorts(const QStringList& ports, const QStringList& selectedPorts)
+{
+    const QSignalBlocker blocker(_portCombo);
+    _portCombo->clear();
+    for (const QString& displayName : ports)
+        _portCombo->addItem(displayName, serialPortNameFromDisplay(displayName));
+
+    if (!_historicalSerialPort.isEmpty() && _portCombo->findData(_historicalSerialPort) < 0) {
+        _portCombo->addItem(tr("%1 (unavailable)").arg(_historicalSerialPort),
+                            _historicalSerialPort);
+    }
+    _portCombo->setPlaceholderText(ports.isEmpty() ? tr("No serial ports detected")
+                                                   : tr("Select one or more serial ports"));
+
+    // 批量更新屏蔽了控件信号，先同步内部选择向量的容量。
+    _portCombo->setCurrentSelection(QList<int>{});
+    QList<int> selectedIndices;
+    for (const QString& portName : selectedPorts) {
+        const int index = _portCombo->findData(portName);
+        if (index >= 0)
+            selectedIndices.append(index);
+    }
+    _portCombo->setCurrentSelection(selectedIndices);
+}
+
 void SessionPage::initSerialUi()
 {
     // ── 右侧 Stacked 页面：串口配置 ──────────────────────
@@ -715,56 +753,12 @@ void SessionPage::initSerialUi()
     _portCombo->setToolTip(tr("Select one or more serial ports"));
     portGrid->addWidget(_portCombo, 0, 1);
 
-    const auto refreshSerialPorts = [this](const QStringList& ports,
-                                           bool preserveSelection) {
-        QStringList selectedPorts;
-        for (int index : _portCombo->getCurrentSelectionIndex()) {
-            if (index >= 0 && index < _portCombo->count())
-                selectedPorts.append(_portCombo->itemText(index)
-                    .section(QLatin1Char(':'), 0, 0).trimmed());
-        }
-        const QSignalBlocker blocker(_portCombo);
-
-        _portCombo->clear();
-        _portCombo->addItems(ports);
-        // 信号屏蔽期间批量增删条目后，先同步控件内部选择向量的容量。
-        _portCombo->setCurrentSelection(QList<int>{});
-        _portCombo->setPlaceholderText(
-            ports.isEmpty() ? tr("No serial ports detected")
-                            : tr("Select one or more serial ports"));
-
-        if (!preserveSelection) {
-            _portCombo->setCurrentSelection(
-                ports.isEmpty() ? QList<int>{} : QList<int>{0});
-            return;
-        }
-
-        QList<int> selectedIndices;
-        for (const QString& selectedPort : selectedPorts) {
-            int selectedIndex = -1;
-            for (int index = 0; index < ports.size(); ++index) {
-                const QString port = ports.at(index).section(QLatin1Char(':'), 0, 0).trimmed();
-                if (port == selectedPort) {
-                    selectedIndex = index;
-                    break;
-                }
-            }
-            if (selectedIndex < 0 && !selectedPort.isEmpty()) {
-                _portCombo->addItem(selectedPort);
-                selectedIndex = _portCombo->count() - 1;
-            }
-            if (selectedIndex >= 0)
-                selectedIndices.append(selectedIndex);
-        }
-        _portCombo->setCurrentSelection(selectedIndices);
-    };
-
-    auto* serialPortInfo = new SerialPortInfo(page);
-    connect(serialPortInfo, &SerialPortInfo::update, this,
-            [refreshSerialPorts](const QStringList& ports) {
-                refreshSerialPorts(ports, true);
-            });
-    refreshSerialPorts(SerialPortInfo::availablePorts(), false);
+    _serialPortInfo = new SerialPortInfo(page);
+    connect(_serialPortInfo, &SerialPortInfo::update, this, [this](const QStringList& ports) {
+        refreshSerialPorts(ports, selectedSerialPortNames());
+    });
+    const QStringList ports = _serialPortInfo->currentPorts();
+    refreshSerialPorts(ports, {serialPortNameFromDisplay(ports.value(0))});
 
     addFormLabel(portGrid, 1, tr("Baud Rate"), portCard);
     _baudRateCombo = new ElaComboBox(portCard);

@@ -1956,6 +1956,16 @@ Built with:
         <translation>Optional passphrase</translation>
     </message>
     <message>
+        <location filename="../../src/ui/pages/SessionPage.cpp"/>
+        <source>Show password</source>
+        <translation>Show password</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/pages/SessionPage.cpp"/>
+        <source>Hide password</source>
+        <translation>Hide password</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/pages/SessionPage.cpp" line="653"/>
         <location filename="../../src/ui/pages/SessionPage.cpp" line="921"/>
         <source>Terminal Type</source>
@@ -2001,6 +2011,11 @@ Built with:
         <location filename="../../src/ui/pages/SessionPage.cpp" line="733"/>
         <source>No serial ports detected</source>
         <translation>No serial ports detected</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/pages/SessionPage.cpp"/>
+        <source>%1 (unavailable)</source>
+        <translation>%1 (unavailable)</translation>
     </message>
     <message>
         <location filename="../../src/ui/pages/SessionPage.cpp" line="785"/>

@@ -4,7 +4,7 @@
  *
  * 事件驱动的 Linux 伪终端会话。原生描述符与子进程生命周期均保留在
  * QObject 线程上，输入入队为线程安全（供 LocalShellTransport 跨线程调用）。
- * 通过 QSocketNotifier 监听 master fd 的可读/可写，QTimer 轮询子进程退出。
+ * 通过 QSocketNotifier 监听 master fd 的可读/可写以及 pidfd 的退出事件。
  */
 #pragma once
 
@@ -63,6 +63,7 @@ public slots:
     void requestClose();                ///< 请求关闭（SIGHUP→SIGTERM→SIGKILL）
 
 signals:
+    void inputCapacityAvailable(); ///< 先前未能入队的输入块已有足够空间
     void started();                                      ///< 会话已启动
     void dataReady(const QByteArray& data);              ///< 收到子进程输出
     void errorOccurred(const QString& error);            ///< 发生错误
@@ -78,7 +79,7 @@ private:
     void transition(State state);          ///< 状态迁移并发信号
     void drainOutput();                     ///< 从 master fd 读取并投递输出
     void flushInput();                      ///< 将输入队列写入 master fd
-    void checkChildExit();                  ///< 轮询子进程退出状态
+    void checkChildExit();                  ///< 回收已退出的子进程
     void closeDescriptors();                ///< 关闭 master fd 与 notifier
     void finalizeClose();                   ///< 完成关闭流程并释放会话资源
     void failStart(const QString& error);   ///< 启动失败收尾
@@ -93,15 +94,17 @@ private:
     qint64 _childPid{-1};        ///< 子进程 PID
     QSocketNotifier* _readNotifier{nullptr};
     QSocketNotifier* _writeNotifier{nullptr};
+    QSocketNotifier* _exitNotifier{nullptr};
+    int _pidFd{-1};
     QTimer* _exitTimer{nullptr};
     bool _readPaused{false};
     bool _userCloseRequested{false};
     bool _exitEmitted{false};
-    int _closePolls{0};           ///< 关闭轮询计数（用于升级信号）
 
     std::mutex _inputMutex;
     std::deque<QByteArray> _inputQueue;
     std::size_t _inputBytes{0};
+    std::size_t _waitingInputBytes{0};
     qsizetype _inputOffset{0};    ///< 当前队首未写入偏移
     bool _acceptingInput{false};
 };

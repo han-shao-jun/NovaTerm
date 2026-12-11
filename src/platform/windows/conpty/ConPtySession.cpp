@@ -603,8 +603,12 @@ bool ConPtySession::tryEnqueueInput(const QByteArray& data)
         if (!_acceptingInput)
             return false;
         const std::size_t size = static_cast<std::size_t>(data.size());
-        if (size > InputCapacity || _inputBytes > InputCapacity - size)
+        if (size > InputCapacity)
             return false;
+        if (size > InputCapacity - _inputBytes) {
+            _waitingInputBytes = size;
+            return false;
+        }
         _inputQueue.push_back(data);
         _inputBytes += size;
     }
@@ -618,6 +622,7 @@ void ConPtySession::writerMain()
     auto retryDelay = std::chrono::milliseconds(1);
     for (;;) {
         QByteArray data;
+        bool notifyCapacity = false;
         {
             std::unique_lock<std::mutex> lock(_inputMutex);
             _inputChanged.wait(lock, [this] {
@@ -633,7 +638,13 @@ void ConPtySession::writerMain()
             data = std::move(_inputQueue.front());
             _inputQueue.pop_front();
             _inputBytes -= static_cast<std::size_t>(data.size());
+            if (_waitingInputBytes && _waitingInputBytes <= InputCapacity - _inputBytes) {
+                _waitingInputBytes = 0;
+                notifyCapacity = true;
+            }
         }
+        if (notifyCapacity)
+            emit inputCapacityAvailable();
 
         qsizetype offset = 0;
         while (offset < data.size()) {

@@ -76,6 +76,7 @@ public slots:
     void close();                       ///< 关闭流程入口
 
 signals:
+    void inputCapacityAvailable(); ///< 先前未能入队的输入块已有足够空间
     void started();                                      ///< 会话已启动
     void dataReady(const QByteArray& data);              ///< 收到子进程输出
     void errorOccurred(const QString& error);            ///< 发生错误
@@ -157,6 +158,7 @@ private:
     std::condition_variable _inputChanged;
     std::deque<QByteArray> _inputQueue;
     std::size_t _inputBytes{0};
+    std::size_t _waitingInputBytes{0};
     bool _acceptingInput{false};
     bool _writerStopping{false};
 

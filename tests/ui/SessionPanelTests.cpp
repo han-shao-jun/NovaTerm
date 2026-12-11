@@ -12,6 +12,7 @@
 #include "ui/widgets/SessionPanel.h"
 #include "ui/pages/SessionPage.h"
 #include "session/RuntimeConfigCodec.h"
+#include "transport/serialport_info.h"
 
 #include "ElaTreeWidget.h"
 #include "ElaLineEdit.h"
@@ -21,10 +22,12 @@
 #include "ui/widgets/MessagePrompts.h"
 
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QtTest>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -47,7 +50,12 @@ private slots:
     void contextMenuOnUnselectedRowMovesCurrent();
     void contextMenuOnGroupRowDoesNothing();
     void serialCommandSettingsRoundTripThroughFormAndHistory();
+    void serialDeviceChangesRefreshAvailablePorts();
+#ifdef Q_OS_WIN
+    void serialRemovalPrecedesDebouncedArrival();
+#endif
     void manualSshReconnectRestoresSavedConfiguration();
+    void sshPasswordVisibilityCanBeToggled();
     void runtimeConfigCodecRoundTripAndBounds();
 
 private:
@@ -95,6 +103,54 @@ void SessionPanelTests::manualSshReconnectRestoresSavedConfiguration()
     QCOMPARE(actual.port, saved.port); QCOMPARE(actual.authMethod, saved.authMethod);
     QCOMPARE(actual.privateKeyPath, saved.privateKeyPath); QCOMPARE(actual.label, saved.label);
     QCOMPARE(actual.interactiveShellKind, saved.interactiveShellKind);
+}
+
+void SessionPanelTests::sshPasswordVisibilityCanBeToggled()
+{
+    const QByteArray secret = QByteArrayLiteral("fixture-password");
+    SessionPage page;
+    page.applyRuntimeConfig(NovaTerm::RuntimeConfigCodec::fromSsh(SshConfig{}), secret);
+    page.resize(800, 640);
+    page.show();
+
+    const auto edits = page.findChildren<ElaLineEdit*>();
+    const auto password = std::find_if(edits.cbegin(), edits.cend(), [&secret](const auto* edit) {
+        return edit->text() == QString::fromUtf8(secret);
+    });
+    QVERIFY(password != edits.cend());
+    QVERIFY((*password)->isVisible());
+    QCOMPARE((*password)->echoMode(), QLineEdit::Password);
+
+    (*password)->setFocus(Qt::MouseFocusReason);
+    const auto buttons = (*password)->findChildren<QToolButton*>();
+    const auto toggleButton = std::find_if(buttons.cbegin(), buttons.cend(), [](const auto* button) {
+        return button->toolTip() == QStringLiteral("Show password");
+    });
+    QVERIFY(toggleButton != buttons.cend());
+    auto* toggle = *toggleButton;
+    QVERIFY(toggle->isVisible());
+    for (const auto* button : buttons) {
+        if (button != toggle && button->isVisible())
+            QVERIFY(toggle->x() > button->x());
+    }
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QCOMPARE((*password)->echoMode(), QLineEdit::Normal);
+    QCOMPARE((*password)->displayText(), QString::fromUtf8(secret));
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    QCOMPARE((*password)->echoMode(), QLineEdit::Password);
+    QCOMPARE((*password)->text(), QString::fromUtf8(secret));
+
+    const auto combos = page.findChildren<ElaComboBox*>();
+    const auto auth = std::find_if(combos.cbegin(), combos.cend(), [](const auto* combo) {
+        return combo->findData(QStringLiteral("publickey")) >= 0;
+    });
+    QVERIFY(auth != combos.cend());
+    QTest::mouseClick(toggle, Qt::LeftButton);
+    (*auth)->setCurrentIndex((*auth)->findData(QStringLiteral("publickey")));
+    QVERIFY(!toggle->isVisible());
+    (*auth)->setCurrentIndex((*auth)->findData(QStringLiteral("password")));
+    QVERIFY(toggle->isVisible());
+    QCOMPARE((*password)->echoMode(), QLineEdit::Password);
 }
 
 void SessionPanelTests::runtimeConfigCodecRoundTripAndBounds()
@@ -207,6 +263,56 @@ void SessionPanelTests::runtimeConfigCodecRoundTripAndBounds()
     QCOMPARE(roundTrippedTelnet.label, telnet.label);
 }
 
+#ifdef Q_OS_WIN
+void SessionPanelTests::serialRemovalPrecedesDebouncedArrival()
+{
+    struct Monitor : SerialPortInfo { using SerialPortInfo::nativeEvent; } monitor;
+    monitor.registerUsingSerialPort("COM999:fixture");
+    QSignalSpy disconnected(&monitor, &SerialPortInfo::disconnected);
+    struct {
+        DWORD size, type, reserved;
+        wchar_t name[7];
+    } port{sizeof(port), DBT_DEVTYP_PORT, 0, L"COM999"};
+    MSG event{};
+    event.message = WM_DEVICECHANGE;
+    event.wParam = DBT_DEVICEREMOVECOMPLETE;
+    event.lParam = reinterpret_cast<LPARAM>(&port);
+    monitor.nativeEvent("windows_generic_MSG", &event, nullptr);
+    event.wParam = DBT_DEVICEARRIVAL;
+    monitor.nativeEvent("windows_generic_MSG", &event, nullptr);
+    QCOMPARE(disconnected.count(), 1);
+    QCOMPARE(disconnected.first().first().toString(), QStringLiteral("COM999:fixture"));
+}
+#endif
+
+void SessionPanelTests::serialDeviceChangesRefreshAvailablePorts()
+{
+    SessionPage page;
+    page.selectTransport(TransportKind::Serial);
+    auto* ports = page.findChild<ElaMultiSelectComboBox*>();
+    auto* monitor = page.findChild<SerialPortInfo*>();
+    QVERIFY(ports && monitor);
+
+    monitor->update({QStringLiteral("COM2:Adapter"), QStringLiteral("COM4:Other")});
+    QCOMPARE(ports->count(), 2);
+    ports->setCurrentSelection(QList<int>{0, 1});
+
+    monitor->update({QStringLiteral("COM4:Renamed"), QStringLiteral("COM6:New")});
+    QCOMPARE(ports->count(), 2);
+    QCOMPARE(ports->itemText(0), QStringLiteral("COM4:Renamed"));
+    QCOMPARE(ports->itemText(1), QStringLiteral("COM6:New"));
+    QCOMPARE(ports->getCurrentSelectionIndex(), QList<int>{0});
+
+    monitor->update({});
+    QCOMPARE(ports->count(), 0);
+    QVERIFY(ports->getCurrentSelectionIndex().isEmpty());
+    QCOMPARE(ports->placeholderText(), QStringLiteral("No serial ports detected"));
+
+    monitor->update({QStringLiteral("COM2:Adapter")});
+    QCOMPARE(ports->count(), 1);
+    QVERIFY(ports->getCurrentSelectionIndex().isEmpty());
+}
+
 void SessionPanelTests::serialCommandSettingsRoundTripThroughFormAndHistory()
 {
     ScopedAppDataIsolation isolation;
@@ -222,6 +328,13 @@ void SessionPanelTests::serialCommandSettingsRoundTripThroughFormAndHistory()
     {
         SessionPage page;
         page.applyRuntimeConfig(runtime);
+        auto* ports = page.findChild<ElaMultiSelectComboBox*>();
+        auto* monitor = page.findChild<SerialPortInfo*>();
+        QVERIFY(ports && monitor);
+        monitor->update({QStringLiteral("COM2:Other")});
+        QCOMPARE(ports->count(), 2);
+        QCOMPARE(ports->getCurrentSelection(),
+                 QStringList{QStringLiteral("fake-serial-never-opened (unavailable)")});
         auto* pattern = page.findChild<ElaLineEdit*>(QStringLiteral("serialMcpPromptPattern"));
         auto* ending = page.findChild<ElaComboBox*>(QStringLiteral("serialMcpLineEnding"));
         auto* echo = page.findChild<ElaCheckBox*>(QStringLiteral("serialMcpRemoteEcho"));
@@ -234,6 +347,7 @@ void SessionPanelTests::serialCommandSettingsRoundTripThroughFormAndHistory()
         confirm->click();
         QCOMPARE(requested.size(), 1);
         emitted = requested.first().first().value<SerialConfig>();
+        QCOMPARE(emitted.portName, QStringLiteral("fake-serial-never-opened"));
         QCOMPARE(emitted.interactivePromptPattern, pattern->text());
         QCOMPARE(emitted.interactiveLineEnding, QStringLiteral("crlf"));
         QVERIFY(!emitted.interactiveRemoteEcho);

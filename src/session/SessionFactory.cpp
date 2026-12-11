@@ -86,12 +86,10 @@ SessionFactory::create(const RuntimeConfig& runtime,
         SerialConfig config = NovaTerm::RuntimeConfigCodec::toSerial(
             runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
         config.label = runtime.title;
-        if (!config.isValid()) {
-            if (error)
-                *error = QStringLiteral("invalid serial runtime config");
-            return nullptr;
-        }
-        return createSerial(config, runtime, history);
+        auto session = createSerial(config, runtime, history);
+        if (!session && error)
+            *error = QStringLiteral("invalid serial runtime config");
+        return session;
     }
     case TransportKind::Ssh: {
         SshConfig config = NovaTerm::RuntimeConfigCodec::toSsh(

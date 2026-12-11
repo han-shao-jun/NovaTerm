@@ -402,7 +402,7 @@ SerialTransport::~SerialTransport()
 
 bool SerialTransport::connectToHost()
 {
-    if (!_config.isValid()) {
+    if (!_config.hasValidPortSettings()) {
         reportError(tr("Invalid serial port configuration."), TransportErrorCategory::Configuration);
         return false;
     }

@@ -96,7 +96,6 @@ private:
 
     // 上次 applyTheme() 采用的主题。paintEvent 里比对当前主题、不一致就重来，
     // 不把面板自绘配色正确性只押在 themeModeChanged 一定按期到达上。
-    ElaThemeType::ThemeMode _themeMode;
 
     // 单调递增 ID 用于区分不同采集；pending 为 0 表示当前没有在途请求。
     quint64 _nextRequestId{1};

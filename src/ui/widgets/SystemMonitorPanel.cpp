@@ -305,7 +305,6 @@ private:
 
 SystemMonitorPanel::SystemMonitorPanel(QWidget* parent)
     : QWidget(parent)
-    , _themeMode(eTheme->getThemeMode())
 {
     setMinimumWidth(260);
     setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
@@ -601,7 +600,6 @@ void SystemMonitorPanel::retranslateUi()
 void SystemMonitorPanel::applyTheme()
 {
     const auto mode = eTheme->getThemeMode();
-    _themeMode = mode;
 
     // 普通文字由 ElaText 跟随主题；网络图例子类按各自语义色自行绘制。
     _receiveLabel->update();
@@ -947,11 +945,6 @@ void SystemMonitorPanel::paintEvent(QPaintEvent* event)
 {
     QWidget::paintEvent(event);
     const auto mode = eTheme->getThemeMode();
-    // 自愈：themeModeChanged 已连到 applyTheme()，但那条通路一旦没按期到达，
-    // 手工上色的那几处就会残留对端主题的颜色。这里比对一次再补，逻辑与
-    // ElaText.cpp:158 相同；_themeMode 先更新，因此不会与 update() 互相触发。
-    if (mode != _themeMode)
-        applyTheme();
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(QPen(ElaThemeColor(mode, BasicBorder), 1));

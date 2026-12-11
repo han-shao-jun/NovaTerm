@@ -159,7 +159,7 @@ struct SerialConfig
      * @brief 校验配置是否有效。
      * @return true 表示端口名非空且所有帧格式参数取值合法。
      */
-    [[nodiscard]] bool isValid() const
+    [[nodiscard]] bool hasValidPortSettings() const
     {
         const bool validDataBits = dataBits == QSerialPort::Data5
             || dataBits == QSerialPort::Data6 || dataBits == QSerialPort::Data7
@@ -174,13 +174,27 @@ struct SerialConfig
             || flowControl == QSerialPort::HardwareControl
             || flowControl == QSerialPort::SoftwareControl;
         return !portName.trimmed().isEmpty() && baudRate > 0 && validDataBits
-            && validParity && validStopBits && validFlowControl && reconnectSeconds >= 0
-            && interactivePromptPattern.size() <= 256
+            && validParity && validStopBits && validFlowControl;
+    }
+
+    [[nodiscard]] bool hasValidPromptPattern() const
+    {
+        return interactivePromptPattern.size() <= 256
             && (interactivePromptPattern.isEmpty()
-                || QRegularExpression(interactivePromptPattern).isValid())
+                || QRegularExpression(interactivePromptPattern).isValid());
+    }
+
+    [[nodiscard]] bool hasValidSessionSettings() const
+    {
+        return reconnectSeconds >= 0
             && (interactiveLineEnding == QStringLiteral("cr")
                 || interactiveLineEnding == QStringLiteral("lf")
                 || interactiveLineEnding == QStringLiteral("crlf"));
+    }
+
+    [[nodiscard]] bool isValid() const
+    {
+        return hasValidPortSettings() && hasValidSessionSettings() && hasValidPromptPattern();
     }
 };
 
