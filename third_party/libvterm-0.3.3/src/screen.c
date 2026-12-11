@@ -654,7 +654,10 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
   int old_row = old_rows - 1;
   int new_row = new_rows - 1;
 
-  VTermPos old_cursor = statefields->pos;
+  /* 备用屏活动时，主屏正文仍会重排或回填历史。退出时恢复的光标
+   * 必须随主屏正文映射到新网格。 */
+  const bool track_saved_primary = !active && bufidx == BUFIDX_PRIMARY;
+  VTermPos old_cursor = track_saved_primary ? screen->state->saved[bufidx].pos : statefields->pos;
   VTermPos new_cursor = { -1, -1 };
 
   /* 顶行继续历史中的逻辑行时，先取回其前缀再统一折行。否则两侧分别
@@ -748,7 +751,7 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
 
     if(new_row_start < 0 && /* we'd fall off the top */
         spare_rows >= 0 && /* we actually have spare rows */
-        (!active || new_cursor.row == -1 || (new_cursor.row - new_row_start) < new_rows))
+        ((!active && !track_saved_primary) || new_cursor.row == -1 || (new_cursor.row - new_row_start) < new_rows))
     {
       /* Attempt to scroll content down into the blank rows at the bottom to
        * make it fit
@@ -932,6 +935,8 @@ static void resize_buffer(VTermScreen *screen, int bufidx, int new_rows, int new
 
   if(active)
     statefields->pos = new_cursor;
+  else if(track_saved_primary && new_cursor.row >= 0 && new_cursor.col >= 0)
+    screen->state->saved[bufidx].pos = new_cursor;
 
   return;
 }
