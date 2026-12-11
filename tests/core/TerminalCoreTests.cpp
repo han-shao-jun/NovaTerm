@@ -150,6 +150,8 @@ private slots:
     void partialScrollRegionPreservesOutsideRows();
     void alternateScreenKeepsIndependentRowRing();
     void alternateResizeRestoresVisibleCursor();
+    void alternateResizeBackfillKeepsShellCursor();
+    void alternateWidthChangeKeepsShellCursor();
     void alternateResetKeepsCursorSlotsSeparate();
     void alternateSnapshotIgnoresHistoryOffset();
     void resizedSparseSnapshotContainsEveryRow();
@@ -1823,6 +1825,36 @@ void TerminalCoreTests::alternateResizeRestoresVisibleCursor()
     core.writeInput("\x1b[12;1H\x1b[?1049l");
     QVERIFY(core.waitForIdle());
     QCOMPARE(core.rendererSnapshot({}, 0).cursor.position.row, 11);
+}
+
+void TerminalCoreTests::alternateResizeBackfillKeepsShellCursor()
+{
+    TerminalCore core(40, 4);
+    core.writeInput("1\r\n2\r\n3\r\n4\r\n$ codex\r\n\x1b[?1049h\x1b[HTUI");
+    QVERIFY(core.waitForIdle());
+    core.resize(40, 6);
+    QVERIFY(core.waitForIdle());
+    core.writeInput("\x1b[?1049lToken usage");
+    QVERIFY(core.waitForIdle());
+    const auto screen = core.snapshot();
+    QCOMPARE(screen.cellAt(4, 0)->chars[0], uint32_t('$'));
+    QCOMPARE(screen.cellAt(5, 0)->chars[0], uint32_t('T'));
+    QCOMPARE(screen.cursor.position.row, 5);
+}
+
+void TerminalCoreTests::alternateWidthChangeKeepsShellCursor()
+{
+    TerminalCore core(24, 6);
+    core.writeInput("0123456789abcdef\r\n$ codex\r\n\x1b[?1049h\x1b[HTUI");
+    QVERIFY(core.waitForIdle());
+    core.resize(12, 6);
+    QVERIFY(core.waitForIdle());
+    core.writeInput("\x1b[?1049lToken usage");
+    QVERIFY(core.waitForIdle());
+    const auto screen = core.snapshot();
+    QCOMPARE(screen.cellAt(2, 0)->chars[0], uint32_t('$'));
+    QCOMPARE(screen.cellAt(3, 0)->chars[0], uint32_t('T'));
+    QCOMPARE(screen.cursor.position.row, 3);
 }
 
 void TerminalCoreTests::alternateResetKeepsCursorSlotsSeparate()
