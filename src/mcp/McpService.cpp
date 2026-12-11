@@ -1028,6 +1028,7 @@ QStringList Service::httpEndpoints() const
     return result;
 }
 QString Service::listenAddress() const { return _impl->listenAddress; }
+quint16 Service::configuredPort() const { return _impl->listenPort; }
 QStringList Service::availableLanAddresses()
 {
     QStringList result;

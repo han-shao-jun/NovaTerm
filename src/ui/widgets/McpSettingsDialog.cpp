@@ -184,23 +184,24 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     serviceLayout->addLayout(topRow);
 
     _status = NovaTerm::Ui::createCaptionText(QString{}, serviceCard, 12);
+    _status->setObjectName(QStringLiteral("mcpStatus"));
     _status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     serviceLayout->addWidget(_status);
 
     auto* actions = new QHBoxLayout;
     actions->setSpacing(8);
-    auto* copy = new ElaPushButton(tr("Copy MCP configuration"), serviceCard);
-    NovaTerm::Ui::stylePrimaryButton(copy, 34);
-    auto* copyForCcSwitch = new ElaPushButton(tr("Copy for CC Switch"), serviceCard);
-    NovaTerm::Ui::styleSecondaryButton(copyForCcSwitch, 34);
+    _copy = new ElaPushButton(tr("Copy MCP configuration"), serviceCard);
+    NovaTerm::Ui::stylePrimaryButton(_copy, 34);
+    _copyForCcSwitch = new ElaPushButton(tr("Copy for CC Switch"), serviceCard);
+    NovaTerm::Ui::styleSecondaryButton(_copyForCcSwitch, 34);
     auto* rotate = new ElaPushButton(tr("Reset access token"), serviceCard);
     rotate->setObjectName("mcpRotateAccessToken");
     NovaTerm::Ui::styleSecondaryButton(rotate, 34);
     auto* forgetUploads = new ElaPushButton(tr("清除上传确认记忆"), serviceCard);
     forgetUploads->setObjectName("mcpClearUploadMemory");
     NovaTerm::Ui::styleSecondaryButton(forgetUploads, 34);
-    actions->addWidget(copy);
-    actions->addWidget(copyForCcSwitch);
+    actions->addWidget(_copy);
+    actions->addWidget(_copyForCcSwitch);
     actions->addStretch();
     actions->addWidget(forgetUploads);
     actions->addWidget(rotate);
@@ -277,17 +278,17 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         refresh();
         _status->setText(tr("Access token reset. Copy the updated configuration for all AI connections."));
     });
-    connect(copy, &QPushButton::clicked, this, [this] {
+    connect(_copy, &QPushButton::clicked, this, [this] {
         if (!_service) return;
         const auto configuration = _service->clientConfiguration();
-        if (configuration.isEmpty()) { reportFailure(); return; }
+        if (configuration.isEmpty()) { reportConfigurationFailure(); return; }
         QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(configuration).toJson()));
         _status->setText(tr("Configuration copied. It contains an access token; keep it private."));
     });
-    connect(copyForCcSwitch, &QPushButton::clicked, this, [this] {
+    connect(_copyForCcSwitch, &QPushButton::clicked, this, [this] {
         if (!_service) return;
         const auto configuration = _service->ccSwitchConfiguration();
-        if (configuration.isEmpty()) { reportFailure(); return; }
+        if (configuration.isEmpty()) { reportConfigurationFailure(); return; }
         QApplication::clipboard()->setText(QString::fromUtf8(QJsonDocument(configuration).toJson()));
         _status->setText(tr("CC Switch configuration copied. It contains an access token; keep it private."));
     });
@@ -555,8 +556,51 @@ void McpSettingsDialog::reportFailure()
         _status->setText(tr("Cannot update MCP access settings: the MCP state directory is not private to this user. Fix its permissions and owner, then try again."));
         return;
     }
+    if (reason == Failure::Revision) {
+        _status->setText(tr("无法更新 MCP 接入设置：共享配置文件已被另一个实例改写，请重新打开设置后重试。"));
+        return;
+    }
+    if (reason == Failure::Write) {
+        _status->setText(tr("无法写入 MCP 接入设置：请检查 MCP 状态目录是否可写。"));
+        return;
+    }
     _status->setText(tr("Operation failed. Check access settings, storage permissions, and active commands."));
 }
+
+QString McpSettingsDialog::serviceStartupFailureText() const
+{
+    if (!_service) return {};
+    const QString state = _service->status();
+    if (state == QStringLiteral("HTTP startup failed")) {
+        return tr("MCP HTTP 服务启动失败：端口 %1 已被占用。请关闭另一个 NovaTerm 实例或占用该端口的程序后重试；如确需同时运行多个实例，请为当前实例设置 NOVATERM_MCP_HTTP_PORT。")
+            .arg(_service->configuredPort());
+    }
+    if (state == QStringLiteral("Cannot secure HTTP endpoint directory")) {
+        return tr("MCP HTTP 服务无法启动：运行时目录未通过权限校验。请检查用户本地数据目录的属主与 0700 权限。");
+    }
+    return {};
+}
+
+void McpSettingsDialog::reportConfigurationFailure()
+{
+    if (!_service) return;
+    const QString startupFailure = serviceStartupFailureText();
+    if (!startupFailure.isEmpty()) {
+        _status->setText(startupFailure);
+        return;
+    }
+    const QString state = _service->status();
+    if (state == QStringLiteral("Disabled")) {
+        _status->setText(tr("请先勾选“启用本机 MCP 接入”，再复制配置。"));
+        return;
+    }
+    if (state == QStringLiteral("Starting")) {
+        _status->setText(tr("MCP 服务正在启动，请稍后重试。"));
+        return;
+    }
+    _status->setText(tr("无法读取接入令牌：系统凭据库不可用或令牌已失效。请重置接入令牌后重试。"));
+}
+
 void McpSettingsDialog::applyListenAddress(const QString& address)
 {
     if (!_service) return;
@@ -598,12 +642,28 @@ void McpSettingsDialog::refresh()
     _lanAccess->setChecked(lanEnabled);
     _lanAccess->setEnabled(!lanAddresses.isEmpty() || lanEnabled);
     QString state = _service->status();
-    if (state == "Disabled") state = tr("Disabled");
-    else if (state == "Listening") state = tr("Listening");
-    else if (state == "Starting") state = tr("Starting");
-    QString statusText = tr("Status: %1; instance: %2").arg(state, _service->instanceId());
-    for (const auto& endpoint : _service->httpEndpoints()) statusText += '\n' + endpoint;
+    const QString startupFailure = serviceStartupFailureText();
+    QString statusText;
+    if (!startupFailure.isEmpty()) {
+        statusText = startupFailure;
+    } else {
+        if (state == "Disabled") state = tr("Disabled");
+        else if (state == "Listening") state = tr("Listening");
+        else if (state == "Starting") state = tr("Starting");
+        statusText = tr("Status: %1; instance: %2").arg(state, _service->instanceId());
+        for (const auto& endpoint : _service->httpEndpoints()) statusText += '\n' + endpoint;
+    }
     _status->setText(statusText);
+    // 服务启动失败时无法生成有效端点与令牌配置；禁用复制并保留原因提示。
+    const bool canCopyConfiguration = startupFailure.isEmpty();
+    if (_copy) {
+        _copy->setEnabled(canCopyConfiguration);
+        _copy->setToolTip(canCopyConfiguration ? QString{} : startupFailure);
+    }
+    if (_copyForCcSwitch) {
+        _copyForCcSwitch->setEnabled(canCopyConfiguration);
+        _copyForCcSwitch->setToolTip(canCopyConfiguration ? QString{} : startupFailure);
+    }
     const auto clientId = _service->access().accessId();
     _accessIdentity = _service->access().identityVersion(clientId);
     QString currentSession;

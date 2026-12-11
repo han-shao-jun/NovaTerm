@@ -1162,6 +1162,41 @@ Built with:
         <source>Command state unknown</source>
         <translation>命令状态未知</translation>
     </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="560"/>
+        <source>无法更新 MCP 接入设置：共享配置文件已被另一个实例改写，请重新打开设置后重试。</source>
+        <translation>无法更新 MCP 接入设置：共享配置文件已被另一个实例改写，请重新打开设置后重试。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="564"/>
+        <source>无法写入 MCP 接入设置：请检查 MCP 状态目录是否可写。</source>
+        <translation>无法写入 MCP 接入设置：请检查 MCP 状态目录是否可写。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="575"/>
+        <source>MCP HTTP 服务启动失败：端口 %1 已被占用。请关闭另一个 NovaTerm 实例或占用该端口的程序后重试；如确需同时运行多个实例，请为当前实例设置 NOVATERM_MCP_HTTP_PORT。</source>
+        <translation>MCP HTTP 服务启动失败：端口 %1 已被占用。请关闭另一个 NovaTerm 实例或占用该端口的程序后重试；如确需同时运行多个实例，请为当前实例设置 NOVATERM_MCP_HTTP_PORT。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="579"/>
+        <source>MCP HTTP 服务无法启动：运行时目录未通过权限校验。请检查用户本地数据目录的属主与 0700 权限。</source>
+        <translation>MCP HTTP 服务无法启动：运行时目录未通过权限校验。请检查用户本地数据目录的属主与 0700 权限。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="594"/>
+        <source>请先勾选“启用本机 MCP 接入”，再复制配置。</source>
+        <translation>请先勾选“启用本机 MCP 接入”，再复制配置。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="598"/>
+        <source>MCP 服务正在启动，请稍后重试。</source>
+        <translation>MCP 服务正在启动，请稍后重试。</translation>
+    </message>
+    <message>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="601"/>
+        <source>无法读取接入令牌：系统凭据库不可用或令牌已失效。请重置接入令牌后重试。</source>
+        <translation>无法读取接入令牌：系统凭据库不可用或令牌已失效。请重置接入令牌后重试。</translation>
+    </message>
 </context>
 <context>
     <name>Prompts</name>

@@ -189,7 +189,9 @@ private slots:
     void highlightMapsTextToWideCells() {
         TerminalCore core(12, 1);
         TerminalRenderer renderer(&core);
-        renderer.setHighlightRules({{QRegularExpression(QStringLiteral("ERROR")), NovaTerm::TerminalHighlightRole::Error}});
+        renderer.setHighlightRules({{QRegularExpression(QStringLiteral("ERROR")),
+                                    NovaTerm::TerminalHighlightRole::Error,
+                                    {}}});
         auto cells = std::make_shared<std::vector<NovaTerm::Cell>>(12);
         (*cells)[0].chars[0] = 0x4e2d; (*cells)[0].width = 2;
         (*cells)[1].width = 0;
@@ -246,7 +248,8 @@ private slots:
         const auto options = QRegularExpression::ExtendedPatternSyntaxOption;
         const NovaTerm::TerminalHighlightRule rule{
             QRegularExpression(QStringLiteral("ERROR # comment"), options),
-            NovaTerm::TerminalHighlightRole::Error};
+            NovaTerm::TerminalHighlightRole::Error,
+            {}};
         QCOMPARE(NovaTerm::matchTerminalHighlight({rule}, QStringLiteral("ERROR")),
                  std::optional(NovaTerm::TerminalHighlightRole::Error));
     }
@@ -254,7 +257,8 @@ private slots:
         for (const QString& pattern : {QStringLiteral("(?:ERROR)|WARN"), QStringLiteral("[E]|WARN")}) {
             const NovaTerm::TerminalHighlightRule rule{
                 QRegularExpression(pattern),
-                NovaTerm::TerminalHighlightRole::Warning};
+                NovaTerm::TerminalHighlightRole::Warning,
+                {}};
             QCOMPARE(NovaTerm::matchTerminalHighlight({rule}, QStringLiteral("WARN")),
                      std::optional(NovaTerm::TerminalHighlightRole::Warning));
         }
@@ -374,7 +378,8 @@ void RendererP3Tests::highlightChangesExpandUploadSpans()
     TerminalCore core(32, 1);
     TerminalRenderer renderer(&core);
     renderer.setHighlightRules({{QRegularExpression(QStringLiteral("^ERROR.*")),
-                                 NovaTerm::TerminalHighlightRole::Error}});
+                                 NovaTerm::TerminalHighlightRole::Error,
+                                 {}}});
     auto cells = std::make_shared<std::vector<NovaTerm::Cell>>(32);
     const QByteArray text = QByteArrayLiteral("ERROR ") + QByteArray(26, 'A');
     for (int col = 0; col < text.size(); ++col)
@@ -405,7 +410,7 @@ void RendererP3Tests::escapedAssertionPreservesHighlight()
     const QRegularExpression expression(QStringLiteral(R"((?!\)(?:ERROR))WARN)"));
     QVERIFY(expression.isValid());
     QVERIFY(expression.match(QStringLiteral("WARN")).hasMatch());
-    renderer.setHighlightRules({{expression, NovaTerm::TerminalHighlightRole::Warning}});
+    renderer.setHighlightRules({{expression, NovaTerm::TerminalHighlightRole::Warning, {}}});
     auto cells = std::make_shared<std::vector<NovaTerm::Cell>>(4);
     const QByteArray text("WARN");
     for (int col = 0; col < text.size(); ++col)
@@ -1648,7 +1653,8 @@ void RendererP3Tests::highlightPrefilterNeverExcludesAMatch()
          NovaTerm::TerminalHighlightRole::Success,
          {QStringLiteral("device-ready")}},
         {QRegularExpression(QStringLiteral("\\d{2,3}ms")),
-         NovaTerm::TerminalHighlightRole::Info},
+         NovaTerm::TerminalHighlightRole::Info,
+         {}},
     };
     const QStringList corpus = highlightCorpus();
     int filteredSamples = 0;
