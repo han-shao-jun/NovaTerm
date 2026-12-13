@@ -13,6 +13,7 @@ class ElaLineEdit;
 class ElaProgressBar;
 class ElaPushButton;
 class ElaText;
+class ElaIconButton;
 class QCloseEvent;
 class SerialFileTransferController;
 
@@ -66,6 +67,7 @@ private:
     ElaText* _sizeLabel{nullptr};
     ElaText* _instructions{nullptr};
     ElaText* _note{nullptr};
+    ElaIconButton* _statusIcon{nullptr};
     ElaText* _status{nullptr};
     ElaText* _percentLabel{nullptr};
     ElaText* _currentFile{nullptr};

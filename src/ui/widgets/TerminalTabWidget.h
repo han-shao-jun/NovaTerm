@@ -87,5 +87,5 @@ private:
 
     static constexpr int HoverSwitchDelayMs = 200;
     static constexpr int ConnectionButtonExtent = 22;
-    static constexpr int TabHorizontalChrome = 70;
+    static constexpr int TabHorizontalChrome = 88;
 };

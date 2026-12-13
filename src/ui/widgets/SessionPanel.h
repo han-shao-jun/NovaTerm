@@ -56,6 +56,9 @@ public:
 
     /** 折叠或展开快捷连接面板；折叠后保留标题栏展开按钮。 */
     void setCollapsed(bool collapsed);
+    /** 按终端和会话栏合计宽度临时收起，手动切换优先。 */
+    void adaptToAvailableWidth(int available);
+    [[nodiscard]] bool userCollapsed() const noexcept { return _collapsed && !_autoCollapsed; }
     [[nodiscard]] bool isCollapsed() const noexcept { return _collapsed; }
 
     /** 设置面板展开时恢复的宽度。 */
@@ -114,6 +117,8 @@ private:
     ElaLineEdit* _searchEdit{nullptr};
     ElaTreeWidget* _tree{nullptr};
     bool _collapsed{false};
+    bool _autoCollapsed{false};
+    bool _compact{false};
     int _expandedWidth{260};
     QList<SessionRestoreMetadata> _entries;
     std::unique_ptr<SessionStore> _store;

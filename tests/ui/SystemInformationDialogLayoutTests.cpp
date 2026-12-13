@@ -46,6 +46,8 @@
 
 #include <QApplication>
 #include <QFontMetrics>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QFile>
@@ -367,6 +369,36 @@ int verifyTerminalSchemeSettings()
     return failures;
 }
 
+int verifyShortTabDrag()
+{
+    class DragBar : public ElaTabBar {
+    public:
+        using ElaTabBar::dragEnterEvent;
+        int pressed = -1;
+        void mousePressEvent(QMouseEvent* event) override {
+            pressed = tabAt(event->position().toPoint());
+        }
+    };
+    QWidget parent;
+    QMimeData data;
+    DragBar bar;
+    bar.setParent(&parent);
+    bar.setTabSize(QSize(300, 36));
+    bar.setContentWidthLimits(112, 88);
+    bar.setExpanding(false);
+    bar.resize(600, 36);
+    bar.addTab(QStringLiteral("A"));
+    bar.addTab(QStringLiteral("B"));
+    data.setProperty("DragType", "ElaTabBarDrag");
+    QDragEnterEvent event(bar.tabRect(0).center(), Qt::MoveAction,
+                          &data, Qt::LeftButton, Qt::NoModifier);
+    bar.dragEnterEvent(&event);
+    if (bar.pressed == 0)
+        return 0;
+    std::fprintf(stderr, "FAIL: dragging short tab pressed index %d\n", bar.pressed);
+    return 1;
+}
+
 int verifyTerminalTabConnectionAction()
 {
     TerminalTabWidget tabs;
@@ -403,16 +435,24 @@ int verifyTerminalTabConnectionAction()
                      "FAIL: connected terminal action is not 22px disconnect\n");
         ++failures;
     }
-    const int expectedWidth = QFontMetrics(bar->font()).horizontalAdvance(
-        QStringLiteral("192.168.10.100")) + 70;
+    const QString host = QStringLiteral("root@192.168.10.100");
+    const int shortTab = tabs.addTab(new QWidget, QStringLiteral("sh"));
+    const int hostTab = tabs.addTab(new QWidget, host);
+    tabs.resize(1000, 300);
+    tabs.show();
+    QApplication::processEvents();
+    const int hostWidth = bar->tabRect(hostTab).width();
     if (tabs.tabToolTip(index) != fullTitle
-        || tabs.getTabSize().width() != expectedWidth) {
-        std::fprintf(stderr,
-                     "FAIL: compact terminal tab tooltip=%d width=%d expected=%d\n",
-                     tabs.tabToolTip(index) == fullTitle,
-                     tabs.getTabSize().width(), expectedWidth);
+        || bar->tabRect(shortTab).width() >= hostWidth
+        || hostWidth < bar->fontMetrics().horizontalAdvance(host) + 70
+        || bar->tabRect(index).width() > 300
+        || bar->tabRect(shortTab).intersects(bar->tabRect(hostTab))) {
+        std::fprintf(stderr, "FAIL: terminal tab widths short=%d host=%d long=%d\n",
+                     bar->tabRect(shortTab).width(), hostWidth, bar->tabRect(index).width());
         ++failures;
     }
+    tabs.removeTab(hostTab);
+    tabs.removeTab(shortTab);
 
     bool disconnectRequested = false;
     QObject::connect(&tabs, &TerminalTabWidget::disconnectRequested,
@@ -790,6 +830,7 @@ int main(int argc, char** argv)
         return verifyTerminalSchemeSettings();
     }
     int failures = verifyTerminalTabConnectionAction();
+    failures += verifyShortTabDrag();
     failures += verifyTerminalTabUniqueTitle();
 #if defined(Q_OS_LINUX)
     failures += verifyConfigLocations();

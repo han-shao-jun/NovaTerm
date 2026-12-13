@@ -28,7 +28,7 @@ AboutPage::AboutPage(QWidget* parent) : ElaScrollPage(parent)
     // ── 顶部品牌卡片：ElaImageCard + ElaText 标题与版本号 ───
     auto* brandCard = NovaTerm::Ui::createCardArea(_centralWidget);
     auto* headerRow = new QHBoxLayout(brandCard);
-    headerRow->setContentsMargins(16, 14, 16, 14);
+    headerRow->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     headerRow->setSpacing(14);
 
     auto* logoCard = new ElaImageCard(brandCard);
@@ -64,12 +64,12 @@ AboutPage::AboutPage(QWidget* parent) : ElaScrollPage(parent)
     // ── 简介与核心组件卡片 ──────────────────────────────────
     auto* infoCard = NovaTerm::Ui::createCardArea(_centralWidget);
     auto* cardLayout = new QVBoxLayout(infoCard);
-    cardLayout->setContentsMargins(16, 14, 16, 14);
+    cardLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     cardLayout->setSpacing(8);
 
     _descText = new ElaText(infoCard);
     _descText->setTextStyle(ElaTextType::Body);
-    _descText->setTextPixelSize(13);
+    _descText->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _descText->setWordWrap(true);
     _descText->setTextInteractionFlags(Qt::TextSelectableByMouse);
     cardLayout->addWidget(_descText);

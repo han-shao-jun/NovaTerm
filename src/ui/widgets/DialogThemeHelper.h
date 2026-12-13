@@ -31,6 +31,66 @@
 
 namespace NovaTerm::Ui {
 
+// 桌面界面使用逻辑像素，终端网格与用户字体独立计算。
+namespace Metrics {
+inline constexpr int Caption = 12;
+inline constexpr int Body = 13;
+inline constexpr int Section = 14;
+inline constexpr int PageTitle = 18;
+inline constexpr int ButtonHeight = 34;
+inline constexpr int DialogBarHeight = 36;
+inline constexpr int Gutter = 8;
+inline constexpr QMargins CardInsets{16, 14, 16, 14};
+} // namespace Metrics
+
+enum class Status { Info, Busy, Success, Error };
+
+/** @brief 状态图标只提供补充提示，保留相邻文字的完整语义与可选性。 */
+inline void setStatusIcon(ElaIconButton* icon, Status state)
+{
+    ElaIconType::IconName glyph = ElaIconType::CircleInfo;
+    QColor light(0x00, 0x5A, 0x9E);
+    QColor dark(0x80, 0xCE, 0xFF);
+    switch (state) {
+    case Status::Info:
+        break;
+    case Status::Busy:
+        glyph = ElaIconType::Clock;
+        light = QColor(0x67, 0x40, 0xA0);
+        dark = QColor(0xCA, 0xB3, 0xFF);
+        break;
+    case Status::Success:
+        glyph = ElaIconType::CircleCheck;
+        light = QColor(0x10, 0x68, 0x3B);
+        dark = QColor(0x3D, 0xDC, 0x97);
+        break;
+    case Status::Error:
+        glyph = ElaIconType::CircleXmark;
+        light = QColor(0xB4, 0x1D, 0x32);
+        dark = QColor(0xFF, 0x99, 0xA4);
+        break;
+    }
+    icon->setAwesome(glyph);
+    icon->setLightIconColor(light);
+    icon->setLightHoverIconColor(light);
+    icon->setDarkIconColor(dark);
+    icon->setDarkHoverIconColor(dark);
+}
+
+inline ElaIconButton* addStatusRow(QVBoxLayout* layout, ElaText* label)
+{
+    auto* row = new QHBoxLayout;
+    row->setSpacing(Metrics::Gutter);
+    auto* icon = new ElaIconButton(ElaIconType::CircleInfo, 14, 18, 18, label->parentWidget());
+    icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    icon->setFocusPolicy(Qt::NoFocus);
+    setStatusIcon(icon, Status::Info);
+    row->addWidget(icon, 0, Qt::AlignTop);
+    row->addWidget(label, 1);
+    layout->addLayout(row);
+    return icon;
+}
+
 /** @brief 按钮文字与左右边缘的留白（不含 ElaPushButton 的阴影边）。 */
 inline constexpr int ButtonHorizontalPadding = 16;
 
@@ -58,7 +118,7 @@ inline void fitButtonToText(QPushButton* button, const QStringList& extraTexts =
 }
 
 /** @brief 为主按钮应用 Ela 主题强调色与统一圆角。 */
-inline void stylePrimaryButton(ElaPushButton* button, int minHeight = 34)
+inline void stylePrimaryButton(ElaPushButton* button, int minHeight = Metrics::ButtonHeight)
 {
     if (!button)
         return;
@@ -77,7 +137,7 @@ inline void stylePrimaryButton(ElaPushButton* button, int minHeight = 34)
 }
 
 /** @brief 为高危/删除按钮应用 Ela 语义危险色样式。 */
-inline void styleDangerButton(ElaPushButton* button, int minHeight = 34)
+inline void styleDangerButton(ElaPushButton* button, int minHeight = Metrics::ButtonHeight)
 {
     if (!button)
         return;
@@ -98,7 +158,7 @@ inline void styleDangerButton(ElaPushButton* button, int minHeight = 34)
 }
 
 /** @brief 为次级按钮统一圆角与高度，保留 Ela 原生外观。 */
-inline void styleSecondaryButton(ElaPushButton* button, int minHeight = 34)
+inline void styleSecondaryButton(ElaPushButton* button, int minHeight = Metrics::ButtonHeight)
 {
     if (!button)
         return;
@@ -137,7 +197,7 @@ inline ElaText* createSectionTitle(const QString& text, QWidget* parent = nullpt
 {
     auto* title = new ElaText(text, parent);
     title->setTextStyle(ElaTextType::BodyStrong);
-    title->setTextPixelSize(14);
+    title->setTextPixelSize(Metrics::Section);
     title->setWordWrap(false);
     return title;
 }
@@ -161,7 +221,7 @@ inline QHBoxLayout* createSectionHeader(ElaIconType::IconName icon,
 
 /** @brief 创建统一的次级说明文本（ElaText Caption）。 */
 inline ElaText* createCaptionText(const QString& text, QWidget* parent = nullptr,
-                                  int pixelSize = 12)
+                                  int pixelSize = Metrics::Caption)
 {
     auto* label = new ElaText(text, parent);
     label->setTextStyle(ElaTextType::Caption);
@@ -178,7 +238,7 @@ inline ElaScrollPageArea* createInfoBannerCard(ElaIconType::IconName icon,
 {
     auto* card = createCardArea(parent);
     auto* row = new QHBoxLayout(card);
-    row->setContentsMargins(14, 11, 14, 11);
+    row->setContentsMargins(Metrics::CardInsets);
     row->setSpacing(10);
     row->addWidget(createIconText(icon, 16, card), 0, Qt::AlignTop);
     auto* label = createCaptionText(text, card, 12);
@@ -207,7 +267,7 @@ inline ElaScrollPageArea* createWarningBannerCard(ElaIconType::IconName icon,
 {
     auto* card = createCardArea(parent);
     auto* row = new QHBoxLayout(card);
-    row->setContentsMargins(14, 11, 14, 11);
+    row->setContentsMargins(Metrics::CardInsets);
     row->setSpacing(10);
     auto* iconButton = new ElaIconButton(icon, 16, 20, 20, card);
     iconButton->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -223,7 +283,7 @@ inline ElaScrollPageArea* createWarningBannerCard(ElaIconType::IconName icon,
     row->addWidget(iconButton, 0, Qt::AlignTop);
     auto* label = new ElaText(text, card);
     label->setTextStyle(ElaTextType::Body);
-    label->setTextPixelSize(13);
+    label->setTextPixelSize(Metrics::Body);
     label->setWordWrap(true);
     if (outText)
         *outText = label;

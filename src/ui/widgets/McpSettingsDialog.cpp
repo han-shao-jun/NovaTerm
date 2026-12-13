@@ -151,7 +151,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     setIsStayTop(false);
     setWindowTitle(tr("AI MCP access"));
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(36);
+    setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
     setMinimumSize(820, 520);
     NovaTerm::Ui::clampDialogToScreen(this, QSize(1060, 680));
 
@@ -162,7 +162,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     // ── 顶部 MCP 服务配置与接入操作卡片 ─────────────────────
     auto* serviceCard = NovaTerm::Ui::createCardArea(this);
     auto* serviceLayout = new QVBoxLayout(serviceCard);
-    serviceLayout->setContentsMargins(16, 14, 16, 14);
+    serviceLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     serviceLayout->setSpacing(10);
 
     _enabled = new ElaCheckBox(tr("Enable local MCP access"), serviceCard);
@@ -191,15 +191,15 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     auto* actions = new QHBoxLayout;
     actions->setSpacing(8);
     _copy = new ElaPushButton(tr("Copy MCP configuration"), serviceCard);
-    NovaTerm::Ui::stylePrimaryButton(_copy, 34);
+    NovaTerm::Ui::stylePrimaryButton(_copy);
     _copyForCcSwitch = new ElaPushButton(tr("Copy for CC Switch"), serviceCard);
-    NovaTerm::Ui::styleSecondaryButton(_copyForCcSwitch, 34);
+    NovaTerm::Ui::styleSecondaryButton(_copyForCcSwitch);
     auto* rotate = new ElaPushButton(tr("Reset access token"), serviceCard);
     rotate->setObjectName("mcpRotateAccessToken");
-    NovaTerm::Ui::styleSecondaryButton(rotate, 34);
+    NovaTerm::Ui::styleSecondaryButton(rotate);
     auto* forgetUploads = new ElaPushButton(tr("清除上传确认记忆"), serviceCard);
     forgetUploads->setObjectName("mcpClearUploadMemory");
-    NovaTerm::Ui::styleSecondaryButton(forgetUploads, 34);
+    NovaTerm::Ui::styleSecondaryButton(forgetUploads);
     actions->addWidget(_copy);
     actions->addWidget(_copyForCcSwitch);
     actions->addStretch();
@@ -212,7 +212,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     auto* sessionsHeader = NovaTerm::Ui::createSectionHeader(
         ElaIconType::ShieldHalved, tr("会话授权"), this);
     _takeOver = new ElaPushButton(tr("接管选中会话"), this);
-    NovaTerm::Ui::styleSecondaryButton(_takeOver, 32);
+    NovaTerm::Ui::styleSecondaryButton(_takeOver);
     sessionsHeader->addWidget(_takeOver);
     layout->addLayout(sessionsHeader);
 
@@ -389,7 +389,7 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
     dialog->setIsStayTop(false);
     dialog->setWindowTitle(tr("提权凭据 — %1").arg(entry->title));
     dialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    dialog->setAppBarHeight(36);
+    dialog->setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
     dialog->setMinimumSize(500, 360);
     NovaTerm::Ui::clampDialogToScreen(dialog, QSize(580, 410));
 
@@ -413,7 +413,7 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
     for (const auto& method : {QStringLiteral("sudo"), QStringLiteral("su")}) {
         auto* methodCard = NovaTerm::Ui::createCardArea(dialog);
         auto* cardLayout = new QVBoxLayout(methodCard);
-        cardLayout->setContentsMargins(16, 12, 16, 12);
+        cardLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
         cardLayout->setSpacing(8);
 
         cardLayout->addLayout(NovaTerm::Ui::createSectionHeader(
@@ -429,9 +429,9 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
         password->setMinimumHeight(34);
         password->setPlaceholderText(tr("输入新密码；留空不会删除"));
         auto* save = new ElaPushButton(tr("保存 / 替换"), methodCard);
-        NovaTerm::Ui::stylePrimaryButton(save, 34);
+        NovaTerm::Ui::stylePrimaryButton(save);
         auto* remove = new ElaPushButton(tr("删除"), methodCard);
-        NovaTerm::Ui::styleDangerButton(remove, 34);
+        NovaTerm::Ui::styleDangerButton(remove);
         save->setObjectName(QStringLiteral("mcpElevationSave_") + method);
         remove->setObjectName(QStringLiteral("mcpElevationRemove_") + method);
         remove->setEnabled(_controller->hasElevationCredential(*entry, method));
@@ -488,7 +488,7 @@ void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
     auto* footer = new QHBoxLayout;
     footer->addStretch();
     auto* closeButton = new ElaPushButton(tr("关闭"), dialog);
-    NovaTerm::Ui::styleSecondaryButton(closeButton, 34);
+    NovaTerm::Ui::styleSecondaryButton(closeButton);
     closeButton->setMinimumWidth(88);
     connect(closeButton, &QPushButton::clicked, dialog, &QDialog::close);
     footer->addWidget(closeButton);

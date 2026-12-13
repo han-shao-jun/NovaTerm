@@ -46,7 +46,7 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     setIsStayTop(false);
     setIsDefaultClosed(false);
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(36);
+    setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
     setMinimumSize(760, 520);
     NovaTerm::Ui::clampDialogToScreen(this, QSize(980, 680));
     // 面板由终端页复用；关闭只隐藏窗口，不停止录制或销毁界面状态。
@@ -71,26 +71,26 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
 
     _targetLabel = new ElaText(this);
     _targetLabel->setTextStyle(ElaTextType::BodyStrong);
-    _targetLabel->setTextPixelSize(13);
+    _targetLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _targetLabel->setWordWrap(false);
     toolbar->addWidget(_targetLabel, 1);
 
     _start = new ElaPushButton(tr("Start for current terminal"), this);
     _start->setProperty("historyCaptureRole", "historyStart");
-    NovaTerm::Ui::stylePrimaryButton(_start, 34);
+    NovaTerm::Ui::stylePrimaryButton(_start);
 
     _stop = new ElaPushButton(tr("Stop selected"), this);
     _stop->setProperty("historyCaptureRole", "historyStop");
-    NovaTerm::Ui::styleSecondaryButton(_stop, 34);
+    NovaTerm::Ui::styleSecondaryButton(_stop);
 
     _keep = new ElaPushButton(tr("Keep / release selected"), this);
-    NovaTerm::Ui::styleSecondaryButton(_keep, 34);
+    NovaTerm::Ui::styleSecondaryButton(_keep);
     // 文案随选中项在“保留 / 取消保留”间切换，按最长文案固定最小宽度，避免工具栏横向跳动。
     NovaTerm::Ui::fitButtonToText(_keep, {tr("Release selected"), tr("Keep selected")});
 
     _remove = new ElaPushButton(tr("Delete selected"), this);
     _remove->setProperty("historyCaptureRole", "historyDelete");
-    NovaTerm::Ui::styleDangerButton(_remove, 34);
+    NovaTerm::Ui::styleDangerButton(_remove);
 
     for (auto* button : {_start, _stop, _keep, _remove})
         toolbar->addWidget(button);
@@ -119,7 +119,7 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     // ── 保留策略设置卡片（原装 ElaScrollPageArea + 图标标题）──
     auto* retentionCard = NovaTerm::Ui::createCardArea(this);
     auto* retentionLayout = new QVBoxLayout(retentionCard);
-    retentionLayout->setContentsMargins(16, 12, 16, 12);
+    retentionLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     retentionLayout->setSpacing(10);
 
     retentionLayout->addLayout(NovaTerm::Ui::createSectionHeader(
@@ -144,7 +144,7 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     fitSpinBoxToText(_days);
 
     _apply = new ElaPushButton(tr("Apply retention limits"), retentionCard);
-    NovaTerm::Ui::styleSecondaryButton(_apply, 34);
+    NovaTerm::Ui::styleSecondaryButton(_apply);
 
     for (auto* spin : {_global, _capture, _days})
         limits->addWidget(spin);
@@ -162,7 +162,7 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     // ── AI 共享与本地日志导入卡片 ──────────────────────────
     _sharingPanel = NovaTerm::Ui::createCardArea(this);
     auto* sharing = new QVBoxLayout(_sharingPanel);
-    sharing->setContentsMargins(16, 12, 16, 12);
+    sharing->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     sharing->setSpacing(8);
 
     sharing->addLayout(NovaTerm::Ui::createSectionHeader(
@@ -181,11 +181,11 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     imports->setSpacing(8);
     _importFile = new ElaPushButton(tr("Import local log file…"), _sharingPanel);
     _importFile->setProperty("historyCaptureRole", "historyImportFile");
-    NovaTerm::Ui::styleSecondaryButton(_importFile, 34);
+    NovaTerm::Ui::styleSecondaryButton(_importFile);
 
     _clearImports = new ElaPushButton(tr("Clear imported files"), _sharingPanel);
     _clearImports->setProperty("historyCaptureRole", "historyClearImports");
-    NovaTerm::Ui::styleSecondaryButton(_clearImports, 34);
+    NovaTerm::Ui::styleSecondaryButton(_clearImports);
 
     imports->addWidget(_importFile);
     imports->addWidget(_clearImports);

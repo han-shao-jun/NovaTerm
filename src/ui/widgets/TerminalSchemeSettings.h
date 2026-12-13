@@ -12,6 +12,7 @@ class ElaComboBox;
 class ElaLineEdit;
 class ElaPushButton;
 class ElaText;
+class ElaIconButton;
 class TerminalSchemePreview;
 
 /** @brief 编辑草稿，用户明确保存后才更新已打开的终端。 */
@@ -43,6 +44,7 @@ private:
     ElaText* _darkLabel{nullptr};
     ElaText* _lightLabel{nullptr};
     ElaText* _nameLabel{nullptr};
+    ElaIconButton* _statusIcon{nullptr};
     ElaText* _status{nullptr};
     ElaComboBox* _mode{nullptr};
     ElaComboBox* _dark{nullptr};

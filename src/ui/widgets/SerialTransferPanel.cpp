@@ -57,7 +57,7 @@ SerialTransferPanel::SerialTransferPanel(QWidget* parent)
 
     const auto makeLabel = [card] {
         auto* label = new ElaText(card);
-        label->setTextPixelSize(13);
+        label->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
         label->setWordWrap(false);
         return label;
     };
@@ -143,7 +143,7 @@ SerialTransferPanel::SerialTransferPanel(QWidget* parent)
     _status = new ElaText(card);
     _status->setProperty("serialTransferRole", QStringLiteral("panelStatus"));
     _status->setTextStyle(ElaTextType::Body);
-    _status->setTextPixelSize(13);
+    _status->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _status->setWordWrap(true);
     cardLayout->addWidget(_status);
 

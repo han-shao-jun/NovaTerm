@@ -22,6 +22,8 @@
 #include "ui/widgets/MessagePrompts.h"
 
 #include <QTemporaryDir>
+#include <QDockWidget>
+#include <QMainWindow>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -54,6 +56,8 @@ private slots:
 #ifdef Q_OS_WIN
     void serialRemovalPrecedesDebouncedArrival();
 #endif
+    void compactLayoutRespectsManualChoice();
+    void compactDockRestoresWidth();
     void manualSshReconnectRestoresSavedConfiguration();
     void sshPasswordVisibilityCanBeToggled();
     void runtimeConfigCodecRoundTripAndBounds();
@@ -78,6 +82,54 @@ private:
         return leaves;
     }
 };
+
+void SessionPanelTests::compactDockRestoresWidth()
+{
+    ScopedAppDataIsolation isolation;
+    QMainWindow window;
+    window.resize(1200, 600);
+    window.setCentralWidget(new QWidget);
+    auto* dock = new QDockWidget(&window);
+    dock->setTitleBarWidget(new QWidget);
+    auto* panel = new SessionPanel(dock, isolation.historyPath());
+    dock->setWidget(panel);
+    window.addDockWidget(Qt::LeftDockWidgetArea, dock);
+    connect(panel, &SessionPanel::panelWidthChangeRequested, &window, [&](int width) {
+        window.resizeDocks({dock}, {width}, Qt::Horizontal);
+    });
+    window.show();
+    QApplication::processEvents();
+    panel->setExpandedWidth(320);
+    QTRY_COMPARE(panel->width(), 320);
+    panel->adaptToAvailableWidth(800);
+    QApplication::processEvents();
+    panel->adaptToAvailableWidth(1200);
+    QApplication::processEvents();
+    QCOMPARE(panel->width(), 320);
+}
+
+void SessionPanelTests::compactLayoutRespectsManualChoice()
+{
+    ScopedAppDataIsolation isolation;
+    SessionPanel panel(nullptr, isolation.historyPath());
+    panel.resize(260, 600);
+    panel.adaptToAvailableWidth(800);
+    QVERIFY(panel.isCollapsed());
+    QVERIFY(!panel.userCollapsed());
+    panel.adaptToAvailableWidth(910);
+    QVERIFY(panel.isCollapsed());
+    panel.adaptToAvailableWidth(1000);
+    QVERIFY(!panel.isCollapsed());
+    panel.resize(260, 600);
+    panel.adaptToAvailableWidth(800);
+    panel.setCollapsed(false);
+    panel.resize(260, 600);
+    panel.adaptToAvailableWidth(810);
+    QVERIFY(!panel.isCollapsed());
+    panel.setCollapsed(true);
+    panel.adaptToAvailableWidth(1100);
+    QVERIFY(panel.userCollapsed());
+}
 
 void SessionPanelTests::manualSshReconnectRestoresSavedConfiguration()
 {

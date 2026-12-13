@@ -145,7 +145,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     // ── 语言 ───────────────────────────────────────────
     _langSectionText = new ElaText(tr("Language"), this);
     _langSectionText->setWordWrap(false);
-    _langSectionText->setTextPixelSize(18);
+    _langSectionText->setTextPixelSize(NovaTerm::Ui::Metrics::PageTitle);
 
     _languageComboBox = new ElaComboBox(this);
     _languageComboBox->setMinimumWidth(180);
@@ -166,7 +166,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     langLayout->addWidget(NovaTerm::Ui::createIconText(ElaIconType::Language, 16, langArea));
     _langLabel = new ElaText(tr("Language"), langArea);
     _langLabel->setWordWrap(false);
-    _langLabel->setTextPixelSize(15);
+    _langLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
     langLayout->addWidget(_langLabel);
     langLayout->addStretch();
     langLayout->addWidget(_languageComboBox);
@@ -184,7 +184,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     // ── 主题 ──────────────────────────────────────────────
     _themeSectionText = new ElaText(tr("Theme"), this);
     _themeSectionText->setWordWrap(false);
-    _themeSectionText->setTextPixelSize(18);
+    _themeSectionText->setTextPixelSize(NovaTerm::Ui::Metrics::PageTitle);
 
     _themeComboBox = new ElaComboBox(this);
     _themeComboBox->setMinimumWidth(180);
@@ -214,7 +214,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     themeSwitchLayout->addWidget(NovaTerm::Ui::createIconText(ElaIconType::Palette, 16, themeSwitchArea));
     _themeSwitchText = new ElaText(tr("Theme Mode"), themeSwitchArea);
     _themeSwitchText->setWordWrap(false);
-    _themeSwitchText->setTextPixelSize(15);
+    _themeSwitchText->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
     themeSwitchLayout->addWidget(_themeSwitchText);
     themeSwitchLayout->addStretch();
     themeSwitchLayout->addWidget(_themeComboBox);
@@ -240,7 +240,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     // ── 窗口绘制模式 ────────────────────────────────
     _windowPaintText = new ElaText(tr("Window Paint Mode"), this);
     _windowPaintText->setWordWrap(false);
-    _windowPaintText->setTextPixelSize(15);
+    _windowPaintText->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
 
     _windowNormalButton = new ElaRadioButton(tr("Normal"), this);
     _windowNormalButton->setChecked(true);
@@ -272,12 +272,12 @@ SettingsPage::SettingsPage(QWidget* parent)
     // ── 应用程序设置 ──────────────────────────────
     _appSectionText = new ElaText(tr("Application"), this);
     _appSectionText->setWordWrap(false);
-    _appSectionText->setTextPixelSize(18);
+    _appSectionText->setTextPixelSize(NovaTerm::Ui::Metrics::PageTitle);
 
     // 窗口特效
     _micaText = new ElaText(tr("Window Effect"), this);
     _micaText->setWordWrap(false);
-    _micaText->setTextPixelSize(15);
+    _micaText->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
     _normalButton = new ElaRadioButton(tr("Normal"), this);
     _elaMicaButton = new ElaRadioButton(tr("ElaMica"), this);
 #ifdef Q_OS_WIN
@@ -329,7 +329,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     QHBoxLayout* stackLayout = new QHBoxLayout(stackArea);
     _stackText = new ElaText(tr("Stack Switch Mode"), this);
     _stackText->setWordWrap(false);
-    _stackText->setTextPixelSize(15);
+    _stackText->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
     stackLayout->addWidget(_stackText);
     stackLayout->addStretch();
     stackLayout->addWidget(_noneButton);
@@ -372,7 +372,7 @@ SettingsPage::SettingsPage(QWidget* parent)
 
     auto* historyCard = NovaTerm::Ui::createCardArea(_centralWidget);
     auto* historyLayout = new QHBoxLayout(historyCard);
-    historyLayout->setContentsMargins(16, 14, 16, 14);
+    historyLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     historyLayout->setSpacing(12);
     historyLayout->addWidget(NovaTerm::Ui::createIconText(ElaIconType::BoxArchive, 16, historyCard));
     _historyCompressionLabel = new ElaText(

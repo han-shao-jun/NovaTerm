@@ -363,7 +363,7 @@ void MainWindow::saveWindowLayout()
     // 和折叠前宽度需要单独持久化，才能在下次启动时完整恢复。
     if (_sessionPanel) {
         windowState.insert(QStringLiteral("window.sessionPanelCollapsed"),
-                           _sessionPanel->isCollapsed());
+                           _sessionPanel->userCollapsed());
         windowState.insert(QStringLiteral("window.sessionPanelExpandedWidth"),
                            _sessionPanel->expandedWidth());
     }
@@ -398,8 +398,15 @@ bool MainWindow::event(QEvent* event)
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonRelease:
+        scheduleDockResizeHoverCheck();
+        break;
     case QEvent::LayoutRequest:
     case QEvent::Resize:
+        if (isVisible() && !isMinimized() && _sessionPanel && _sessionPanel->isVisible()
+            && QMainWindow::centralWidget()) {
+            _sessionPanel->adaptToAvailableWidth(
+                QMainWindow::centralWidget()->width() + _sessionPanel->width());
+        }
         scheduleDockResizeHoverCheck();
         break;
     case QEvent::WindowDeactivate:
@@ -512,8 +519,10 @@ void MainWindow::showEvent(QShowEvent* event)
         }
 
         // 快捷连接固定存在于左侧；旧状态中的隐藏标记不能覆盖该约束。
-        if (_sessionDock)
-            _sessionDock->setVisible(true);
+        _sessionDock->setVisible(true);
+        // 保存时可能处于自动折叠状态，Qt 记录的是窄栏宽度。
+        _sessionPanel->setExpandedWidth(ConfigManager::get<int>(
+            QStringLiteral("window.sessionPanelExpandedWidth"), 260));
     });
 }
 
@@ -610,6 +619,7 @@ void MainWindow::updateMonitorPresentation()
 void MainWindow::initWindow()
 {
     setWindowTitle(tr("NovaTerm"));
+    setMinimumSize(800, 520);
     setAttribute(Qt::WA_Hover);
 
     int w = ConfigManager::get<int>("window.width", 1280);
@@ -843,9 +853,7 @@ void MainWindow::connectSessionAndPanelSignals()
 
 void MainWindow::restoreInitialDockLayout()
 {
-    // 先应用快捷面板内部状态，避免覆盖 restoreState() 后的尺寸。
-    _sessionPanel->setExpandedWidth(ConfigManager::get<int>(
-        QStringLiteral("window.sessionPanelExpandedWidth"), 260));
+    // 用户折叠偏好独立于 Qt 保存的停靠布局。
     _sessionPanel->setCollapsed(ConfigManager::get<bool>(
         QStringLiteral("window.sessionPanelCollapsed"), false));
 
@@ -873,6 +881,10 @@ void MainWindow::restoreInitialDockLayout()
             qWarning() << "面板布局配置无效，已恢复默认布局";
         }
     }
+
+    if (_dockStateForFirstShow.isEmpty())
+        _sessionPanel->setExpandedWidth(ConfigManager::get<int>(
+            QStringLiteral("window.sessionPanelExpandedWidth"), 260));
 
     // 先恢复 Qt Dock 布局，再应用自定义收起约束，防止 restoreState 覆盖窄栏尺寸。
     const auto restoreToolPanel = [](QDockWidget* dock, const QString& keyPrefix) {
@@ -1231,7 +1243,7 @@ void MainWindow::runSessionDialog(
         _sessionDialog->setMinimumSize(780, 520);
         _sessionDialog->setWindowModality(Qt::ApplicationModal);
         _sessionDialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-        constexpr int SessionDialogAppBarHeight = 36;
+        constexpr int SessionDialogAppBarHeight = NovaTerm::Ui::Metrics::DialogBarHeight;
         _sessionDialog->setAppBarHeight(SessionDialogAppBarHeight);
 
         // SessionPage 属于本次对话框调用。对话框在 exec() 返回后、终端/RHI
@@ -1385,7 +1397,7 @@ void MainWindow::showSettingsDialog()
     NovaTerm::Ui::clampDialogToScreen(dialog, QSize(900, 660));
     dialog->setWindowModality(Qt::ApplicationModal);
     dialog->setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    dialog->setAppBarHeight(36);
+    dialog->setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
     connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
             dialog, [dialog](const QString&) {
         dialog->setWindowTitle(MainWindow::tr("Settings"));

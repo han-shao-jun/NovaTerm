@@ -299,7 +299,7 @@ SystemInformationDialog::SystemInformationDialog(
     setIsStayTop(false);
     setWindowTitle(tr("System information — %1").arg(_sessionName));
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(36);
+    setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
     setMinimumSize(640, 420);
     NovaTerm::Ui::clampDialogToScreen(this, QSize(1100, 760));
 

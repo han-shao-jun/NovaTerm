@@ -173,6 +173,7 @@ private:
     [[nodiscard]] bool isViewCurrent(quint64 revision) const;
 
     ElaText* _availabilityLabel{nullptr};
+    ElaIconButton* _deleteStatusIcon{nullptr};
     ElaText* _deleteStatusLabel{nullptr};
     ElaProgressBar* _transferProgressBar{nullptr};
     QTimer* _transferProgressDelay{nullptr};

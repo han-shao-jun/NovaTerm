@@ -124,7 +124,7 @@ public:
         setWindowModality(Qt::ApplicationModal);
         setIsStayTop(false);
         setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-        setAppBarHeight(34);
+        setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
         setMinimumWidth(520);
         resize(540, 410);
 
@@ -140,7 +140,7 @@ public:
 
         auto* permCard = NovaTerm::Ui::createCardArea(this);
         auto* permissionsLayout = new QGridLayout(permCard);
-        permissionsLayout->setContentsMargins(16, 14, 16, 14);
+        permissionsLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
         permissionsLayout->setHorizontalSpacing(24);
         permissionsLayout->setVerticalSpacing(6);
         addPermissionGroup(permissionsLayout, 0,
@@ -176,11 +176,11 @@ public:
         buttonLayout->addStretch();
         auto* cancelButton = new ElaPushButton(
             SftpPanel::tr("Cancel"), this);
-        NovaTerm::Ui::styleSecondaryButton(cancelButton, 36);
+        NovaTerm::Ui::styleSecondaryButton(cancelButton);
         cancelButton->setMinimumWidth(92);
         _confirmButton = new ElaPushButton(
             SftpPanel::tr("Confirm"), this);
-        NovaTerm::Ui::stylePrimaryButton(_confirmButton, 36);
+        NovaTerm::Ui::stylePrimaryButton(_confirmButton);
         _confirmButton->setMinimumWidth(96);
         _confirmButton->setDefault(true);
         buttonLayout->addWidget(cancelButton);
@@ -314,7 +314,7 @@ std::optional<QString> requestRemoteName(QWidget* parent,
     dialog.setWindowModality(Qt::ApplicationModal);
     dialog.setIsStayTop(false);
     dialog.setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    dialog.setAppBarHeight(34);
+    dialog.setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
     dialog.setMinimumWidth(420);
     dialog.resize(440, 196);
 
@@ -339,9 +339,9 @@ std::optional<QString> requestRemoteName(QWidget* parent,
     buttonLayout->addStretch();
     auto* cancelButton = new ElaPushButton(SftpPanel::tr("Cancel"), &dialog);
     auto* confirmButton = new ElaPushButton(SftpPanel::tr("Confirm"), &dialog);
-    NovaTerm::Ui::styleSecondaryButton(cancelButton, 36);
+    NovaTerm::Ui::styleSecondaryButton(cancelButton);
     cancelButton->setMinimumWidth(88);
-    NovaTerm::Ui::stylePrimaryButton(confirmButton, 36);
+    NovaTerm::Ui::stylePrimaryButton(confirmButton);
     confirmButton->setMinimumWidth(92);
     confirmButton->setDefault(true);
     buttonLayout->addWidget(cancelButton);
@@ -427,8 +427,9 @@ void SftpPanel::buildUi()
     _deleteStatusLabel = new ElaText(this);
     _deleteStatusLabel->setTextStyle(ElaTextType::Body);
     _deleteStatusLabel->setWordWrap(true);
+    _deleteStatusIcon = NovaTerm::Ui::addStatusRow(rootLayout, _deleteStatusLabel);
+    _deleteStatusIcon->hide();
     _deleteStatusLabel->hide();
-    rootLayout->addWidget(_deleteStatusLabel);
 
     // 进度条延迟显示：快速上传在 400ms 内完成时始终保持隐藏，避免界面闪烁。
     _transferProgressBar = new ElaProgressBar(this);
@@ -449,23 +450,24 @@ void SftpPanel::buildUi()
     // 高频操作保留在紧凑工具栏，低频文件管理操作放到右键菜单。
     auto* toolbarLayout = new QHBoxLayout;
     toolbarLayout->setContentsMargins(0, 0, 0, 0);
-    toolbarLayout->setSpacing(4);
+    // 最小宽度 220 = 两侧留白 20 + 七个按钮 182 + 六个间距 18。
+    toolbarLayout->setSpacing(3);
 
     _parentDirectoryButton = new ElaIconButton(
-        ElaIconType::ArrowUp, 13, 30, 30, this);
+        ElaIconType::ArrowUp, 13, 26, 30, this);
     _refreshButton = new ElaIconButton(
-        ElaIconType::ArrowRotateRight, 13, 30, 30, this);
+        ElaIconType::ArrowRotateRight, 13, 26, 30, this);
     // 三个路径操作采用不同语义的 Ela 图标，避免相似旋转箭头难以区分方向。
     _pastePathButton = new ElaIconButton(
-        ElaIconType::SquareArrowRight, 13, 30, 30, this);
+        ElaIconType::SquareArrowRight, 13, 26, 30, this);
     _synchronizePathButton = new ElaIconButton(
-        ElaIconType::LocationDot, 13, 30, 30, this);
+        ElaIconType::LocationDot, 13, 26, 30, this);
     _synchronizeFromTerminalPathButton = new ElaIconButton(
-        ElaIconType::MapLocationDot, 13, 30, 30, this);
+        ElaIconType::MapLocationDot, 13, 26, 30, this);
     _uploadButton = new ElaIconButton(
-        ElaIconType::Upload, 13, 30, 30, this);
+        ElaIconType::Upload, 13, 26, 30, this);
     _downloadButton = new ElaIconButton(
-        ElaIconType::Download, 13, 30, 30, this);
+        ElaIconType::Download, 13, 26, 30, this);
     toolbarLayout->addWidget(_parentDirectoryButton);
     toolbarLayout->addWidget(_refreshButton);
     toolbarLayout->addWidget(_pastePathButton);
@@ -814,6 +816,7 @@ void SftpPanel::handleSessionError(const QString& message)
     // 删除失败按活动条目归属并继续下一条，单条失败不中断整批。
     if (_deleteBatchActive && !_activeDeleteName.isEmpty()) {
         ++_deleteFailed;
+        NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Error);
         _deleteStatusLabel->setText(tr("Delete failed: %1").arg(message));
         _deleteStatusLabel->setToolTip(message);
         _activeDeleteName.clear();
@@ -843,8 +846,10 @@ void SftpPanel::handleSessionDisconnected()
     ++_viewRevision;
     _directoryCurrent = false;
     if (_deleteBatchActive) {
+        NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Error);
         _deleteStatusLabel->setText(
             tr("Delete interrupted; remote contents may be partially removed."));
+        _deleteStatusIcon->show();
         _deleteStatusLabel->show();
     }
     _backendConnected = false;
@@ -1044,6 +1049,7 @@ void SftpPanel::setSessionContext(const QString& sessionLabel,
     _uploadSkipped = 0;
     _uploadBatchActive = false;
     resetDeleteBatch();
+    _deleteStatusIcon->hide();
     _deleteStatusLabel->hide();
     resetDownloadBatch();
     _currentPath = QStringLiteral("/");
@@ -1520,7 +1526,9 @@ void SftpPanel::deleteSelectedEntries()
     _deleteFailed = 0;
     _deleteBatchActive = true;
     _deleteStatusLabel->setToolTip({});
+    NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Busy);
     _deleteStatusLabel->setText(tr("Preparing to delete selected items…"));
+    _deleteStatusIcon->show();
     _deleteStatusLabel->show();
     setBusy(true);
     startNextDelete();
@@ -1535,6 +1543,7 @@ void SftpPanel::startNextDelete()
         _activeDeleteName.clear();
         _deleteBatchActive = false;
         _backendConnected = false;
+        NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Error);
         _deleteStatusLabel->setText(tr("Delete interrupted; remote contents may be partially removed."));
         setBusy(false);
         return;
@@ -1547,6 +1556,7 @@ void SftpPanel::startNextDelete()
     const DeleteRequest request = _pendingDeletes.dequeue();
     _activeDeleteName = request.name;
     const int current = _deleteCompleted + _deleteFailed + 1;
+    NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Busy);
     _deleteStatusLabel->setText(_deleteTotal > 1
         ? tr("Deleting: %1 (%2/%3)")
             .arg(request.name).arg(current).arg(_deleteTotal)
@@ -1560,11 +1570,13 @@ void SftpPanel::finishDeleteBatch()
     _activeDeleteName.clear();
 
     if (_deleteFailed == 0) {
+        NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Success);
         _deleteStatusLabel->setText(tr("Deleted %1 items")
             .arg(_deleteCompleted));
         // 全成功：清掉可能残留的上一次失败详情。
         _deleteStatusLabel->setToolTip({});
     } else {
+        NovaTerm::Ui::setStatusIcon(_deleteStatusIcon, NovaTerm::Ui::Status::Error);
         _deleteStatusLabel->setText(tr("Deleted %1, failed %2").arg(_deleteCompleted)
                 .arg(_deleteFailed));
         // 失败详情已在 errorOccurred 里写进 tooltip，保留给用户展开查看。

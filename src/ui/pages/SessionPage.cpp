@@ -132,7 +132,7 @@ ElaText* addFormLabel(QGridLayout* grid, int row, const QString& text,
 {
     auto* label = new ElaText(text, parent);
     label->setWordWrap(false);
-    label->setTextPixelSize(13);
+    label->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     label->setMinimumWidth(148);
     grid->addWidget(label, row, 0, Qt::AlignVCenter | Qt::AlignLeft);
     return label;
@@ -213,13 +213,13 @@ SessionPage::SessionPage(QWidget* parent)
     btnLayout->addStretch();
 
     auto* cancelBtn = new ElaPushButton(tr("Cancel"), footerContainer);
-    NovaTerm::Ui::styleSecondaryButton(cancelBtn, 36);
+    NovaTerm::Ui::styleSecondaryButton(cancelBtn);
     cancelBtn->setMinimumWidth(92);
     btnLayout->addWidget(cancelBtn);
 
     auto* confirmBtn = new ElaPushButton(tr("Confirm"), footerContainer);
     confirmBtn->setObjectName(QStringLiteral("sessionConfirmButton"));
-    NovaTerm::Ui::stylePrimaryButton(confirmBtn, 36);
+    NovaTerm::Ui::stylePrimaryButton(confirmBtn);
     confirmBtn->setMinimumWidth(104);
     confirmBtn->setDefault(true);
     btnLayout->addWidget(confirmBtn);

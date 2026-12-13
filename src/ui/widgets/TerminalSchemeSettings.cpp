@@ -105,7 +105,8 @@ protected:
         // 先绘制选区背景再绘制前景文字，避免高不透明度选区遮盖文字。
         painter.fillRect(QRect(14, y - painter.fontMetrics().ascent(),
             painter.fontMetrics().horizontalAdvance(selection) + 4, line - 4), _scheme.selectionColor);
-        painter.setPen(_scheme.foreground);
+        painter.setPen(TerminalColorScheme::selectionInkFor(
+            _scheme.selectionColor, _scheme.background));
         painter.drawText(16, y, selection);
         painter.fillRect(QRect(width() - 30, y - painter.fontMetrics().ascent(), 9, line - 4), _scheme.cursorColor);
         const int swatchWidth = qMax(1, (width() - 32) / 16);
@@ -124,9 +125,9 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
     _title = new ElaText(this);
-    _title->setTextPixelSize(18);
+    _title->setTextPixelSize(NovaTerm::Ui::Metrics::PageTitle);
     _description = new ElaText(this);
-    _description->setTextPixelSize(13);
+    _description->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _description->setWordWrap(true);
     layout->addWidget(_title);
     layout->addWidget(_description);
@@ -136,7 +137,7 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
         auto* rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(0, 0, 0, 0);
         label = new ElaText(row);
-        label->setTextPixelSize(15);
+        label->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
         label->setWordWrap(true);
         rowLayout->addWidget(label, 1);
         rowLayout->addWidget(control, 1);
@@ -164,10 +165,10 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
     actions->setSpacing(8);
     _duplicate = new ElaPushButton(this);
     _duplicate->setObjectName(QStringLiteral("duplicateTerminalScheme"));
-    NovaTerm::Ui::styleSecondaryButton(_duplicate, 34);
+    NovaTerm::Ui::styleSecondaryButton(_duplicate);
     _delete = new ElaPushButton(this);
     _delete->setObjectName(QStringLiteral("deleteTerminalScheme"));
-    NovaTerm::Ui::styleSecondaryButton(_delete, 34);
+    NovaTerm::Ui::styleDangerButton(_delete);
     actions->addWidget(_duplicate);
     actions->addWidget(_delete);
     actions->addStretch();
@@ -179,7 +180,7 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
     for (int i = 0; i < 20; ++i) {
         auto* cell = new QVBoxLayout;
         auto* label = new ElaText(this);
-        label->setTextPixelSize(13);
+        label->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
         label->setWordWrap(true);
         auto* button = new ElaPushButton(this);
         button->setMinimumHeight(32);
@@ -194,17 +195,17 @@ TerminalSchemeSettings::TerminalSchemeSettings(QWidget* parent) : QWidget(parent
     }
     layout->addLayout(colors);
     _status = new ElaText(this);
-    _status->setTextPixelSize(13);
+    _status->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _status->setWordWrap(true);
-    layout->addWidget(_status);
+    _statusIcon = NovaTerm::Ui::addStatusRow(layout, _status);
     auto* footer = new QHBoxLayout;
     footer->setSpacing(10);
     _revert = new ElaPushButton(this);
     _revert->setObjectName(QStringLiteral("discardTerminalSchemeChanges"));
-    NovaTerm::Ui::styleSecondaryButton(_revert, 34);
+    NovaTerm::Ui::styleSecondaryButton(_revert);
     _apply = new ElaPushButton(this);
     _apply->setObjectName(QStringLiteral("applyTerminalSchemes"));
-    NovaTerm::Ui::stylePrimaryButton(_apply, 34);
+    NovaTerm::Ui::stylePrimaryButton(_apply);
     footer->addStretch();
     footer->addWidget(_revert);
     footer->addWidget(_apply);
@@ -232,6 +233,7 @@ void TerminalSchemeSettings::reload()
     refreshLists(TerminalSchemeStore::resolve(_draft, dark).name);
     _apply->setEnabled(false);
     _revert->setEnabled(false);
+    _statusIcon->hide();
     _status->clear();
 }
 
@@ -319,6 +321,8 @@ void TerminalSchemeSettings::markDirty()
 {
     _apply->setEnabled(true);
     _revert->setEnabled(true);
+    NovaTerm::Ui::setStatusIcon(_statusIcon, NovaTerm::Ui::Status::Info);
+    _statusIcon->show();
     _status->setText(tr("Preview only. Save to apply to all open terminals and new tabs."));
 }
 
@@ -332,6 +336,8 @@ bool TerminalSchemeSettings::renameScheme()
     scheme->name = _name->text().trimmed();
     QString error;
     if (!TerminalSchemeStore::save(_draft, *scheme, _editingName, &error)) {
+        NovaTerm::Ui::setStatusIcon(_statusIcon, NovaTerm::Ui::Status::Error);
+        _statusIcon->show();
         _status->setText(tr("Use a unique, non-empty scheme name (up to 128 characters)."));
         _name->setText(_editingName);
         return false;
@@ -410,12 +416,16 @@ void TerminalSchemeSettings::apply()
         {QStringLiteral("terminal.colorScheme"), reference.toVariant()}
     });
     if (!saved) {
+        NovaTerm::Ui::setStatusIcon(_statusIcon, NovaTerm::Ui::Status::Error);
+        _statusIcon->show();
         _status->setText(tr("Could not save the configuration. Your changes remain in the preview."));
         return;
     }
     _draft = ConfigManager::instance().root();
     _apply->setEnabled(false);
     _revert->setEnabled(false);
+    NovaTerm::Ui::setStatusIcon(_statusIcon, NovaTerm::Ui::Status::Success);
+    _statusIcon->show();
     _status->setText(tr("Saved and applied to all open terminals."));
 }
 

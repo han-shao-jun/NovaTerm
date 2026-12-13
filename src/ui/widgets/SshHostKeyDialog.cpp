@@ -22,7 +22,7 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
     setIsStayTop(false);
     setMinimumWidth(520);
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(36);
+    setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
 
     const bool changed = info.status == SshHostKeyStatus::Changed;
 
@@ -46,14 +46,14 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
             .arg(info.port);
     auto* titleLabel = new ElaText(title, this);
     titleLabel->setTextStyle(ElaTextType::BodyStrong);
-    titleLabel->setTextPixelSize(15);
+    titleLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Section);
     titleLabel->setWordWrap(true);
     titleRow->addWidget(titleLabel, 1, Qt::AlignVCenter);
     layout->addLayout(titleRow);
 
     if (changed) {
-        layout->addWidget(NovaTerm::Ui::createInfoBannerCard(
-            ElaIconType::CircleExclamation,
+        layout->addWidget(NovaTerm::Ui::createWarningBannerCard(
+            ElaIconType::TriangleExclamation,
             tr("This may indicate a man-in-the-middle attack. Do not continue "
                "unless you have a reason to expect this change."),
             this));
@@ -67,7 +67,7 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
     // ── 密钥详情卡片（原装 ElaScrollPageArea，解除 75px 高度限制）──
     auto* detailsArea = NovaTerm::Ui::createCardArea(this);
     auto* detailsLayout = new QGridLayout(detailsArea);
-    detailsLayout->setContentsMargins(16, 14, 16, 14);
+    detailsLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     detailsLayout->setHorizontalSpacing(16);
     detailsLayout->setVerticalSpacing(10);
     detailsLayout->setColumnStretch(1, 1);
@@ -111,15 +111,15 @@ SshHostKeyDialog::SshHostKeyDialog(const SshHostKeyInfo& info, QWidget* parent)
     acceptButton->setMinimumSize(136, 36);
 
     if (changed) {
-        NovaTerm::Ui::stylePrimaryButton(rejectButton, 36);
+        NovaTerm::Ui::stylePrimaryButton(rejectButton);
         rejectButton->setDefault(true);
         rejectButton->setFocus();
-        NovaTerm::Ui::styleDangerButton(acceptButton, 36);
+        NovaTerm::Ui::styleDangerButton(acceptButton);
         acceptButton->setDefault(false);
     } else {
-        NovaTerm::Ui::styleSecondaryButton(rejectButton, 36);
+        NovaTerm::Ui::styleSecondaryButton(rejectButton);
         rejectButton->setDefault(false);
-        NovaTerm::Ui::stylePrimaryButton(acceptButton, 36);
+        NovaTerm::Ui::stylePrimaryButton(acceptButton);
         acceptButton->setDefault(true);
     }
 

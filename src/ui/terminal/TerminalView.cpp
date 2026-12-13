@@ -13,6 +13,7 @@
 #include "session/TerminalSession.h"
 #include "ui/widgets/SshHostKeyDialog.h"
 #include "ui/widgets/MessagePrompts.h"
+#include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/SerialFileTransferDialog.h"
 #include "session/transfer/SerialFileTransferController.h"
 #include "core/terminal/TerminalCore.h"
@@ -175,11 +176,12 @@ void TerminalView::buildLayout()
 
     // 终端与右侧滚动条并排。滚动条常驻布局，避免首次产生历史时列宽跳动。
     auto* terminalRow = new QHBoxLayout;
-    terminalRow->setContentsMargins(0, 0, 0, 0);
+    constexpr int gutter = NovaTerm::Ui::Metrics::Gutter;
+    terminalRow->setContentsMargins(gutter, 4, 0, 4);
     terminalRow->setSpacing(0);
     terminalRow->addWidget(_renderer);
     _scrollBar = new ElaScrollBar(Qt::Vertical, this);
-    _scrollBar->setScrollBarExtent(16);
+    _scrollBar->setScrollBarExtent(12);
     _scrollBar->setSingleStep(1);
     _scrollBar->setPageStep(_latestResizeRows);
     _scrollBar->setRange(0, 0);
@@ -188,9 +190,9 @@ void TerminalView::buildLayout()
 
     _historyStatus = new ElaText(this);
     _historyStatus->setObjectName(QStringLiteral("terminalHistoryStatus"));
-    _historyStatus->setTextPixelSize(11);
+    _historyStatus->setTextPixelSize(NovaTerm::Ui::Metrics::Caption);
     _historyStatus->setWordWrap(false);
-    _historyStatus->setContentsMargins(8, 3, 8, 3);
+    _historyStatus->setContentsMargins(gutter, 3, gutter, 3);
     _historyStatus->setAutoFillBackground(true);
     _historyStatus->hide();
     layout->addWidget(_historyStatus);

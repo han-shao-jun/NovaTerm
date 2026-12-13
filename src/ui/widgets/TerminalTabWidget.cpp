@@ -12,7 +12,6 @@
 #include <QAction>
 #include <QCursor>
 #include <QEvent>
-#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QMouseEvent>
 #include <QPointer>
@@ -22,9 +21,10 @@ TerminalTabWidget::TerminalTabWidget(QWidget* parent)
     : ElaTabWidget(parent)
 {
     auto* const tabs = elaTabBar();
-    const int compactWidth = QFontMetrics(tabs->font()).horizontalAdvance(
-        QStringLiteral("192.168.10.100")) + TabHorizontalChrome;
-    setTabSize(QSize(compactWidth, getTabSize().height()));
+    setTabSize(QSize(300, getTabSize().height()));
+    tabs->setContentWidthLimits(112, TabHorizontalChrome);
+    tabs->setElideMode(Qt::ElideNone);
+    tabs->setUsesScrollButtons(true);
     tabs->setExpanding(false);
     tabs->setMouseTracking(true);
     tabs->installEventFilter(this);

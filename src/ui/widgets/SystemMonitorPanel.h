@@ -74,6 +74,7 @@ private:
     void resetMetrics();
 
     ElaScrollArea* _scrollArea{nullptr};
+    ElaIconButton* _statusIcon{nullptr};
     ElaText* _availabilityLabel{nullptr};
     ElaIconButton* _infoButton{nullptr};
     ElaText* _cpuLabel{nullptr};

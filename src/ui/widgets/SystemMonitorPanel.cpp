@@ -6,6 +6,7 @@
  * 详情可见时附加 df 原始数据。会话切换保留采样，Dock 关闭或最小化时暂停。
  */
 #include "SystemMonitorPanel.h"
+#include "DialogThemeHelper.h"
 #include "SystemInformationDialog.h"
 
 #include "ElaComboBox.h"
@@ -39,7 +40,7 @@ constexpr int NetworkHistoryCapacity = 64;
 // 与 SessionPanel 一致：控件/分组使用 13 px 基准，详情和列表叶子使用 10 px。
 constexpr int PanelFontPixelSize = 13;
 constexpr int MetricLabelPixelSize = 13;
-constexpr int SecondaryFontPixelSize = 10;
+constexpr int SecondaryFontPixelSize = NovaTerm::Ui::Metrics::Caption;
 
 // 普通文字一律用 ElaText，不再手工调 QLabel 的颜色：它自己订阅
 // themeModeChanged，并在 paintEvent 里校验 palette 与当前主题是否一致、不一致就
@@ -346,7 +347,7 @@ SystemMonitorPanel::SystemMonitorPanel(QWidget* parent)
 
     _availabilityLabel = createLabel(content);
     _availabilityLabel->setWordWrap(true);
-    rootLayout->addWidget(_availabilityLabel);
+    _statusIcon = NovaTerm::Ui::addStatusRow(rootLayout, _availabilityLabel);
     // 移除重复的“服务器资源”标题和未实现的进程入口，资源指标直接展示。
     auto* resourceGrid = new QGridLayout;
     resourceGrid->setHorizontalSpacing(10);
@@ -637,6 +638,9 @@ void SystemMonitorPanel::refreshAvailability()
     // 与 SFTP 面板一致，通过标题属性发布当前连接信息。
     setWindowTitle(_sessionName.isEmpty()
         ? tr("No active SSH session") : _sessionName);
+    _statusIcon->setVisible(!connected || !_collectionError.isEmpty());
+    NovaTerm::Ui::setStatusIcon(_statusIcon, connected ? NovaTerm::Ui::Status::Error
+                                                      : NovaTerm::Ui::Status::Info);
     if (!connected) {
         _availabilityLabel->setText(
             tr("Select a connected SSH terminal to inspect remote resources."));

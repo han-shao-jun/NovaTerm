@@ -71,8 +71,8 @@ QPalette Application::makePalette(bool darkMode)
         palette.setColor(QPalette::Shadow,          QColor(0x10, 0x10, 0x10));
         palette.setColor(QPalette::Light,           QColor(0x48, 0x48, 0x48));
         palette.setColor(QPalette::Midlight,        QColor(0x3C, 0x3C, 0x3C));
-        palette.setColor(QPalette::Highlight,       QColor(0x00, 0x78, 0xD4));
-        palette.setColor(QPalette::HighlightedText, QColor(0xFF, 0xFF, 0xFF));
+        palette.setColor(QPalette::Highlight,       ElaThemeColor(ElaThemeType::Dark, PrimaryNormal));
+        palette.setColor(QPalette::HighlightedText, Qt::black);
         palette.setColor(QPalette::BrightText,      QColor(0xFF, 0x44, 0x44));
         palette.setColor(QPalette::Link,            QColor(0x4D, 0xA6, 0xFF));
     } else {
@@ -89,7 +89,7 @@ QPalette Application::makePalette(bool darkMode)
         palette.setColor(QPalette::Shadow,          QColor(0x76, 0x76, 0x76));
         palette.setColor(QPalette::Light,           QColor(0xFF, 0xFF, 0xFF));
         palette.setColor(QPalette::Midlight,        QColor(0xF3, 0xF3, 0xF3));
-        palette.setColor(QPalette::Highlight,       QColor(0x00, 0x78, 0xD4));
+        palette.setColor(QPalette::Highlight,       ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
         palette.setColor(QPalette::HighlightedText, QColor(0xFF, 0xFF, 0xFF));
         palette.setColor(QPalette::BrightText,      QColor(0xC0, 0x00, 0x00));
         palette.setColor(QPalette::Link,            QColor(0x00, 0x67, 0xC0));
@@ -116,6 +116,14 @@ void Application::init()
 
     // 第一步：加载（或创建）持久化配置，以便尽早确定主题
     ConfigManager::instance().load();
+
+    // 标志绿用于深色界面；浅色界面加深底色以保证白字可读。
+    eTheme->setThemeColor(ElaThemeType::Dark, ElaThemeType::PrimaryNormal, QColor(0x3D, 0xDC, 0x97));
+    eTheme->setThemeColor(ElaThemeType::Dark, ElaThemeType::PrimaryHover, QColor(0x37, 0xCB, 0x8A));
+    eTheme->setThemeColor(ElaThemeType::Dark, ElaThemeType::PrimaryPress, QColor(0x30, 0xB8, 0x7C));
+    eTheme->setThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryNormal, QColor(0x00, 0x72, 0x4A));
+    eTheme->setThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryHover, QColor(0x00, 0x66, 0x43));
+    eTheme->setThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryPress, QColor(0x00, 0x59, 0x39));
 
     // 第二步：在 eApp->init() 之前设置主题，防止默认亮色主题闪烁
     QString savedTheme = ConfigManager::get<QString>("ui.theme");

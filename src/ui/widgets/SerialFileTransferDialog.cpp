@@ -33,7 +33,7 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     setIsStayTop(false);
     setIsDefaultClosed(false);
     setWindowButtonFlags(ElaAppBarType::CloseButtonHint);
-    setAppBarHeight(36);
+    setAppBarHeight(NovaTerm::Ui::Metrics::DialogBarHeight);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(20, 12, 20, 18);
@@ -43,13 +43,13 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     auto* guideCard = NovaTerm::Ui::createInfoBannerCard(
         ElaIconType::CircleInfo, QString{}, this, &_instructions);
     _instructions->setTextStyle(ElaTextType::BodyStrong);
-    _instructions->setTextPixelSize(13);
+    _instructions->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     layout->addWidget(guideCard);
 
     // ── 传输配置卡片 ────────────────────────────────────────
     auto* settingsCard = NovaTerm::Ui::createCardArea(this);
     auto* settingsLayout = new QVBoxLayout(settingsCard);
-    settingsLayout->setContentsMargins(16, 14, 16, 14);
+    settingsLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     settingsLayout->setSpacing(10);
 
     settingsLayout->addLayout(NovaTerm::Ui::createSectionHeader(
@@ -63,24 +63,24 @@ SerialFileTransferDialog::SerialFileTransferDialog(
 
     // 第 0 行：协议 + 方向并排（紧凑高效，视觉均衡）
     _protocolLabel = new ElaText(settingsCard);
-    _protocolLabel->setTextPixelSize(13);
+    _protocolLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _protocolLabel->setWordWrap(false);
     _protocol = new ElaComboBox(settingsCard);
     _protocol->setProperty("serialTransferRole", QStringLiteral("transferProtocol"));
     _protocol->setMinimumWidth(180);
-    _protocol->setFixedHeight(35);
+    _protocol->setFixedHeight(NovaTerm::Ui::Metrics::ButtonHeight);
     for (const auto protocol : Form::Protocols)
         _protocol->addItem(QString{}, static_cast<int>(protocol));
     _protocol->setCurrentIndex(4);
     _protocolLabel->setBuddy(_protocol);
 
     _directionLabel = new ElaText(settingsCard);
-    _directionLabel->setTextPixelSize(13);
+    _directionLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _directionLabel->setWordWrap(false);
     _direction = new ElaComboBox(settingsCard);
     _direction->setProperty("serialTransferRole", QStringLiteral("transferDirection"));
     _direction->setMinimumWidth(110);
-    _direction->setFixedHeight(35);
+    _direction->setFixedHeight(NovaTerm::Ui::Metrics::ButtonHeight);
     _direction->addItem(QString{}, static_cast<int>(NovaTerm::FileTransfer::Direction::Send));
     _direction->addItem(QString{}, static_cast<int>(NovaTerm::FileTransfer::Direction::Receive));
     _direction->setCurrentIndex(initialDirection == NovaTerm::FileTransfer::Direction::Send ? 0 : 1);
@@ -93,17 +93,17 @@ SerialFileTransferDialog::SerialFileTransferDialog(
 
     // 第 1 行：文件/目录路径 + 浏览按钮
     _pathLabel = new ElaText(settingsCard);
-    _pathLabel->setTextPixelSize(13);
+    _pathLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _pathLabel->setWordWrap(false);
     _path = new ElaLineEdit(settingsCard);
     _path->setProperty("serialTransferRole", QStringLiteral("transferPath"));
     _path->setMinimumWidth(200);
-    _path->setFixedHeight(35);
+    _path->setFixedHeight(NovaTerm::Ui::Metrics::ButtonHeight);
     _pathLabel->setBuddy(_path);
     _browse = new ElaPushButton(settingsCard);
     _browse->setProperty("serialTransferRole", QStringLiteral("transferBrowse"));
-    NovaTerm::Ui::styleSecondaryButton(_browse, 35);
-    _browse->setFixedHeight(35);
+    NovaTerm::Ui::styleSecondaryButton(_browse);
+    _browse->setFixedHeight(NovaTerm::Ui::Metrics::ButtonHeight);
     _browse->setMinimumWidth(92);
 
     // Ela 下拉框可见边框左右各内缩 6px，输入框 1px、按钮 3px；补齐差值使各行左右边缘对齐。
@@ -117,11 +117,11 @@ SerialFileTransferDialog::SerialFileTransferDialog(
 
     // 第 2 行：XMODEM 接收可选精确文件大小
     _sizeLabel = new ElaText(settingsCard);
-    _sizeLabel->setTextPixelSize(13);
+    _sizeLabel->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _sizeLabel->setWordWrap(false);
     _expectedSize = new ElaLineEdit(settingsCard);
     _expectedSize->setProperty("serialTransferRole", QStringLiteral("transferExpectedSize"));
-    _expectedSize->setFixedHeight(35);
+    _expectedSize->setFixedHeight(NovaTerm::Ui::Metrics::ButtonHeight);
     _expectedSize->setValidator(new QRegularExpressionValidator(
         QRegularExpression(QStringLiteral("[0-9]{0,10}")), _expectedSize));
     _sizeLabel->setBuddy(_expectedSize);
@@ -140,7 +140,7 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     // ── 传输状态与进度卡片 ──────────────────────────────────
     auto* progressCard = NovaTerm::Ui::createCardArea(this);
     auto* progressLayout = new QVBoxLayout(progressCard);
-    progressLayout->setContentsMargins(16, 14, 16, 14);
+    progressLayout->setContentsMargins(NovaTerm::Ui::Metrics::CardInsets);
     progressLayout->setSpacing(8);
 
     auto* progressHeader = NovaTerm::Ui::createSectionHeader(
@@ -157,9 +157,9 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     _status = new ElaText(progressCard);
     _status->setProperty("serialTransferRole", QStringLiteral("transferStatus"));
     _status->setTextStyle(ElaTextType::Body);
-    _status->setTextPixelSize(13);
+    _status->setTextPixelSize(NovaTerm::Ui::Metrics::Body);
     _status->setWordWrap(true);
-    progressLayout->addWidget(_status);
+    _statusIcon = NovaTerm::Ui::addStatusRow(progressLayout, _status);
 
     _progressBar = new ElaProgressBar(progressCard);
     _progressBar->setProperty("serialTransferRole", QStringLiteral("transferProgress"));
@@ -171,7 +171,7 @@ SerialFileTransferDialog::SerialFileTransferDialog(
 
     _currentFile = new ElaText(progressCard);
     _currentFile->setProperty("serialTransferRole", QStringLiteral("transferCurrentFile"));
-    _currentFile->setTextPixelSize(12);
+    _currentFile->setTextPixelSize(NovaTerm::Ui::Metrics::Caption);
     _currentFile->setWordWrap(true);
     _currentFile->setTextInteractionFlags(Qt::TextSelectableByMouse);
     _currentFile->hide();
@@ -190,17 +190,17 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     buttons->addStretch();
 
     _close = new ElaPushButton(this);
-    NovaTerm::Ui::styleSecondaryButton(_close, 36);
+    NovaTerm::Ui::styleSecondaryButton(_close);
     _close->setMinimumWidth(88);
 
     _cancel = new ElaPushButton(this);
     _cancel->setProperty("serialTransferRole", QStringLiteral("transferCancel"));
-    NovaTerm::Ui::styleSecondaryButton(_cancel, 36);
+    NovaTerm::Ui::styleSecondaryButton(_cancel);
     _cancel->setMinimumWidth(118);
 
     _start = new ElaPushButton(this);
     _start->setProperty("serialTransferRole", QStringLiteral("transferStart"));
-    NovaTerm::Ui::stylePrimaryButton(_start, 36);
+    NovaTerm::Ui::stylePrimaryButton(_start);
     _start->setMinimumWidth(104);
     _start->setDefault(true);
 
@@ -235,6 +235,8 @@ SerialFileTransferDialog::SerialFileTransferDialog(
                 this, &SerialFileTransferDialog::updateProgress);
         connect(_controller, &SerialFileTransferController::finished,
                 this, [this](bool success, const QString& message) {
+            NovaTerm::Ui::setStatusIcon(_statusIcon, success ? NovaTerm::Ui::Status::Success
+                                                            : NovaTerm::Ui::Status::Error);
             _status->setText(success ? tr("Transfer completed.")
                                     : tr("Transfer stopped: %1").arg(message));
             if (success) {
@@ -383,6 +385,7 @@ void SerialFileTransferDialog::choosePath()
 
 void SerialFileTransferDialog::showError(const QString& message)
 {
+    NovaTerm::Ui::setStatusIcon(_statusIcon, NovaTerm::Ui::Status::Error);
     _status->setText(message);
     NovaTerm::Ui::warn(this, tr("Cannot start transfer"), message);
 }
@@ -409,6 +412,8 @@ void SerialFileTransferDialog::startTransfer()
 
 void SerialFileTransferDialog::updateProgress(const SerialTransferProgress& progress)
 {
+    NovaTerm::Ui::setStatusIcon(_statusIcon, progress.active || progress.preparing
+        ? NovaTerm::Ui::Status::Busy : NovaTerm::Ui::Status::Info);
     _progress = progress;
     _status->setText(progress.preparing ? tr("Preparing transfer…")
         : progress.status.isEmpty() ? (progress.active ? tr("Transferring…") : tr("Ready"))

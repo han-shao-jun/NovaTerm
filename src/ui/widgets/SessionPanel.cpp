@@ -49,7 +49,7 @@ constexpr int KindRole = Qt::UserRole + 2;
 constexpr int SessionTreeIndentation = 16;
 constexpr int SessionIconSize = 24;
 constexpr int GroupIconSize = 16;
-constexpr int SessionFontPixelSize = 10;
+constexpr int SessionFontPixelSize = NovaTerm::Ui::Metrics::Caption;
 
 /** @brief 单列会话委托：分组一行，会话以图标、名称和连接参数两行展示。 */
 class SessionItemDelegate final : public QStyledItemDelegate
@@ -318,7 +318,7 @@ SessionPanel::SessionPanel(QWidget* parent, const QString& historyPath)
     // 使用固定高度的操作容器，避免折叠后仅剩顶部布局时被纵向拉伸，
     // 从而保证展开图标始终停留在面板顶部。
     auto* headerWidget = new QWidget(this);
-    headerWidget->setFixedHeight(34);
+    headerWidget->setFixedHeight(NovaTerm::Ui::Metrics::ButtonHeight);
     auto* headerLayout = new QHBoxLayout(headerWidget);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(6);
@@ -326,7 +326,7 @@ SessionPanel::SessionPanel(QWidget* parent, const QString& historyPath)
     // 新建会话是面板的主要操作，直接占用原标题位置，减少一行重复的纵向空间。
     _newSessionButton = new ElaPushButton(headerWidget);
     // 与各弹窗主按钮共用 Ela 主题强调色，全应用只保留一套主色。
-    NovaTerm::Ui::stylePrimaryButton(_newSessionButton, 34);
+    NovaTerm::Ui::stylePrimaryButton(_newSessionButton);
     QFont buttonFont = _newSessionButton->font();
     buttonFont.setBold(true);
     _newSessionButton->setFont(buttonFont);
@@ -431,8 +431,26 @@ bool SessionPanel::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
+void SessionPanel::adaptToAvailableWidth(int available)
+{
+    // 为终端预留约 80 列，恢复时多留 48 像素，避免分隔条移动时反复折叠。
+    constexpr int terminalWidth = 640;
+    const int expanded = _collapsed ? _expandedWidth : width();
+    const bool compact = available - expanded < terminalWidth + (_compact ? 48 : 0);
+    if (_compact == compact)
+        return;
+    _compact = compact;
+    if (compact && !_collapsed) {
+        setCollapsed(true);
+        _autoCollapsed = true;
+    } else if (!compact && _autoCollapsed) {
+        setCollapsed(false);
+    }
+}
+
 void SessionPanel::setCollapsed(bool collapsed)
 {
+    _autoCollapsed = false;
     if (_collapsed == collapsed)
         return;
 
@@ -440,11 +458,12 @@ void SessionPanel::setCollapsed(bool collapsed)
     if (collapsed && width() >= MinimumExpandedWidth)
         _expandedWidth = width();
 
+    // 更新最小宽度会同步触发 resizeEvent，先记下折叠前的目标宽度。
+    const int targetWidth = collapsed ? CollapsedWidth : _expandedWidth;
     _collapsed = collapsed;
     updateCollapsedUi();
     emit collapsedChanged(_collapsed);
-    emit panelWidthChangeRequested(
-        _collapsed ? CollapsedWidth : _expandedWidth);
+    emit panelWidthChangeRequested(targetWidth);
 }
 
 void SessionPanel::setExpandedWidth(int width)
