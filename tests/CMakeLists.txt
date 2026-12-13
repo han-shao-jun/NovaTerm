@@ -435,6 +435,33 @@ add_subdirectory(resources)
         LABELS "unit;renderer"
         TIMEOUT 60
     )
+    # 标签切换需要原生窗口和帧缓冲；单独注册，常规 CTest 也会执行。
+    set(_tab_switch_launcher)
+    set(_tab_switch_platform)
+    if(WIN32)
+        set(_tab_switch_platform -platform windows)
+    elseif(APPLE)
+        set(_tab_switch_platform -platform cocoa)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # 在测试启动时检查显示服务，兼容构建后通过 xvfb-run 运行 CTest。
+        set(_tab_switch_launcher sh -c [=[
+            test -n "$DISPLAY$WAYLAND_DISPLAY" || exit 77
+            if test "$QT_QPA_PLATFORM" = offscreen || test "$QT_QPA_PLATFORM" = minimal
+            then
+                unset QT_QPA_PLATFORM
+            fi
+            exec "$@"
+        ]=] sh)
+    endif()
+    add_test(NAME novaterm_renderer_tab_switch
+        COMMAND ${_tab_switch_launcher} $<TARGET_FILE:novaterm_renderer_tests>
+                ${_tab_switch_platform} alternateScreenSurvivesTabSwitch)
+    set_tests_properties(novaterm_renderer_tab_switch PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "integration;renderer"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 60
+    )
     add_dependencies(check novaterm_renderer_tests)
 
     add_executable(novaterm_renderer_p5_tests

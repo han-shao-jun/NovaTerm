@@ -1,3 +1,5 @@
+#include <QTabWidget>
+#include <QTabBar>
 #include "renderer/RenderCommandBuffer.h"
 #include "renderer/RenderScheduler.h"
 #include "renderer/TerminalRenderer.h"
@@ -350,6 +352,7 @@ private slots:
     void staticAlternateScreenRetriesPinnedAtlas();
     void alternateSparseFrameAndBlockCursor();
     void viewportResizeKeepsLatestRequest();
+    void alternateScreenSurvivesTabSwitch();
     void atlasEvictionWaitsForColdHistory();
     void benchmarkJumpTargetsAlwaysChangeViewport();
 };
@@ -552,6 +555,38 @@ void RendererP3Tests::alternateSparseFrameAndBlockCursor()
     }
     QVERIFY(cursorPixels > 0);
     QVERIFY(inkPixels > 0);
+}
+
+void RendererP3Tests::alternateScreenSurvivesTabSwitch()
+{
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        QSKIP("需要真实窗口平台比较切换前后的帧");
+    TerminalCore core(80, 24), otherCore(80, 24);
+    QTabWidget tabs;
+    TerminalRenderer renderer(&core), other(&otherCore);
+    tabs.addTab(&renderer, "Codex");
+    tabs.addTab(&other, "Shell");
+    tabs.resize(850, 520);
+    tabs.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&tabs));
+    const QByteArray layout("\x1b[2J\x1b[3;5Hworking\x1b[15;2Hprompt\x1b[21;4Hshortcuts");
+    core.writeInput("\x1b[?1049h\x1b[?25l" + layout);
+    QVERIFY(core.waitForIdle());
+    QTRY_VERIFY(TerminalRendererTestAccess::glyphCommandsReady(renderer));
+    QTRY_COMPARE(renderer.renderStatistics().lastRenderedRevision, core.modelRevision());
+    const auto expected = renderer.grabFramebuffer();
+    QVERIFY(!expected.isNull());
+    QTest::mouseClick(tabs.tabBar(), Qt::LeftButton, {}, tabs.tabBar()->tabRect(1).center());
+    QCOMPARE(tabs.currentIndex(), 1);
+    core.writeInput("\x1b[4;2Hobsolete\x1b[20;7Hstale");
+    QVERIFY(core.waitForIdle());
+    core.writeInput("\x1b[4;1H\x1b[2K\x1b[20;1H\x1b[2K");
+    QVERIFY(core.waitForIdle());
+    QCoreApplication::processEvents();
+    QTest::mouseClick(tabs.tabBar(), Qt::LeftButton, {}, tabs.tabBar()->tabRect(0).center());
+    QCOMPARE(tabs.currentIndex(), 0);
+    QTRY_COMPARE(renderer.renderStatistics().lastRenderedRevision, core.modelRevision());
+    QTRY_COMPARE(renderer.grabFramebuffer(), expected);
 }
 
 void RendererP3Tests::viewportResizeKeepsLatestRequest()
