@@ -320,7 +320,8 @@ void appendTerminalCoreTools(QJsonArray& result, const CatalogSchemas& s)
 {
     QJsonObject read = s.identity;
     read.insert("source", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"observation", "log"}}});
-    read.insert("start", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"tail", "oldest"}}});
+    read.insert("start", QJsonObject{{"type", "string"}, {"enum", QJsonArray{"tail", "oldest"}},
+        {"description", "oldest reads retained log entries. tail returns a bookmark only; pass nextToken as sinceToken for later output."}});
     read.insert("sinceToken", stringSchema());
     read.insert("includeViewport", QJsonObject{{"type", "boolean"}, {"default", true}});
     read.insert("maxBytes", integerSchema(1, int(Budget::MaxTextBytes), 65536));
@@ -337,7 +338,9 @@ void appendTerminalCoreTools(QJsonArray& result, const CatalogSchemas& s)
     interaction.insert("waitFor", s.waitFor);
     interaction.insert("responseMode", QJsonObject{{"type", "string"},
         {"enum", QJsonArray{"compact", "full"}}, {"default", "compact"}});
-    interaction.insert("replyToExecutionId", stringSchema(64));
+    auto reply = stringSchema(64);
+    reply.insert("description", "For replies to an active command use the latest command.executionId. Stop if it changes. Omit relaxedAdmission.");
+    interaction.insert("replyToExecutionId", reply);
     interaction.insert("requireVerifiedReady", QJsonObject{{"type", "boolean"}});
     interaction.insert("relaxedAdmission", s.relaxedAdmission);
     interaction.insert("actions", s.interactionActions);
@@ -507,16 +510,18 @@ void appendTerminalCoreTools(QJsonArray& result, const CatalogSchemas& s)
     };
 
     addCapabilityTool("session.list",
-        "Call first. Returns each tab's sessionId, epoch, targetLabel and connection status; every other terminal tool needs these exact values, never invented or reused from another tab. Disconnected tabs only support read_context with source=log. List again after reconnect or STALE_SESSION_EPOCH.",
+        "List connected and disconnected tabs. Use the selected tab's sessionId, epoch and targetLabel. Check permissions and availability; never infer the active tab.",
         schema({{"limit", integerSchema(1, 200, 50)}, {"cursor", stringSchema()}}, {}));
     addCapabilityTool("terminal.context.read",
-        "Read the screen (default) or scrollback log of a listed session. Call before any input and again after input instead of assuming the result. Disconnected tabs support only source=log. For source=log pass exactly one of start (tail/oldest) or sinceToken, and omit includeViewport, expandToken, waitFor and waitMs.",
+        "Read screen (default) or scrollback. For logs use start or sinceToken, never both. Omit includeViewport, expandToken, waitFor and waitMs. Bookmark before input for later log reads: "
+        R"({"source":"log","start":"tail"})",
         schema(read, s.requiredIdentity));
     addCapabilityTool("terminal.context.search",
         "Search literal text inside a captureId returned by read_context; it does not read new output. Use wait_text for future output and search_history for saved recordings.",
         schema(search, {"sessionId", "epoch", "captureId", "query"}));
     addCapabilityTool("terminal.interact",
-        "Send keys or text to a session you just observed with read_context. For a shell command, the prompt must be idle; use a command action only when canSubmitCommand=true, otherwise text followed by line_ending. Use a new operationId per new input. For commands that run longer than a few seconds use start_task. Then read_context or wait_text to see the result; submission is not success.",
+        "Send keys, text or a short command. Check results via read_context or wait_text. For long work use start_task. Example reply to an active menu awaiting a Down key: "
+        R"({"replyToExecutionId":"<command.executionId>","actions":[{"type":"key","key":"Down"}]})",
         schema(interaction, {"sessionId", "epoch", "operationId", "actions"}), true, true);
     // 顶层 oneOf/allOf/anyOf 会被 Anthropic API 拒绝；mode 与 command 的组合约束由 validate() 执行。
     addCapabilityTool("terminal.elevation.request",
@@ -611,7 +616,8 @@ void appendClearAndTaskTools(QJsonArray& result, const CatalogSchemas& s)
     waitText.insert("waitMs", waitDuration);
     waitText.insert("scanBytes", integerSchema(1, 1048576, 262144));
     s.appendWorkflowTool(result, "novaterm_wait_text",
-        "Observe literal text without sending input. Use a positive waitMs to wait; follow the source-specific cursor rules. A match does not prove command success.",
+        "Wait for literal output without input. A match does not prove success. Scan the current screen and wait up to 5 seconds: "
+        R"({"source":"screen","start":"current","texts":["Ready"],"waitMs":5000})",
         schema(waitText, {"sessionId", "epoch", "source", "texts"}), false, waitData);
 
     auto startTask = s.identity;
@@ -621,7 +627,8 @@ void appendClearAndTaskTools(QJsonArray& result, const CatalogSchemas& s)
     startTask.insert("relaxedAdmission", s.relaxedAdmission);
     startTask.insert("timeoutMs", integerSchema(1, 3600000, 600000));
     s.appendWorkflowTool(result, "novaterm_start_task",
-        "Start a long-running command once in an observed idle session, then poll query_task with the returned taskId. Do not call again for the same work while its status is unknown; query instead. Release actions are not allowed.",
+        "Start once in an observed idle shell. No release actions. Save taskId and operationId. Example with relaxed permission and canSubmitCommand=true: "
+        R"({"relaxedAdmission":true,"actions":[{"type":"command","command":"sleep 5"}]})",
         schema(startTask, {"sessionId", "epoch", "operationId", "actions"}), true, taskData);
 
     auto queryTask = s.identity;
@@ -632,7 +639,9 @@ void appendClearAndTaskTools(QJsonArray& result, const CatalogSchemas& s)
     queryTask.insert("sinceToken", stringSchema(1024));
     // taskId 与 operationId 二选一由 validate() 执行，不用顶层 oneOf（Anthropic API 不接受）。
     s.appendWorkflowTool(result, "novaterm_query_task",
-        "Read status and output of a task started by start_task in this conversation. Pass exactly one of taskId (preferred) or the original start operationId; never guess either. Continue output with sinceToken. completed with exitCode is the result; unknown status does not justify rerunning.",
+        "Poll accepted/running/stop_requested after suggestedQueryMs. If taskId is lost use the original start operationId. "
+        "For output, use baseline.nextToken as sinceToken first, then output.nextToken. completed with null exitCode does not prove success. First output read: "
+        R"({"taskId":"<taskId>","sinceToken":"<baseline.nextToken>"})",
         schema(queryTask, s.requiredIdentity), false, taskData);
 
     auto stopTask = s.identity;
@@ -688,7 +697,7 @@ void appendFileTransferTools(QJsonArray& result, const CatalogSchemas& s)
     uploadProperties.insert("confirmed", s.boolean);
     uploadInput.insert("properties", uploadProperties);
     s.appendWorkflowTool(result, "novaterm_upload_file",
-        "Upload a file from the NovaTerm host to a connected SSH session (not serial). Both paths are absolute and include the filename. On confirmation_required, show the details to the user and repeat the call with confirmationToken only after they accept; never auto-confirm. Then query_transfer with the transferId. overwrite defaults to false.",
+        "Upload NovaTerm host -> SSH. On confirmation_required add confirmationToken and confirmed=true only after consent; never auto-confirm. overwrite defaults to false. Poll query_transfer.",
         uploadInput, true, withConfirmation(transferData));
 
     auto sharedTransferData = transferData;
@@ -724,7 +733,7 @@ void appendFileTransferTools(QJsonArray& result, const CatalogSchemas& s)
         {"errorCode", s.nullableText}
     });
     s.appendWorkflowTool(result, "novaterm_upload_serial_file",
-        "Send a local file to a serial (UART) session using ZMODEM; not for SSH. The user prepares the receiver; never auto-start rz. On confirmation_required, show the details and repeat with confirmationToken only after the user accepts; never auto-confirm. Then query_serial_transfer. Destination and overwrite are receiver-controlled.",
+        "Send via UART ZMODEM. Never auto-start rz. Receiver controls destination and overwrite. On confirmation_required add confirmationToken and confirmed=true only after consent; never auto-confirm. Poll query_serial_transfer.",
         serialUploadInput, true, withConfirmation(serialData));
     s.appendWorkflowTool(result, "novaterm_query_serial_transfer",
         "Check a UART transfer using the transferId upload_serial_file returned. protocolCompleted and fileConfirmed are separate facts; skipped is not delivery, and remote publication remains unknown.",
@@ -733,7 +742,7 @@ void appendFileTransferTools(QJsonArray& result, const CatalogSchemas& s)
         "Cancel the original UART transfer by transferId, then query_serial_transfer until terminal. Cancellation cannot delete or roll back the receiver's file.",
         transferInput, true, serialData);
     s.appendWorkflowTool(result, "novaterm_download_file",
-        "Download a file from a connected SSH session (not serial) to an absolute localPath on the NovaTerm host, then query_transfer. Existing local files require explicit overwrite=true; publication describes the local destination.",
+        "Download SSH -> NovaTerm host. Existing files need overwrite=true. Poll query_transfer for local publication.",
         fileTransferInput, true, sharedTransferData);
 }
 

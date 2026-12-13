@@ -38,6 +38,20 @@ inline QJsonValue withoutToolDescriptions(const QJsonValue& value)
     if (!value.isObject()) return value;
     auto tool = withoutRetiredExecutionDetails(value).toObject();
     tool.remove("description");
+    // 仅这两个参数新增说明，实际指引由 approvalPresentationCatalog 单独验证。
+    const auto name = tool.value("name").toString();
+    if (name == "novaterm_read_context" || name == "novaterm_interact_terminal") {
+        const auto key = name == "novaterm_read_context" ? "start" : "replyToExecutionId";
+        auto input = tool.value("inputSchema").toObject();
+        auto fields = input.value("properties").toObject();
+        if (fields.contains(key)) {
+            auto field = fields.value(key).toObject();
+            field.remove("description");
+            fields.insert(key, field);
+            input.insert("properties", fields);
+            tool.insert("inputSchema", input);
+        }
+    }
     return tool;
 }
 

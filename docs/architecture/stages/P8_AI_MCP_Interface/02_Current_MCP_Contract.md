@@ -55,7 +55,7 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - `novaterm_list_sessions` 列出获准读取的在线会话及保留终端缓存的断开会话。MCP 不打开、查询或关闭保存连接；本机手动保存会话界面继续保留。
 - 每个新就绪连接默认授予读取、文件传输、完整输入、托管提权和清空五项权限。同一绑定内手动撤权不会被状态刷新恢复，重连建立新绑定后重新应用默认选择；旧窗口仍按身份、连接代际和行版本拒绝。文件传输是独立执行类权限：不要求读取或完整输入，可只授权传输而不共享终端内容；读取撤销不级联撤销传输，传输撤销立即拒绝新请求并停止活动传输。
 - 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
-- `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 接受单个新 `command` 动作，或一个非空 `text` 后紧跟一个 `line_ending`。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
+- `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 接受单个新 `command` 动作，或一个非空 `text` 后紧跟一个 `line_ending`。共享指引要求 Agent 在目标会话已开启宽松权限时，对上述单条新命令显式传入 `relaxedAdmission=true`，终端应答和其他输入省略该字段。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
 - 宽松准入下两种形式的服务端校验不同，此为有意设计，使串口等没有提示符匹配的会话也能使用宽松权限：
   - `command` 仍要求提示符就绪（`canSubmitCommand=true`），否则返回 `CONTEXT_NOT_READY`。
   - `text`+`line_ending` 不校验提示符就绪；仅当 Shell 集成已检测到有命令在运行时以 `COMMAND_CONTEXT_CHANGED` 拒绝。串口和未集成的 Shell 无法检测运行中的命令，“新命令”只能由调用方先观察终端确认；若终端停在 `[y/N]`、`rm -i` 或密码等交互提示，这行文本会直接送入该程序。
@@ -174,7 +174,7 @@ RPC交付失败也不回滚。待受理预留不被TTL误清理，序号避免�
 
 索引每客户端32/全局128；活动记录不提前驱逐，终态保留十分钟，满则BUSY。执行期限到达使用原Controller释放/unknown收口，不发Ctrl+C、不声称远端已停。独立任务关联key不使用短RPC key；查询不触摸输入租约，活动任务自身按既有Controller续期边界维持控制，人工输入仍立即优先。
 
-状态 accepted/running/stop_requested/completed/unknown/failed；分别返回accepted/completed、submissionStatus、inputMayHaveBeenSent、executionId、evidenceKind、exitCode、terminationConfirmed、reason、baseline及建议查询间隔。baseline为提交前B1尾书签；query可带sinceToken返回有界output页或outputError，缺口/清空不擦除任务事实。
+状态 accepted/running/stop_requested/completed/unknown/failed；分别返回accepted/completed、submissionStatus、inputMayHaveBeenSent、executionId、evidenceKind、exitCode、terminationConfirmed、reason、baseline及建议查询间隔。`baseline` 为提交前 B1 尾书签。查询可带 `sinceToken` 返回有界 `output` 页或 `outputError`，首读用 `baseline.nextToken`，续读用 `output.nextToken`。缺口或清空不擦除任务事实。
 
 SSH只有现有集成完成/提示符等实际证据才能标记completed，退出码仅在可取得时存在；提示符不等于功能测试成功。UART原始任务静默继续running，期限到达unknown，exitCode=null、terminationConfirmed=false。list_sessions的availability.terminalTasks分别声明可启动/可观察、证据类型、可停止、是否可验证退出码和不可用原因。
 
@@ -363,7 +363,7 @@ Observe the target for context, then omit inputToken for direct admission after 
 | inputToken | string | 否 | minLength=1,maxLength=4096；省略直接准入，显式值严格校验 |
 | operationId | string | 是 | maxLength=36 |
 | relaxedAdmission | boolean | 否 | true 要求当前连接已授予宽松权限，接受单个 command 或一个非空 text 加 line_ending |
-| replyToExecutionId | string | 否 | maxLength=64 |
+| replyToExecutionId | string | 否 | maxLength=64；活动命令应答须匹配最新观察的 command.executionId，执行 ID 变化后停止应答 |
 | requireVerifiedReady | boolean | 否 | — |
 | responseMode | string | 否 | enum=compact/full；default="compact" |
 | sessionId | string | 是 | maxLength=36 |
@@ -525,7 +525,7 @@ HTTP input公式对应当前实现49.1875MiB，不将原档案旧IPC握手/执�
 数字前缀保证当前Codex按参数名排序的前三项是操作、目标和内容。参数名必须是ASCII：Anthropic API要求属性名匹配 `^[a-zA-Z0-9_.-]{1,64}$`，旧中文名 `1_操作/2_目标/3_内容` 会让Claude客户端丢弃工具，已改名且不再接受；中文只出现在值与title中。旧可选 `_action/_detail/_target` 不再接受。
 全部inputSchema顶层不使用oneOf/anyOf/allOf/not（Anthropic API拒绝）；query_task的taskId/operationId二选一、request_elevation的mode/command组合由服务端validate执行。
 缺项在业务准入之前拒绝，并提示重新加载工具目录；旧客户端首次原始参数审批仍由Codex掌控，不能由服务端阻止。
-目标/内容仍属调用方摘要，不是已验证的授权声明，不进入执行DTO或幂等指纹。session列表保留targetLabel供填写实际IP/串口号。
+目标/内容仍属调用方摘要，不是已验证的授权声明，不进入执行DTO或幂等指纹。会话操作（包括中断任务和取消文件传输）填写实际 `targetLabel`，列表填写查询范围，录制填写已知名称或 ID，任务和传输查询也可填写对应 ID。
 详见[MCP使用说明](../../../MCP_Usage.md#codex-工具确认提示必填中文字段)及[工程记录](records/Required_Approval_Presentation_2026-11-04.md)。
 
 ### 默认直接输入准入（2026-11-04）

@@ -7,6 +7,7 @@ class ObservationStateTests final : public QObject {
     Q_OBJECT
 private slots:
     void inputReplayAndGenerations();
+    void readinessFailureDoesNotSuggestBlindResubmission();
     void releaseRequiresCurrentOwner();
     void queuedAdmissionChecksCurrentClockAndBinding_data();
     void queuedAdmissionChecksCurrentClockAndBinding();
@@ -24,6 +25,35 @@ private slots:
     void globalHistoryCannotEvictLiveIdentities();
     void lateAcceptanceCannotReplaceNewerOperationFacts();
 };
+void ObservationStateTests::readinessFailureDoesNotSuggestBlindResubmission()
+{
+    ObservationState state{[] { return qint64(100); }};
+    TerminalControlFacts facts;
+    facts.session = {SessionId{"s"}, Epoch{"e"}};
+    const ClientId client{"c"};
+    InteractTerminalRequest request;
+    request.session = facts.session.session;
+    request.epoch = facts.session.epoch;
+    request.operation = OperationId{"command"};
+    request.actions = {TerminalAction::makeCommand("pwd")};
+    for (bool strict : {false, true}) {
+        facts.readyForCommand = strict;
+        facts.integrated = false;
+        request.requireVerifiedReady = strict;
+        const auto result = state.prepareInput(client, request, state.inputClaims(client, facts), facts);
+        const auto* error = errorIfAny(result);
+        QVERIFY(error);
+        QCOMPARE(error->code, ErrorCode::ContextNotReady);
+        QVERIFY(error->message.contains("read_context"));
+        if (strict) {
+            QVERIFY(error->message.contains("requireVerifiedReady"));
+            QVERIFY(!error->message.contains("line_ending"));
+        } else {
+            QVERIFY(error->message.contains("idle shell"));
+            QVERIFY(error->message.contains("canInteract=true"));
+        }
+    }
+}
 void ObservationStateTests::queuedAdmissionChecksCurrentClockAndBinding_data()
 {
     QTest::addColumn<int>("change"); QTest::addColumn<int>("delay");

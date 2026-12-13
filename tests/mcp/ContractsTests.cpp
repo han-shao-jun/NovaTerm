@@ -165,6 +165,40 @@ private slots:
         }
         QVERIFY(agentInstructions().toUtf8().size() <= 2560);
     }
+    void agentExamplesDecodeWithSessionContext()
+    {
+        for (const auto* tool : {"novaterm_read_context", "novaterm_interact_terminal",
+                                 "novaterm_wait_text", "novaterm_start_task", "novaterm_query_task"}) {
+            const QString name = QString::fromLatin1(tool);
+            const auto description = toolByName(name).value("description").toString();
+            const auto start = description.indexOf('{');
+            QVERIFY2(start >= 0, tool);
+            const auto example = QJsonDocument::fromJson(description.mid(start).toUtf8());
+            QVERIFY2(example.isObject(), tool);
+            auto args = example.object();
+            // 示例只展示场景特有字段，会话身份和新操作 ID 由调用方补齐。
+            const auto session = identity();
+            for (auto it = session.begin(); it != session.end(); ++it)
+                args.insert(it.key(), it.value());
+            if (name == "novaterm_start_task" || name == "novaterm_interact_terminal")
+                args.insert("operationId", OperationUuid);
+            if (name == "novaterm_start_task")
+                QVERIFY(args.value("relaxedAdmission").toBool());
+            if (name == "novaterm_interact_terminal") {
+                QCOMPARE(args.value("replyToExecutionId").toString(), QString("<command.executionId>"));
+                args.insert("replyToExecutionId", "execution-1");
+                QVERIFY(!args.contains("relaxedAdmission"));
+            }
+            if (name == "novaterm_query_task") {
+                QCOMPARE(args.value("taskId").toString(), QString("<taskId>"));
+                QCOMPARE(args.value("sinceToken").toString(), QString("<baseline.nextToken>"));
+                QVERIFY(description.contains("output.nextToken"));
+                args.insert("taskId", "task-1");
+                args.insert("sinceToken", "log-cursor");
+            }
+            QVERIFY2(!isError(decodeBusinessCall(name, args)), tool);
+        }
+    }
     void exclusiveArgumentsStillRejectedWithoutSchemaOneOf()
     {
         auto query = identity();
@@ -228,6 +262,19 @@ private slots:
                 QVERIFY(required.contains(field));
                 QVERIFY(!properties.value(field).toObject().value("description").toString().isEmpty());
             }
+            const auto name = tool.value("name").toString();
+            const auto target = properties.value("2_target").toObject().value("description").toString();
+            if (name.startsWith("novaterm_list_") || name.endsWith("_history"))
+                QVERIFY(!target.contains("targetLabel"));
+            if (name == "novaterm_stop_task" || name == "novaterm_cancel_transfer"
+                || name == "novaterm_cancel_serial_transfer") {
+                QVERIFY2(target.contains("targetLabel"), qPrintable(name));
+                QVERIFY2(!target.contains("taskId") && !target.contains("transferId"), qPrintable(name));
+            }
+            if (name == "novaterm_interact_terminal")
+                QVERIFY(properties.value("replyToExecutionId").toObject().value("description").toString().contains("command.executionId"));
+            if (name == "novaterm_read_context")
+                QVERIFY(properties.value("start").toObject().value("description").toString().contains("bookmark"));
             QCOMPARE(properties.keys().first(), QString("1_action"));
         }
     }
@@ -571,6 +618,8 @@ private slots:
         }
         const auto instructions = agentInstructions();
         QVERIFY(instructions.contains("operationId"));
+        QVERIFY(instructions.contains("confirmationToken"));
+        QVERIFY(instructions.contains("confirmed=true"));
         QVERIFY(instructions.contains("ZSKIP"));
         QVERIFY(instructions.contains("Prepare the receiver separately"));
         QVERIFY(instructions.contains("input control automatically"));

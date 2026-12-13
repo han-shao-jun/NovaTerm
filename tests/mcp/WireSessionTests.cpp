@@ -256,6 +256,8 @@ private slots:
         const auto b = QJsonDocument::fromJson(modernPackets.last()[1].toByteArray()).object()
             .value("result").toObject().value("instructions").toString();
         QCOMPARE(a, agentInstructions()); QCOMPARE(b, a);
+        QVERIFY(a.contains("permissions.relaxedPermissions=true"));
+        QVERIFY(a.contains("MUST set relaxedAdmission=true"));
         QVERIFY(a.contains("no per-command confirmation"));
         QVERIFY(a.contains("UART idle completion is unverified"));
         QVERIFY(a.contains("source=log")); QVERIFY(a.contains("Never rerun uncertain"));
