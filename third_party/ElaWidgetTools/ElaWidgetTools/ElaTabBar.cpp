@@ -91,6 +91,23 @@ bool ElaTabBar::isVertical() const
     return pos == ElaTabBarType::West || pos == ElaTabBarType::East;
 }
 
+void ElaTabBar::setContentWidthLimits(int minimumWidth, int textPadding)
+{
+    _minimumTabWidth = qMax(0, minimumWidth);
+    _tabTextPadding = qMax(0, textPadding);
+}
+
+QSize ElaTabBar::tabSizeHint(int index) const
+{
+    if (_tabTextPadding < 0 || isVertical())
+        return QTabBar::tabSizeHint(index);
+
+    QSize hint = getTabSize();
+    const int wanted = fontMetrics().horizontalAdvance(tabText(index)) + _tabTextPadding;
+    hint.setWidth(qMin(hint.width(), qMax(_minimumTabWidth, wanted)));
+    return hint;
+}
+
 QSize ElaTabBar::sizeHint() const
 {
     QSize oldSize = QTabBar::sizeHint();
@@ -187,7 +204,8 @@ void ElaTabBar::mouseMoveEvent(QMouseEvent* event)
                         d->_mimeData = new QMimeData();
                         d->_mimeData->setProperty("DragType", "ElaTabBarDrag");
                         d->_mimeData->setProperty("ElaTabBarObject", QVariant::fromValue(this));
-                        d->_mimeData->setProperty("TabSize", d->_style->getTabSize());
+                        d->_mimeData->setProperty("TabSize", _tabTextPadding < 0
+                            ? d->_style->getTabSize() : tabRect(currentIndex()).size());
                         Q_EMIT tabDragCreate(d->_mimeData);
                         d->_mimeData = nullptr;
                     }
@@ -237,7 +255,7 @@ void ElaTabBar::dragEnterEvent(QDragEnterEvent* event)
         else
         {
             sendDragMouseEvent(this, QEvent::MouseButtonPress,
-                               QPoint(tabRect(currentIndex()).x() + d->_style->getTabSize().width() / 2, 0));
+                               QPoint(tabRect(currentIndex()).center().x(), 0));
             sendDragMouseEvent(this, QEvent::MouseMove, QPoint(dragPosition.x(), 0));
         }
     }
@@ -309,7 +327,7 @@ void ElaTabBar::paintEvent(QPaintEvent* event)
     Q_D(ElaTabBar);
     QSize tabSize = d->_style->getTabSize();
     int tabCount = d->_tabBarPrivate->tabList.size();
-    if (tabCount > 0) {
+    if (tabCount > 0 && _tabTextPadding < 0) {
         if (isVertical())
         {
             // 垂直模式：交给 Qt 原生布局，不手动修正 rect

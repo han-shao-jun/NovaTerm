@@ -24,10 +24,14 @@ class ELA_EXPORT ElaTabBar : public QTabBar
     Q_PRIVATE_CREATE(int, IndicatorHeight)
     Q_PROPERTY_CREATE(int, IndicatorAnimationHeight)
     Q_PROPERTY_CREATE(bool, IsIndicatorAnimationFinished)
+    int _tabTextPadding{-1};
+    int _minimumTabWidth{0};
     int _previousIndex{-1};
     QRect _previousTabRect;
 
 public:
+    // 添加标签前启用水平内容限宽，TabSize 的宽度作为上限，默认仍为固定宽度。
+    void setContentWidthLimits(int minimumWidth, int textPadding);
     void doIndicatorAnimation(int previousIndex, int currentIndex);
     bool isVertical() const;
     explicit ElaTabBar(QWidget* parent = nullptr);
@@ -39,7 +43,8 @@ Q_SIGNALS:
     Q_SIGNAL void tabDragDrop(QMimeData* mimeData);
 
 protected:
-    QSize sizeHint() const;
+    QSize sizeHint() const override;
+    QSize tabSizeHint(int index) const override;
     virtual void mouseMoveEvent(QMouseEvent* event) override;
     virtual void dragEnterEvent(QDragEnterEvent* event) override;
     virtual void dragMoveEvent(QDragMoveEvent* event) override;
