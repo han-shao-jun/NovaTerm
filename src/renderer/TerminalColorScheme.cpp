@@ -7,6 +7,11 @@
  */
 #include "TerminalColorScheme.h"
 
+#include <QtGlobal>
+
+#include <algorithm>
+#include <cmath>
+
 TerminalColorScheme TerminalColorScheme::windowsTerminalCampbell()
 {
     TerminalColorScheme s;
@@ -35,6 +40,62 @@ TerminalColorScheme TerminalColorScheme::windowsTerminalCampbell()
     s.palette[15] = QColor(242, 242, 242); // #F2F2F2
 
     return s;
+}
+
+namespace {
+
+/** @brief sRGB 通道值（0–255）线性化为 0.0–1.0。 */
+qreal linearizeChannel(int channel)
+{
+    const qreal value = channel / 255.0;
+    return value <= 0.04045 ? value / 12.92
+                            : std::pow((value + 0.055) / 1.055, 2.4);
+}
+
+} // namespace
+
+qreal TerminalColorScheme::relativeLuminance(const QColor& color)
+{
+    return 0.2126 * linearizeChannel(color.red())
+        + 0.7152 * linearizeChannel(color.green())
+        + 0.0722 * linearizeChannel(color.blue());
+}
+
+qreal TerminalColorScheme::contrastRatio(const QColor& a, const QColor& b)
+{
+    const qreal la = relativeLuminance(a);
+    const qreal lb = relativeLuminance(b);
+    const qreal lighter = std::max(la, lb);
+    const qreal darker = std::min(la, lb);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+QColor TerminalColorScheme::blendOver(const QColor& selection,
+                                      const QColor& base)
+{
+    if (!selection.isValid() || !base.isValid())
+        return selection;
+    const qreal alpha = selection.alphaF();
+    if (alpha <= 0.0)
+        return base;
+    if (alpha >= 1.0)
+        return selection;
+    const auto mix = [alpha](int foreground, int background) {
+        return qRound(foreground * alpha + background * (1.0 - alpha));
+    };
+    return QColor(mix(selection.red(), base.red()),
+                  mix(selection.green(), base.green()),
+                  mix(selection.blue(), base.blue()));
+}
+
+QColor TerminalColorScheme::selectionInkFor(const QColor& selection,
+                                            const QColor& cellBase)
+{
+    const QColor block = blendOver(selection, cellBase);
+    const QColor black(Qt::black);
+    const QColor white(Qt::white);
+    return contrastRatio(block, black) >= contrastRatio(block, white)
+        ? black : white;
 }
 
 TerminalColorScheme TerminalColorScheme::darkPastels()

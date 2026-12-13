@@ -56,6 +56,27 @@ public:
         renderer.appendCursorCommand(commands, cursor, 2, 3);
         return commands;
     }
+    static QVector<NovaTerm::RenderCommand> selectionInk(TerminalRenderer& renderer, bool search = false) {
+        setCellMetrics(renderer, 10, 20);
+        renderer._commandBuffer.resize(1, 3);
+        renderer._scheme.selectionColor = QColor(128, 128, 128, 64);
+        renderer._selStart = {0, 1};
+        renderer._selEnd = {0, 0};
+        auto& row = renderer._commandBuffer.mutableRow(0);
+        for (int col = 0; col < 3; ++col) {
+            const QRectF rect(10 * col, 0, 10, 20);
+            row.backgrounds.push_back({NovaTerm::RenderCommandType::BackgroundRect,
+                rect, {}, col == 0 ? Qt::black : Qt::white, -1, 0, col});
+            row.contents.push_back({NovaTerm::RenderCommandType::GlyphInstance,
+                rect, {}, Qt::red, 0, 1, col});
+        }
+        QVector<NovaTerm::RenderCommand> commands;
+        if (search)
+            commands.push_back({NovaTerm::RenderCommandType::SearchOverlay,
+                QRectF(0, 0, 10, 20), {}, QColor(255, 140, 0, 170)});
+        renderer.appendSelectionInkCommands(commands, 1, 3);
+        return commands;
+    }
     static void attach(TerminalRenderer& renderer, QRhi* rhi) {
         renderer._rhi = rhi;
         renderer._bufferBudget = NovaTerm::BufferBudget(16384, 1024);
@@ -63,6 +84,11 @@ public:
     static std::optional<bool> ensure(TerminalRenderer& renderer, int rows, int columns) {
         renderer._commandBuffer.resize(rows, columns);
         return renderer.ensureVertexBuffer(rows, columns);
+    }
+    static std::optional<bool> growOverlay(TerminalRenderer& renderer) {
+        QVector<NovaTerm::RenderCommand> overlays(5);
+        renderer._commandBuffer.swapOverlays(overlays);
+        return renderer.ensureVertexBuffer(2, 10);
     }
     static int stride(const TerminalRenderer& renderer) { return renderer._backgroundRowStrideVertices; }
     static QRhiBuffer* buffer(const TerminalRenderer& renderer) { return renderer._vertexBuffer.get(); }
@@ -180,6 +206,17 @@ class RendererP3Tests : public QObject
     Q_OBJECT
 
 private slots:
+    void selectionUsesPerCellBackground() {
+        TerminalCore core(3, 1);
+        TerminalRenderer renderer(&core);
+        const auto ink = TerminalRendererTestAccess::selectionInk(renderer);
+        QCOMPARE(ink.size(), 2);
+        QCOMPARE(ink[0].color, QColor(Qt::white));
+        QCOMPARE(ink[1].color, QColor(Qt::black));
+        const auto matched = TerminalRendererTestAccess::selectionInk(renderer, true);
+        QCOMPARE(matched.size(), 3);
+        QCOMPARE(matched[1].color, QColor(Qt::black));
+    }
     void blockCursorClipsOverhangingInk() {
         TerminalCore core(3, 2);
         TerminalRenderer renderer(&core);
@@ -240,6 +277,9 @@ private slots:
         QVERIFY(TerminalRendererTestAccess::ensure(renderer, 2, 10).has_value());
         auto* buffer = TerminalRendererTestAccess::buffer(renderer);
         QVERIFY(buffer);
+        const auto changed = TerminalRendererTestAccess::growOverlay(renderer);
+        QCOMPARE(TerminalRendererTestAccess::buffer(renderer), buffer);
+        QVERIFY(changed && !*changed);
         const int stride = TerminalRendererTestAccess::stride(renderer);
         QVERIFY(!TerminalRendererTestAccess::ensure(renderer, 20, 40).has_value());
         QCOMPARE(TerminalRendererTestAccess::stride(renderer), stride);
@@ -2856,16 +2896,38 @@ void RendererP3Tests::colorSchemesParseWindowsTerminalFormat()
     QVERIFY(netcatty);
     QCOMPARE(netcatty->background, QColor("#0d1117"));
     QCOMPARE(netcatty->palette[5], QColor("#bc8cff"));
-    QCOMPARE(netcatty->selectionColor, QColor(0x26, 0x4f, 0x78, 64));
+    QCOMPARE(netcatty->selectionColor, QColor(0x26, 0x4f, 0x78, 0xa0));
     QJsonObject existing{{QStringLiteral("schemes"), QJsonArray{TerminalSchemeStore::toJson(*netcatty)}}};
     auto savedSchemes = existing.value(QStringLiteral("schemes")).toArray();
     auto savedScheme = savedSchemes.at(0).toObject();
+    savedScheme[QStringLiteral("name")] = QStringLiteral(" Netcatty: GitHub Dark ");
+    savedScheme[QStringLiteral("selectionBackground")] = QStringLiteral("#264f78");
     savedScheme[QStringLiteral("background")] = QStringLiteral("#123456");
     savedSchemes[0] = savedScheme;
     existing[QStringLiteral("schemes")] = savedSchemes;
+    TerminalSchemeStore::migrate(existing);
     TerminalSchemeStore::materialize(existing);
+    QCOMPARE(TerminalSchemeStore::find(existing, netcatty->name)->selectionColor,
+             netcatty->selectionColor);
+    QJsonObject customized;
+    savedScheme[QStringLiteral("selectionBackground")] = QStringLiteral("#30264f78");
+    customized[QStringLiteral("schemes")] = QJsonArray{savedScheme};
+    TerminalSchemeStore::migrate(customized);
+    QCOMPARE(TerminalSchemeStore::find(customized, netcatty->name)->selectionColor.alpha(), 48);
+    const auto migrated = existing;
+    TerminalSchemeStore::migrate(existing);
+    TerminalSchemeStore::materialize(existing);
+    QCOMPARE(existing, migrated);
     QCOMPARE(TerminalSchemeStore::find(existing, netcatty->name)->background, QColor("#123456"));
     for (const auto& scheme : TerminalSchemeStore::builtins()) {
+        const auto selected = TerminalColorScheme::blendOver(scheme.selectionColor, scheme.background);
+        QVERIFY2(TerminalColorScheme::contrastRatio(selected, scheme.background)
+                     >= TerminalColorScheme::MinimumSelectionBlockContrast, qPrintable(scheme.name));
+        for (const auto& base : {scheme.background, QColor(Qt::black), QColor(Qt::white)}) {
+            const auto block = TerminalColorScheme::blendOver(scheme.selectionColor, base);
+            const auto ink = TerminalColorScheme::selectionInkFor(scheme.selectionColor, base);
+            QVERIFY2(TerminalColorScheme::contrastRatio(block, ink) >= 4.5, qPrintable(scheme.name));
+        }
         const auto json = TerminalSchemeStore::toJson(scheme);
         QString error;
         const auto parsed = TerminalSchemeStore::fromJson(json, &error);

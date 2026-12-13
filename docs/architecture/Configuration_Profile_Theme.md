@@ -90,7 +90,9 @@ NovaTerm 的半透明叠加规则处理。默认内置方案共 26 套。
 
 颜色使用 `#RGB` 或 `#RRGGBB`。NovaTerm 用覆盖层绘制选区，因此普通 RGB
 `selectionBackground` 按 25% 不透明度叠加；为兼容旧配置，它另接受明确的
-`#AARRGGBB`。其余颜色不接受 alpha。ANSI 索引 0–15 从方案查色；其他索引色与
+`#AARRGGBB`。首次升级时，仍与旧内置默认选区色相同的条目同步新值，
+通过 `terminal.selectionColorVersion` 避免重复迁移。选中文字按各单元格背景、
+选区色和搜索高亮的混合结果选用对比度更高的黑色或白色。其余颜色不接受 alpha。ANSI 索引 0–15 从方案查色；其他索引色与
 程序显式指定的 TrueColor 不随方案改变。
 
 旧 `terminal.colors` 会迁移成命名方案，未修改的 Campbell 配置只保留内置名称。

@@ -1266,6 +1266,12 @@ void TerminalRenderer::buildFrameCommands(FramePlan& plan,
             && dirtyRows[std::size_t(screen.cursor.position.row)]) {
             plan.overlayPending = true;
         }
+        // 选区反色文字同样复用基础行的命令：选中的行一旦重建，覆盖层里的
+        // 字形位置与 UV 就过期了，必须同帧重建，否则会留下错位的残影。
+        if (!plan.overlayPending
+            && selectionTouchesDirtyRows(dirtyRows)) {
+            plan.overlayPending = true;
+        }
     }
     if (plan.overlayPending || plan.fullFramePending) {
         const NovaTerm::CursorState cursor = plan.contentPending
@@ -2767,6 +2773,8 @@ quint64 TerminalRenderer::rebuildOverlays(
         overlays.reserve(rows + 1);
     appendSelectionCommands(overlays, rows, columns);
     appendSearchCommands(overlays, rows, columns);
+    // 在搜索高亮之上重绘选中文字，光标保留自身的块体与前景色。
+    appendSelectionInkCommands(overlays, rows, columns);
     appendCursorCommand(overlays, cursor, rows, columns);
     const quint64 commandCount = quint64(overlays.size());
     _commandBuffer.swapOverlays(overlays);
@@ -2958,12 +2966,11 @@ void TerminalRenderer::appendSelectionCommands(
     NovaTerm::Position end = _selEnd;
     if (end < start)
         std::swap(start, end);
-    const QColor selectionColor = _scheme.selectionColor.isValid()
-        ? _scheme.selectionColor : QColor(84, 107, 138, 128);
-    for (int row = start.row; row <= end.row; ++row) {
+    const QColor selectionColor = effectiveSelectionColor();
+    // 全选可能跨越大量历史行，只访问当前视口。
+    const int lastRow = std::min(end.row, rows - 1 - _scrollLine);
+    for (int row = std::max(start.row, -_scrollLine); row <= lastRow; ++row) {
         const int widgetRow = row + _scrollLine;
-        if (widgetRow < 0 || widgetRow >= rows)
-            continue;
         const int firstColumn = row == start.row ? start.col : 0;
         const int lastColumn = row == end.row ? end.col : columns - 1;
         const QPointF topLeft(firstColumn * _cellWidth, widgetRow * _cellHeight);
@@ -2974,6 +2981,125 @@ void TerminalRenderer::appendSelectionCommands(
             QRectF(topLeft.x(), topLeft.y(),
                    bottomRight.x() - topLeft.x(), _cellHeight),
             selectionColor));
+    }
+}
+
+QColor TerminalRenderer::effectiveSelectionColor() const
+{
+    return _scheme.selectionColor.isValid()
+        ? _scheme.selectionColor : QColor(84, 107, 138, 128);
+}
+
+bool TerminalRenderer::selectionTouchesDirtyRows(
+    const std::vector<bool>& dirtyRows) const
+{
+    if (!hasSelection())
+        return false;
+    NovaTerm::Position start = _selStart;
+    NovaTerm::Position end = _selEnd;
+    if (end < start)
+        std::swap(start, end);
+    // 文档行号加滚动偏移得到视口行号；历史行（负行号）同理。
+    const int first = std::max(0, start.row + _scrollLine);
+    const int last = std::min(int(dirtyRows.size()) - 1, end.row + _scrollLine);
+    for (int row = first; row <= last; ++row) {
+        if (dirtyRows[std::size_t(row)])
+            return true;
+    }
+    return false;
+}
+
+void TerminalRenderer::appendSelectionInkCommands(
+    QVector<NovaTerm::RenderCommand>& commands, int rows, int columns)
+{
+    if (!hasSelection())
+        return;
+    NovaTerm::Position start = _selStart;
+    NovaTerm::Position end = _selEnd;
+    if (end < start)
+        std::swap(start, end);
+    const QColor selectionColor = effectiveSelectionColor();
+    // 搜索高亮已叠在选区上。仅索引选区内命中的格子，保留重叠命中的绘制顺序。
+    QHash<QPair<int, int>, QVector<QColor>> highlights;
+    for (const auto& command : std::as_const(commands)) {
+        if (command.type != NovaTerm::RenderCommandType::SearchOverlay)
+            continue;
+        const int y = qRound(command.rect.top() / _cellHeight);
+        const int row = y - _scrollLine;
+        if (row < start.row || row > end.row)
+            continue;
+        const int first = std::max(row == start.row ? start.col : 0,
+                                   qRound(command.rect.left() / _cellWidth));
+        const int limit = std::min(row == end.row ? end.col + 1 : columns,
+                                   qRound(command.rect.right() / _cellWidth));
+        for (int col = first; col < limit; ++col)
+            highlights[{y, col}].append(command.color);
+    }
+    // 连续同底色的字形共用亮度计算结果。
+    QColor previousBlock;
+    QColor currentInk;
+    // 全选可能跨越大量历史行，只访问当前视口。
+    const int lastRow = std::min(end.row, rows - 1 - _scrollLine);
+    for (int row = std::max(start.row, -_scrollLine); row <= lastRow; ++row) {
+        const int widgetRow = row + _scrollLine;
+        const int firstColumn = row == start.row ? start.col : 0;
+        const int lastColumn = row == end.row ? end.col : columns - 1;
+        const QRectF clip(firstColumn * _cellWidth, widgetRow * _cellHeight,
+                          (lastColumn - firstColumn + 1) * _cellWidth,
+                          _cellHeight);
+        const auto& rowCommands = _commandBuffer.row(widgetRow);
+        // 行内命令按列升序，背景与内容各用一个游标线性推进。
+        auto background = rowCommands.backgrounds.cbegin();
+        const auto backgroundEnd = rowCommands.backgrounds.cend();
+        // 从选区左边界前一列起步：宽字符占两格，字形命令登记在首列，
+        // 选区只覆盖后半格时仍须重绘；随后按矩形与选区求交裁剪。
+        auto content = std::lower_bound(
+            rowCommands.contents.cbegin(), rowCommands.contents.cend(),
+            firstColumn - 1,
+            [](const auto& command, int column) {
+                return command.cellColumn < column;
+            });
+        for (; content != rowCommands.contents.cend()
+               && content->cellColumn <= lastColumn; ++content) {
+            auto ink = *content;
+            ink.rect.translate(0, clip.top());
+            if (ink.rect.width() <= 0 || ink.rect.height() <= 0)
+                continue;
+            if (!clip.contains(ink.rect)) {
+                const QRectF clipped = ink.rect.intersected(clip);
+                if (clipped.isEmpty())
+                    continue;
+                const qreal u = ink.uvRect.width() / ink.rect.width();
+                const qreal v = ink.uvRect.height() / ink.rect.height();
+                ink.uvRect.adjust(
+                    (clipped.left() - ink.rect.left()) * u,
+                    (clipped.top() - ink.rect.top()) * v,
+                    (clipped.right() - ink.rect.right()) * u,
+                    (clipped.bottom() - ink.rect.bottom()) * v);
+                ink.rect = clipped;
+            }
+            while (background != backgroundEnd
+                   && background->cellColumn < content->cellColumn)
+                ++background;
+            const QColor base = background != backgroundEnd
+                && background->cellColumn == content->cellColumn
+                ? background->color : _scheme.background;
+            QColor block = TerminalColorScheme::blendOver(selectionColor, base);
+            if (!highlights.isEmpty()) {
+                const auto hits = highlights.constFind(
+                    {widgetRow, std::max(firstColumn, content->cellColumn)});
+                if (hits != highlights.cend()) {
+                    for (const auto& color : hits.value())
+                        block = TerminalColorScheme::blendOver(color, block);
+                }
+            }
+            if (block != previousBlock) {
+                previousBlock = block;
+                currentInk = TerminalColorScheme::selectionInkFor(block, base);
+            }
+            ink.color = currentInk;
+            commands.push_back(ink);
+        }
     }
 }
 
@@ -3019,8 +3145,8 @@ std::optional<bool> TerminalRenderer::ensureVertexBuffer(int rows, int columns)
     const bool layoutChanged =
         _backgroundRowStrideVertices != backgroundStride
         || _contentRowStrideVertices != contentStride
-        || _overlayBaseVertex != overlayBase
-        || _overlayCapacityVertices != overlayCapacity;
+        || _overlayBaseVertex != overlayBase;
+    // 覆盖层位于末尾，拖选增加字形时，缓冲区仍够用就无需重新上传基础行。
 
     _backgroundRowStrideVertices = backgroundStride;
     _contentRowStrideVertices = contentStride;
@@ -3064,7 +3190,8 @@ QColor TerminalRenderer::highlightColor(
     case NovaTerm::TerminalHighlightRole::Info: return QColor("#3B82F6");
     case NovaTerm::TerminalHighlightRole::Debug: return QColor("#A78BFA");
     case NovaTerm::TerminalHighlightRole::Network: return QColor("#EC4899");
-    case NovaTerm::TerminalHighlightRole::Path: return QColor("#A78BFA");
+    case NovaTerm::TerminalHighlightRole::Path: return _scheme.background.lightness() < 128
+        ? QColor("#5EEAD4") : QColor("#006B61");
     case NovaTerm::TerminalHighlightRole::Prompt: return _scheme.foreground;
     }
     return _scheme.foreground;

@@ -45,6 +45,84 @@ QString defaultName(bool dark)
     return dark ? QStringLiteral("Campbell") : QStringLiteral("One Half Light");
 }
 
+// 选区可读性修复前，内置方案使用的选区色。已持久化的方案库是内置方案的完整
+// 副本（materialize 只补缺失、不覆盖已有值），因此升级模板后旧配置仍带着
+// 旧的选区色。这里只刷新「仍等于旧默认值」的条目，用户改过的选区色保持不变。
+struct LegacySelectionColor {
+    const char* name;
+    const char* color;
+};
+
+constexpr LegacySelectionColor LegacySelectionColors[] = {
+    {"Tango Light", "#555753"},
+    {"Dracula", "#44475A"},
+    {"Tokyo Night", "#33467C"},
+    {"Solarized Dark", "#586E75"},
+    {"Dark Pastels", "#546B8A"},
+    {"Black on White", "#546B8A"},
+    {"Netcatty: VS Code", "#264f78"},
+    {"Netcatty: Catppuccin Latte", "#e6e9ef"},
+    {"Netcatty: Catppuccin Mocha", "#313244"},
+    {"Netcatty: Gruvbox Dark", "#504945"},
+    {"Netcatty: Gruvbox Light", "#f2e5bc"},
+    {"Netcatty: Monokai", "#49483e"},
+    {"Netcatty: Nord Light", "#d8dee9"},
+    {"Netcatty: Nord Dark", "#434c5e"},
+    {"Netcatty: GitHub Dark", "#264f78"},
+    {"Netcatty: GitHub Light", "#add6ff"},
+    {"Netcatty: One Dark Pro", "#3e4452"},
+    {"Netcatty Midnight", "#264f78"},
+    {"Netcatty Snow", "#add6ff"},
+};
+
+/**
+ * @brief 把仍等于旧默认值的选区色刷新为当前内置值。
+ * @param config 完整配置对象；原地修改其中的 schemes。
+ * @note 旧默认可能是 6 位 RGB（隐含 25% 覆盖），也可能已被序列化成等价的
+ *       8 位 ARGB，两种写法都视为「未修改」；显式改成其他 alpha 的同名颜色
+ *       属于用户定制，不动。刷新后再次调用不会产生变化，可重复运行。
+ */
+void refreshLegacySelectionColors(QJsonObject& config)
+{
+    if (!config.value(QStringLiteral("schemes")).isArray())
+        return;
+    const auto presets = TerminalSchemeStore::builtins();
+    bool changed = false;
+    auto catalog = config.value(QStringLiteral("schemes")).toArray();
+    for (auto value : catalog) {
+        if (!value.isObject())
+            continue;
+        auto scheme = value.toObject();
+        const QString name = scheme.value(QStringLiteral("name")).toString().trimmed();
+        const auto stored = scheme.value(QStringLiteral("selectionBackground"));
+        auto previous = parseColor(stored, true);
+        if (!previous)
+            continue;
+        if (stored.toString().size() != 9)
+            previous->setAlpha(64);
+        for (const auto& legacy : LegacySelectionColors) {
+            if (name != QString::fromLatin1(legacy.name))
+                continue;
+            QColor expected(QString::fromLatin1(legacy.color));
+            expected.setAlpha(64);
+            if (*previous != expected)
+                continue;
+            const auto preset = std::find_if(
+                presets.cbegin(), presets.cend(),
+                [&name](const auto& item) { return item.name == name; });
+            if (preset == presets.cend())
+                continue;
+            scheme[QStringLiteral("selectionBackground")] =
+                TerminalSchemeStore::toJson(*preset).value(QStringLiteral("selectionBackground"));
+            value = scheme;
+            changed = true;
+            break;
+        }
+    }
+    if (changed)
+        config[QStringLiteral("schemes")] = catalog;
+}
+
 void replaceReferences(QJsonObject& config, const QString& oldName,
                        const QString& newName)
 {
@@ -290,6 +368,11 @@ bool TerminalSchemeStore::remove(QJsonObject& config, const QString& name)
 void TerminalSchemeStore::migrate(QJsonObject& config)
 {
     auto terminal = config.value(QStringLiteral("terminal")).toObject();
+    // 仅在升级时执行，之后用户可以主动选回旧的透明度。
+    if (terminal.value(QStringLiteral("selectionColorVersion")).toInt() < 1) {
+        refreshLegacySelectionColors(config);
+        terminal[QStringLiteral("selectionColorVersion")] = 1;
+    }
     const auto reference = terminal.value(QStringLiteral("colorScheme"));
     const QString oldName = reference.toString();
     if (oldName.compare(QStringLiteral("system"), Qt::CaseInsensitive) == 0) {

@@ -389,6 +389,31 @@ private:
                              int rows, int columns);
     void appendSelectionCommands(QVector<NovaTerm::RenderCommand>& commands,
                                  int rows, int columns);
+    /**
+     * @brief 在选区覆盖层之上重绘选中单元格的文字。
+     *
+     * 选区是叠在文字之上的半透明覆盖层，原文字色会被一起冲淡，彩色文字在
+     * 选区内普遍只剩 2–3:1。这里把选中单元格的内容命令（字形、下划线、
+     * 删除线）按列裁剪到选区矩形后，以「选区叠在该单元格底色之后的实际
+     * 颜色」为基准取黑或白重绘一遍，保证选中文字始终可读。
+     *
+     * @param commands 输出：追加到 overlay 序列。
+     * @param rows     视口行数。
+     * @param columns  视口列数。
+     * @note 必须在选区块与搜索高亮之后调用：搜索色若盖在反色文字上，会把
+     *       刚恢复的对比度再冲淡一次。
+     */
+    void appendSelectionInkCommands(QVector<NovaTerm::RenderCommand>& commands,
+                                    int rows, int columns);
+    /** @brief 当前生效的选区色；方案未提供时返回回退色。 */
+    [[nodiscard]] QColor effectiveSelectionColor() const;
+    /**
+     * @brief 选区的可见行范围是否覆盖了本帧重建过的行。
+     * @param dirtyRows 本帧重建标记。
+     * @return true 表示覆盖层必须重建（选区内的字形命令已经变化）。
+     */
+    [[nodiscard]] bool selectionTouchesDirtyRows(
+        const std::vector<bool>& dirtyRows) const;
     void appendSearchCommands(QVector<NovaTerm::RenderCommand>& commands,
                               int rows, int columns);
     NovaTerm::RenderCommand makeSolidCommand(

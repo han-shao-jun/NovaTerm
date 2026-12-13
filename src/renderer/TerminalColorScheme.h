@@ -45,4 +45,50 @@ struct TerminalColorScheme {
     // 根据明暗选择默认方案
     static TerminalColorScheme defaultDark()  { return windowsTerminalCampbell(); }
     static TerminalColorScheme defaultLight() { return blackOnWhite(); }
+
+    // ── 选区着色 ──────────────────────────────────────────────
+
+    /**
+     * @brief 相对亮度（WCAG 2.x 定义，已做 sRGB 线性化）。
+     * @param color 任意颜色；alpha 不参与。
+     * @return 0.0（黑）到 1.0（白）。
+     */
+    [[nodiscard]] static qreal relativeLuminance(const QColor& color);
+
+    /**
+     * @brief 两种颜色的对比度（WCAG 2.x 定义）。
+     * @return 1.0（相同）到 21.0（黑对白）。
+     */
+    [[nodiscard]] static qreal contrastRatio(const QColor& a, const QColor& b);
+
+    /**
+     * @brief 选区色按其 alpha 叠在某个底色上之后的结果。
+     * @param selection 选区色。
+     * @param base      底色（单元格背景）。
+     * @return 合成后的颜色；alpha 无效或已是不透明色时返回 selection。
+     */
+    [[nodiscard]] static QColor blendOver(const QColor& selection,
+                                          const QColor& base);
+
+    /**
+     * @brief 选区内文字应使用的颜色。
+     *
+     * 选区是叠在文字之上的半透明覆盖层，原文字色会被一起冲淡，彩色文字
+     * 在选区内普遍只剩 2–3:1。这里按「选区叠在该单元格底色之后的实际颜色」
+     * 选黑或白，保证选中文字始终有可读的对比度；选区内不再保留原文字色。
+     *
+     * @param selection 选区色。
+     * @param cellBase  该单元格的背景色。
+     * @return 黑或白，取与合成后选区底色对比度更高者。
+     */
+    [[nodiscard]] static QColor selectionInkFor(const QColor& selection,
+                                                const QColor& cellBase);
+
+    /**
+     * @brief 选区块相对未选中背景的可见度下限。
+     *
+     * 选区块与未选中背景的对比度低于该值时，用户几乎看不出选中了哪里。
+     * 内置方案按此下限生成选区色；自定义方案不受约束。
+     */
+    static constexpr qreal MinimumSelectionBlockContrast = 1.5;
 };
