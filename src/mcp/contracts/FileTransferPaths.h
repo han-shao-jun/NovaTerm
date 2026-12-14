@@ -2,6 +2,7 @@
 #include "Budget.h"
 #include <QDir>
 #include <optional>
+#include <utility>
 
 namespace NovaTerm::Mcp {
 struct TransferPath { QString root, name, absolute; };
@@ -9,8 +10,9 @@ struct TransferPath { QString root, name, absolute; };
 inline std::optional<TransferPath> splitTransferPath(QString path, bool remote)
 {
     if (!remote) path = QDir::fromNativeSeparators(path);
-    if (path.isEmpty() || path.toUtf8().size() > Budget::MaxFileRootPathBytes
-        || QString::fromUtf8(path.toUtf8()) != path || path.startsWith("//")
+    const auto encoded = path.toUtf8();
+    if (path.isEmpty() || encoded.size() > Budget::MaxFileRootPathBytes
+        || QString::fromUtf8(encoded) != path || path.startsWith("//")
         || path.contains('\\') || path.endsWith('/')) return std::nullopt;
     for (const auto c : path) if (c.category() == QChar::Other_Control) return std::nullopt;
     if (remote) {
@@ -33,4 +35,23 @@ inline std::optional<TransferPath> splitTransferPath(QString path, bool remote)
     if (name.isEmpty() || name == "." || name == ".." || name.toUtf8().size() > 255) return std::nullopt;
     return TransferPath{root, name, path};
 }
+
+/** @brief 路径在输入边界赋值时解析，之后请求副本共用同一组规范路径、目录和文件名。 */
+template<bool Remote>
+class TransferRequestPath {
+public:
+    TransferRequestPath& operator=(QString path)
+    {
+        _parts = splitTransferPath(std::move(path), Remote).value_or(TransferPath{});
+        return *this;
+    }
+    bool isValid() const { return !_parts.absolute.isEmpty(); }
+    const QString& absolute() const { return _parts.absolute; }
+    const QString& root() const { return _parts.root; }
+    const QString& name() const { return _parts.name; }
+private:
+    TransferPath _parts;
+};
+using LocalTransferPath = TransferRequestPath<false>;
+using RemoteTransferPath = TransferRequestPath<true>;
 }

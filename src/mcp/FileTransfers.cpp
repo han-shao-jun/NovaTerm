@@ -10,7 +10,7 @@ namespace {
 bool sameUpload(const StartFileUploadRequest& a, const StartFileUploadRequest& b)
 {
     return a.reference.session == b.reference.session && a.reference.epoch == b.reference.epoch
-        && a.localPath == b.localPath && a.remotePath == b.remotePath && a.operationId == b.operationId
+        && a.localPath.absolute() == b.localPath.absolute() && a.remotePath.absolute() == b.remotePath.absolute() && a.operationId == b.operationId
         && a.overwrite == b.overwrite;
 }
 }
@@ -74,24 +74,20 @@ Result<FileTransfers::Authority> FileTransfers::authorize(const QString& client,
 {
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
         return accessDenied();
-    const auto local = splitTransferPath(request.localPath, false);
-    const auto remote = splitTransferPath(request.remotePath, true);
-    if (!local || !remote) return Error{ErrorCode::InvalidArgument};
     const auto entry = _sessions.find(request.reference.session.str());
     if (!entry || entry->epoch != request.reference.epoch.str()) return accessDenied();
     const auto binding = liveBinding(*entry);
     if (!binding) return accessDenied();
     // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
     if (!_access.canTransferFiles(client, *entry)) return accessDenied();
-    return Authority{*local, *remote, *binding, entry->session};
+    return Authority{*binding, entry->session};
 }
 bool FileTransfers::valid(const std::shared_ptr<Record>& record)
 {
     const auto authority = authorize(record->client, record->identity, record->request);
     const auto* current = std::get_if<Authority>(&authority);
     return current && current->session == record->session
-        && sameTransferBinding(current->binding, record->binding)
-        && current->local.root == record->upload.localRoot && current->remote.root == record->upload.remoteRoot;
+        && sameTransferBinding(current->binding, record->binding);
 }
 QJsonObject FileTransfers::project(const Record& record) const
 {
@@ -127,8 +123,6 @@ std::optional<Result<QJsonObject>> FileTransfers::replay(const QString& client, 
     if (!fields) return std::nullopt;
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
         return Result<QJsonObject>{accessDenied()};
-    if (const auto local = splitTransferPath(fields->localPath, false)) fields->localPath = local->absolute;
-    if (const auto remote = splitTransferPath(fields->remotePath, true)) fields->remotePath = remote->absolute;
     return replayChecked(client, identity, direction, *fields);
 }
 Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity, const QString& connection,
@@ -144,10 +138,10 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
         direction = SftpFileTransferDirection::Download;
     }
     if (fields) {
-        if (const auto local = splitTransferPath(fields->localPath, false)) fields->localPath = local->absolute;
-        if (const auto remote = splitTransferPath(fields->remotePath, true)) fields->remotePath = remote->absolute;
         if (const auto previous = replayChecked(client, identity, direction, *fields)) return *previous;
         const auto* upload = &*fields;
+        if (!upload->localPath.isValid() || !upload->remotePath.isValid())
+            return Error{ErrorCode::InvalidArgument};
         int count = 0, active = 0;
         const auto records = _records.values();
         for (const auto& record : records) {
@@ -169,12 +163,10 @@ Result<QJsonObject> FileTransfers::call(const QString& client, quint64 identity,
         record->id = QUuid::createUuid().toString(QUuid::WithoutBraces);
         record->client = client; record->identity = identity; record->connection = connection;
         record->request = *upload;
-        record->request.localPath = authority.local.absolute;
-        record->request.remotePath = authority.remote.absolute;
         record->binding = authority.binding; record->session = authority.session;
         record->startedAt = now();
-        record->upload = {++_nextRequest, authority.local.root, authority.local.name,
-            authority.remote.root, authority.remote.name, std::make_shared<SftpFileUploadControl>(), direction, upload->overwrite};
+        record->upload = {++_nextRequest, upload->localPath.root(), upload->localPath.name(),
+            upload->remotePath.root(), upload->remotePath.name(), std::make_shared<SftpFileUploadControl>(), direction, upload->overwrite};
         _records.insert(record->id, record);
         const QPointer<FileTransfers> guard(this);
         Delivery delivery{

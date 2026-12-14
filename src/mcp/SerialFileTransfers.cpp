@@ -76,7 +76,7 @@ std::unique_ptr<SerialTransferSource> openTransferSource(
 bool sameUpload(const StartSerialFileUploadRequest& a, const StartSerialFileUploadRequest& b)
 {
     return a.reference.session == b.reference.session && a.reference.epoch == b.reference.epoch
-        && a.localPath == b.localPath && a.remoteName == b.remoteName
+        && a.localPath.absolute() == b.localPath.absolute() && a.remoteName == b.remoteName
         && a.operationId == b.operationId;
 }
 
@@ -102,7 +102,6 @@ struct SerialFileTransfers::Record {
     QString id;
     QString client;
     QString connection;
-    QString localRoot;
     quint64 identity{0};
     quint64 ownerId{0};
     StartSerialFileUploadRequest request;
@@ -200,13 +199,10 @@ Result<SerialFileTransfers::Authority> SerialFileTransfers::authorize(
 {
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
         return accessDenied();
-    const auto local = splitTransferPath(request.localPath, false);
-    if (!local)
-        return Error{ErrorCode::InvalidArgument};
     const auto entry = _sessions.find(request.reference.session.str());
     if (!entry || !entry->session || entry->epoch != request.reference.epoch.str())
         return accessDenied();
-    const auto binding = liveBinding(_sessions, entry->id);
+    const auto binding = liveBinding(*entry);
     if (!binding || binding->connection.epoch != request.reference.epoch
         || binding->connection.attachment.str() != entry->attachmentId
         || binding->connection.generation.value() != entry->generation) {
@@ -222,7 +218,7 @@ Result<SerialFileTransfers::Authority> SerialFileTransfers::authorize(
     // 传输是独立执行类权限：不要求读取或完整输入，但必须单独授权。
     if (!_access.canTransferFiles(client, *entry))
         return accessDenied();
-    return Authority{*local, *binding, entry->session, serial->config().baudRate};
+    return Authority{*binding, entry->session, serial->config().baudRate};
 }
 
 bool SerialFileTransfers::valid(const std::shared_ptr<Record>& record)
@@ -230,7 +226,6 @@ bool SerialFileTransfers::valid(const std::shared_ptr<Record>& record)
     const auto resolved = authorize(record->client, record->identity, record->request);
     const auto* authority = std::get_if<Authority>(&resolved);
     return authority && authority->session == record->session
-        && authority->local.root == record->localRoot
         && sameTransferBinding(authority->binding, record->binding);
 }
 
@@ -364,11 +359,8 @@ std::optional<Result<QJsonObject>> SerialFileTransfers::replay(
     if (!_access.enabled() || !identity || _access.identityVersion(client) != identity)
         return Result<QJsonObject>{accessDenied()};
     auto normalized = *upload;
-    if (const auto path = splitTransferPath(normalized.localPath, false)) {
-        normalized.localPath = path->absolute;
-        if (normalized.remoteName.isEmpty())
-            normalized.remoteName = path->name;
-    }
+    if (normalized.remoteName.isEmpty())
+        normalized.remoteName = normalized.localPath.name();
     for (const auto& record : _records) {
         if (record->client != client || record->identity != identity
             || record->request.operationId != upload->operationId) {
@@ -395,12 +387,10 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
         if (const auto previous = replay(client, identity, request))
             return *previous;
         auto normalized = *requested;
-        const auto path = splitTransferPath(normalized.localPath, false);
-        if (!path)
+        if (!normalized.localPath.isValid())
             return Error{ErrorCode::InvalidArgument};
-        normalized.localPath = path->absolute;
         if (normalized.remoteName.isEmpty())
-            normalized.remoteName = path->name;
+            normalized.remoteName = normalized.localPath.name();
         const auto name = normalized.remoteName.toUtf8();
         if (QString::fromUtf8(name) != normalized.remoteName
             || !NovaTerm::FileTransfer::validFileNameUtf8(
@@ -470,7 +460,6 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
         record->request = *upload;
         record->binding = authority.binding;
         record->session = authority.session;
-        record->localRoot = authority.local.root;
         record->baudRate = authority.baudRate;
         record->controller = controller;
         record->startedAt = now();
@@ -489,7 +478,7 @@ Result<QJsonObject> SerialFileTransfers::call(const QString& client, quint64 ide
         transfer.admission = [this, guard, record] { return guard && admit(record); };
         transfer.source = SerialTransferSourceSpec{
             upload->remoteName,
-            [root = authority.local.root, relative = authority.local.name, state = record->source](QString& error) {
+            [root = upload->localPath.root(), relative = upload->localPath.name(), state = record->source](QString& error) {
                 return openTransferSource(root, relative, state, error);
             }
         };

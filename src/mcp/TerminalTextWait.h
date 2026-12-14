@@ -28,6 +28,9 @@ public:
     void discard(const QString& requestKey);
     void revoke(const QString& client, const QString& session);
 private:
+    friend class Service;
+    /** @brief Service 仅传入已经过 ToolCodec 解码与预算校验的请求。 */
+    void callDecoded(const QString& client, const QString& requestKey, const WaitTextRequest&, Completion);
     class Impl;
     std::unique_ptr<Impl> _impl;
 };

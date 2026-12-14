@@ -496,7 +496,7 @@ private slots:
             QVERIFY(!isError(decodeBusinessCall(name, args)));
         } else {
             const auto& request = std::get<StartSerialFileUploadRequest>(std::get<SerialFileTransferRequest>(std::get<ToolCall>(decoded)));
-            QCOMPARE(request.localPath, LocalFilePath); QCOMPARE(request.remoteName, QString("firmware.bin"));
+            QCOMPARE(request.localPath.absolute(), LocalFilePath); QCOMPARE(request.remoteName, QString("firmware.bin"));
             for (const auto& remoteName : QStringList{"", ".", "..", "a/b", "a\\b", "name:stream", "a\nb", QString(256, 'a'), QString(86, QChar(0x4e00))}) {
                 auto invalid = args; invalid.insert("remoteName", remoteName);
                 QVERIFY2(isError(decodeBusinessCall(name, invalid)), qPrintable(remoteName));

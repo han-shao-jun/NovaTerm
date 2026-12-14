@@ -763,7 +763,12 @@ const QJsonArray& ToolCodec::catalog()
     return catalog;
 }
 
-QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
+namespace {
+struct TransferPaths {
+    LocalTransferPath local;
+    RemoteTransferPath remote;
+};
+QString validateArguments(const QString& name, const QJsonObject& arguments, TransferPaths& paths)
 {
     if (HistoryToolCodec::known(name)) return HistoryToolCodec::validate(name, arguments);
     if (name == "novaterm_clear_terminal") {
@@ -774,7 +779,7 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
         if (arguments.value("clearToken").toString().isEmpty()) return "Invalid argument: clearToken";
     }
     QJsonObject input;
-    for (const auto& tool : catalog()) {
+    for (const auto& tool : ToolCodec::catalog()) {
         if (tool.toObject().value("name").toString() == name)
             input = tool.toObject().value("inputSchema").toObject();
     }
@@ -816,9 +821,12 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
             if (QUuid(id).isNull() || QUuid(id).toString(QUuid::WithoutBraces) != id) return "Invalid argument: transferId";
         }
         if (name == "novaterm_upload_file" || name == "novaterm_download_file" || name == "novaterm_upload_serial_file") {
-            if (!splitTransferPath(arguments.value("localPath").toString(), false)) return "Invalid argument: localPath";
-            if (name != "novaterm_upload_serial_file" && !splitTransferPath(arguments.value("remotePath").toString(), true))
-                return "Invalid argument: remotePath";
+            paths.local = arguments.value("localPath").toString();
+            if (!paths.local.isValid()) return "Invalid argument: localPath";
+            if (name != "novaterm_upload_serial_file") {
+                paths.remote = arguments.value("remotePath").toString();
+                if (!paths.remote.isValid()) return "Invalid argument: remotePath";
+            }
             if (arguments.contains("remoteName")) {
                 const auto remote = splitTransferPath("/" + arguments.value("remoteName").toString(), true);
                 if (!remote || remote->root != "/") return "Invalid argument: remoteName";
@@ -886,6 +894,14 @@ QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
             return QStringLiteral("command must be a single line without C0 or DEL characters.");
     }
     return {};
+}
+
+} // namespace
+
+QString ToolCodec::validate(const QString& name, const QJsonObject& arguments)
+{
+    TransferPaths paths;
+    return validateArguments(name, arguments, paths);
 }
 
 namespace {
@@ -1174,7 +1190,8 @@ QJsonArray ToolCodec::encodeActions(const std::vector<TerminalAction>& actions)
 Result<ToolCall> ToolCodec::decodeCall(const QString& name, const QJsonObject& arguments)
 {
     if (name == "novaterm_upload_serial_file" || name == "novaterm_query_serial_transfer" || name == "novaterm_cancel_serial_transfer") {
-        const auto invalid = validate(name, arguments);
+        TransferPaths paths;
+        const auto invalid = validateArguments(name, arguments, paths);
         if (!invalid.isEmpty()) return Error{ErrorCode::InvalidArgument, invalid};
         if (name == "novaterm_query_serial_transfer")
             return ToolCall{SerialFileTransferRequest{QuerySerialFileTransferRequest{arguments.value("transferId").toString()}}};
@@ -1182,14 +1199,14 @@ Result<ToolCall> ToolCodec::decodeCall(const QString& name, const QJsonObject& a
             return ToolCall{SerialFileTransferRequest{CancelSerialFileTransferRequest{arguments.value("transferId").toString()}}};
         const auto reference = sessionReference(arguments);
         if (!reference) return Error{ErrorCode::InvalidArgument};
-        const auto local = *splitTransferPath(arguments.value("localPath").toString(), false);
         return ToolCall{SerialFileTransferRequest{StartSerialFileUploadRequest{*reference,
-            local.absolute, arguments.contains("remoteName") ? arguments.value("remoteName").toString() : local.name,
+            paths.local, arguments.contains("remoteName") ? arguments.value("remoteName").toString() : paths.local.name(),
             arguments.value("operationId").toString(), arguments.value("confirmationToken").toString(),
             arguments.contains("confirmed") ? std::optional<bool>(arguments.value("confirmed").toBool()) : std::nullopt}}};
     }
     if (name == "novaterm_upload_file" || name == "novaterm_download_file" || name == "novaterm_query_transfer" || name == "novaterm_cancel_transfer") {
-        const auto invalid = validate(name, arguments);
+        TransferPaths paths;
+        const auto invalid = validateArguments(name, arguments, paths);
         if (!invalid.isEmpty()) return Error{ErrorCode::InvalidArgument, invalid};
         if (name == "novaterm_query_transfer")
             return ToolCall{FileTransferRequest{QueryFileTransferRequest{arguments.value("transferId").toString()}}};
@@ -1197,12 +1214,10 @@ Result<ToolCall> ToolCodec::decodeCall(const QString& name, const QJsonObject& a
             return ToolCall{FileTransferRequest{CancelFileTransferRequest{arguments.value("transferId").toString()}}};
         const auto reference = sessionReference(arguments);
         if (!reference) return Error{ErrorCode::InvalidArgument};
-        const auto local = *splitTransferPath(arguments.value("localPath").toString(), false);
-        const auto remote = *splitTransferPath(arguments.value("remotePath").toString(), true);
         if (name == "novaterm_download_file")
-            return ToolCall{FileTransferRequest{StartFileDownloadRequest{*reference, local.absolute, remote.absolute,
+            return ToolCall{FileTransferRequest{StartFileDownloadRequest{*reference, paths.local, paths.remote,
                 arguments.value("operationId").toString(), arguments.value("overwrite").toBool(false)}}};
-        return ToolCall{FileTransferRequest{StartFileUploadRequest{*reference, local.absolute, remote.absolute,
+        return ToolCall{FileTransferRequest{StartFileUploadRequest{*reference, paths.local, paths.remote,
             arguments.value("operationId").toString(), arguments.value("overwrite").toBool(false),
             arguments.value("confirmationToken").toString(),
             arguments.contains("confirmed") ? std::optional<bool>(arguments.value("confirmed").toBool()) : std::nullopt}}};

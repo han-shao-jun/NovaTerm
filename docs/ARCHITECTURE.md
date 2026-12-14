@@ -356,6 +356,7 @@ QLocalServer/QLocalSocket MCP 服务已删除。HTTP I/O worker 在 `nvterm-mcp-
 事件循环内拥有服务器与连接，GUI 线程保留授权、会话目录和作业调度。
 工具参数由 `ToolCodec` 解码为 `ToolCall`，通过统一 `BackendCall` 进入调度队列；
 `PendingRequest` 保留同一 variant，不再为每类工具维护并行的可选字段。
+文件传输请求在路径赋值时保存规范绝对路径、目录与文件名，供确认、重放和执行复用。发布前仍按当前授权与连接代际复核。
 能力准入复用目录的工具到能力映射，目录与观察输出共用能力元数据编码。
 旧确认状态在 Wire 入口拒绝，不传入业务层；上传的 `confirmationToken/confirmed`
 仍由独立上传确认流程处理。工具 description 只概括核心用途；initialize/discover 共用

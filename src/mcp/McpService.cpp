@@ -627,7 +627,7 @@ public:
         if (const auto* upload = std::get_if<StartSerialFileUploadRequest>(&request)) {
             const auto saved = *upload;
             const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
-                saved.localPath, saved.remoteName, saved.operationId, true, false);
+                saved.localPath.absolute(), saved.remoteName, saved.operationId, true, false);
             if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed))
                 return;
             pending = findRequest(key);
@@ -654,7 +654,7 @@ public:
         if (const auto* upload = std::get_if<StartFileUploadRequest>(&request)) {
             const auto saved = *upload;
             const auto intent = uploadIntent(connection.client, pending->connection, saved.reference,
-                saved.localPath, saved.remotePath, saved.operationId, false, saved.overwrite);
+                saved.localPath.absolute(), saved.remotePath.absolute(), saved.operationId, false, saved.overwrite);
             if (!findRequest(key) || !confirmUpload(key, intent, saved.confirmationToken, saved.confirmed))
                 return;
             pending = findRequest(key);
@@ -768,7 +768,7 @@ public:
                     complete(key, std::move(payload));
             };
             if (pending->get<WaitTextRequest>()) {
-                textWaits->call(connection.client, key, *pending->get<WaitTextRequest>(),
+                textWaits->callDecoded(connection.client, key, *pending->get<WaitTextRequest>(),
                                 std::move(done));
             } else {
                 terminalTasks->call(connection.client, key, *pending->get<TerminalTaskRequest>(),

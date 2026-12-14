@@ -149,9 +149,9 @@ private slots:
         QFETCH(bool, oversized); QFETCH(QString, expected);
         Fixture f; QVERIFY(f.ready); auto request = f.source();
         if (oversized) {
-            QFile file(request.localPath); QVERIFY(file.open(QIODevice::ReadWrite));
+            QFile file(request.localPath.absolute()); QVERIFY(file.open(QIODevice::ReadWrite));
             QVERIFY(file.resize(64 * 1024 * 1024 + 1)); file.close();
-        } else QVERIFY(QFile::remove(request.localPath));
+        } else QVERIFY(QFile::remove(request.localPath.absolute()));
         const auto accepted = f.call(request); QVERIFY(!isError(accepted));
         const auto id = value(accepted).value("transferId").toString();
         QTRY_VERIFY_WITH_TIMEOUT(!f.transfers.busy(f.entry().id), 10000);
@@ -172,7 +172,7 @@ private slots:
         QFETCH(int, mode);
         Fixture f; QVERIFY(f.ready);
         QByteArray contents(mode == 1 ? 0 : 16387, 'x');
-        const auto request = f.source(contents); QVERIFY(!request.localPath.isEmpty());
+        const auto request = f.source(contents); QVERIFY(request.localPath.isValid());
         QVERIFY(!f.access.canRead(f.client, f.entry()));
         const auto accepted = f.call(request); QVERIFY(!isError(accepted));
         const auto id = value(accepted).value("transferId").toString(); QVERIFY(!id.isEmpty());
@@ -202,8 +202,9 @@ private slots:
         const auto accepted = f.call(request); QVERIFY(!isError(accepted));
         request.remoteName = "source.bin"; request.confirmationToken = "expired-confirmation"; request.confirmed = false;
 #ifdef Q_OS_WIN
-        request.localPath = QDir::toNativeSeparators(request.localPath);
-        request.localPath[0] = request.localPath[0].toLower();
+        auto nativePath = QDir::toNativeSeparators(request.localPath.absolute());
+        nativePath[0] = nativePath[0].toLower();
+        request.localPath = nativePath;
 #endif
         auto replayed = index.replay(f.client, f.identity(), request); QVERIFY(replayed);
         QCOMPARE(value(*replayed), value(accepted)); QCOMPARE(f.starts, 1);
@@ -411,7 +412,7 @@ private slots:
     {
         Fixture f; QVERIFY(f.ready); auto request = f.source("unicode path contents");
         const auto path = f.root.filePath(QString::fromUtf8("固件 build.bin"));
-        QVERIFY(QFile::rename(request.localPath, path));
+        QVERIFY(QFile::rename(request.localPath.absolute(), path));
         request.localPath = path; request.remoteName.clear();
         const auto accepted = f.call(request); QVERIFY(!isError(accepted));
         FT::ZmodemEngine peer; FT::TransferRequest receive; receive.direction = FT::Direction::Receive;

@@ -327,20 +327,6 @@ public:
               const WaitTextRequest& request, Completion done)
     {
         sweep();
-        if (request.texts.isEmpty() || request.texts.size() > Budget::MaxTextWaitCandidates
-            || request.wait.count() < 0 || request.wait.count() > Budget::MaxTerminalWaitMs
-            || request.scanBytes < 1 || request.scanBytes > Budget::MaxTextWaitScanBytes
-            || (request.resumeToken && request.sinceToken)
-            || (request.source == WaitTextSource::Screen && request.sinceToken)) {
-            done(reject(ErrorCode::InvalidArgument));
-            return;
-        }
-        for (const auto& text : request.texts) {
-            if (text.isEmpty() || text.toUtf8().size() > Budget::MaxTextWaitCandidateBytes) {
-                done(reject(ErrorCode::InvalidArgument));
-                return;
-            }
-        }
         if (jobs.contains(requestKey)) {
             done(reject(ErrorCode::Busy));
             return;
@@ -691,6 +677,26 @@ TerminalTextWait::~TerminalTextWait() = default;
 
 void TerminalTextWait::call(const QString& client, const QString& request,
                             const WaitTextRequest& value, Completion done)
+{
+    if (value.texts.isEmpty() || value.texts.size() > Budget::MaxTextWaitCandidates
+        || value.wait.count() < 0 || value.wait.count() > Budget::MaxTerminalWaitMs
+        || value.scanBytes < 1 || value.scanBytes > Budget::MaxTextWaitScanBytes
+        || (value.resumeToken && value.sinceToken)
+        || (value.source == WaitTextSource::Screen && value.sinceToken)) {
+        done(reject(ErrorCode::InvalidArgument));
+        return;
+    }
+    for (const auto& text : value.texts) {
+        if (text.isEmpty() || text.toUtf8().size() > Budget::MaxTextWaitCandidateBytes) {
+            done(reject(ErrorCode::InvalidArgument));
+            return;
+        }
+    }
+    callDecoded(client, request, value, std::move(done));
+}
+
+void TerminalTextWait::callDecoded(const QString& client, const QString& request,
+                                   const WaitTextRequest& value, Completion done)
 {
     _impl->call(client, request, value, std::move(done));
 }

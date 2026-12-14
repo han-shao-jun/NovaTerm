@@ -257,8 +257,8 @@ private slots:
             auto changed = request;
             if (field == 0) changed.reference.session = NovaTerm::Mcp::SessionId{uuid()};
             if (field == 1) changed.reference.epoch = Epoch{uuid()};
-            if (field == 2) changed.localPath += ".other";
-            if (field == 3) changed.remotePath += ".other";
+            if (field == 2) changed.localPath = changed.localPath.absolute() + ".other";
+            if (field == 3) changed.remotePath = changed.remotePath.absolute() + ".other";
             const auto denied = f.call(changed); QVERIFY(isError(denied));
             QCOMPARE(std::get<Error>(denied).code, ErrorCode::TargetOperationConflict);
         }
@@ -406,8 +406,9 @@ private slots:
         const auto accepted = f.call(request); QVERIFY(!isError(accepted));
         request.confirmationToken = "expired-confirmation"; request.confirmed = false;
 #ifdef Q_OS_WIN
-        request.localPath = QDir::toNativeSeparators(request.localPath);
-        request.localPath[0] = request.localPath[0].toLower();
+        auto nativePath = QDir::toNativeSeparators(request.localPath.absolute());
+        nativePath[0] = nativePath[0].toLower();
+        request.localPath = nativePath;
 #endif
         auto replayed = index.replay(f.client, f.identity(), request); QVERIFY(replayed);
         QCOMPARE(value(*replayed), value(accepted)); QCOMPARE(f.requests.size(), 1);
@@ -418,7 +419,7 @@ private slots:
         auto changed = request; changed.overwrite = !request.overwrite;
         const auto conflict = index.replay(f.client, f.identity(), changed); QVERIFY(conflict); QVERIFY(isError(*conflict));
         QCOMPARE(std::get<Error>(*conflict).code, ErrorCode::TargetOperationConflict);
-        changed = request; changed.localPath += ".other";
+        changed = request; changed.localPath = changed.localPath.absolute() + ".other";
         const auto changedPath = index.replay(f.client, f.identity(), changed); QVERIFY(changedPath); QVERIFY(isError(*changedPath));
         QCOMPARE(std::get<Error>(*changedPath).code, ErrorCode::TargetOperationConflict);
         const auto oldIdentity = f.identity(); QVERIFY(f.access.rotateToken());
@@ -446,8 +447,8 @@ private slots:
         for (int change = 0; change != 5; ++change) {
             auto changed = request;
             switch (change) {
-            case 0: changed.localPath += ".other"; break;
-            case 1: changed.remotePath += ".other"; break;
+            case 0: changed.localPath = changed.localPath.absolute() + ".other"; break;
+            case 1: changed.remotePath = changed.remotePath.absolute() + ".other"; break;
             case 2: changed.reference.session = NovaTerm::Mcp::SessionId{uuid()}; break;
             case 3: changed.overwrite = true; break;
             case 4: changed.reference.epoch = Epoch{"old"}; break;

@@ -35,7 +35,7 @@ public:
     void stop();
 private:
     struct Record;
-    struct Authority { TransferPath local; SerialFileBinding binding; QPointer<TerminalSession> session; int baudRate; };
+    struct Authority { SerialFileBinding binding; QPointer<TerminalSession> session; int baudRate; };
     Result<Authority> authorize(const QString&, quint64, const StartSerialFileUploadRequest&);
     bool valid(const std::shared_ptr<Record>&);
     bool currentBinding(const std::shared_ptr<Record>&);

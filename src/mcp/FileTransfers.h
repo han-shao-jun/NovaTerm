@@ -41,7 +41,7 @@ public:
     void setStarter(Start start) { _start = std::move(start); }
 private:
     struct Record;
-    struct Authority { TransferPath local, remote; SessionBinding binding; QPointer<TerminalSession> session; };
+    struct Authority { SessionBinding binding; QPointer<TerminalSession> session; };
     std::optional<Result<QJsonObject>> replayChecked(const QString& client, quint64 identity,
         SftpFileTransferDirection direction, const StartFileUploadRequest& normalized) const;
     Result<Authority> authorize(const QString&, quint64, const StartFileUploadRequest&);
