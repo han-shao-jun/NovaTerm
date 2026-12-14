@@ -63,9 +63,38 @@ MCP 服务默认关闭，启用后默认地址为 `http://127.0.0.1:38973/mcp`�
 
 - CMake 3.20+、Qt 6.8+、支持 C++17 的编译器。
 - Qt 组件：Widgets、Svg、ShaderTools、LinguistTools、SerialPort、Network、HttpServer、Sql；测试还需 Test。
-- Linux 另需 Qt DBus 和系统 OpenSSL 开发库；macOS 需 OpenSSL 开发库。
+- Linux 另需 Qt DBus、系统 OpenSSL 开发库、libudev 开发库，以及 Qt GUI 所需的 OpenGL / XKB 开发库；macOS 需 OpenSSL 开发库。
 - Windows 需 Windows 10 1809+、MSVC 2022，并预编译仓库内 OpenSSL。
 - 以下 Ninja 构建示例需要安装 Ninja。第三方源码随仓库提供。
+
+### Linux 依赖安装
+
+除 Qt 6.8+ SDK（需包含上述组件）外，Linux 从源码构建和运行还需安装编译器、构建工具及系统开发库：
+
+- **Debian / Ubuntu**：
+
+  ```bash
+  sudo apt install build-essential cmake ninja-build pkg-config \
+    libssl-dev libudev-dev libgl1-mesa-dev libegl-dev libxkbcommon-dev libxcb-cursor0
+  ```
+
+  如需打包 DEB，还需安装 `dpkg-dev`（供 CPack 生成动态库依赖）。
+
+- **Fedora / RHEL**：
+
+  ```bash
+  sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config \
+    openssl-devel systemd-devel mesa-libGL-devel mesa-libEGL-devel libxkbcommon-devel xcb-util-cursor
+  ```
+
+- **Arch Linux**：
+
+  ```bash
+  sudo pacman -S --needed base-devel cmake ninja pkgconf \
+    openssl systemd-libs mesa libxkbcommon xcb-util-cursor
+  ```
+
+若不使用 Qt 官方 SDK 而改用发行版仓库中的 Qt 6.8+ 开发包，还需一并安装 Qt Widgets 私有头文件（例如 Debian / Ubuntu 上的 `qt6-base-private-dev`）以构建 `ElaWidgetTools`。
 
 ### Linux / macOS
 
