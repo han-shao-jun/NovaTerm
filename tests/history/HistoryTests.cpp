@@ -164,6 +164,13 @@ void cachePressureTests() {
     auto other = std::make_shared<const EncodedHistoryBlock>(*block);
     auto busy = reader->read(other, 0, HistoryReadMode::Synchronous);
     require(busy.status() == HistoryReadStatus::Busy, "pinned limit bypassed");
+    int cancellationChecks = 0;
+    auto cancelled = reader->readSequentialChunk(other, [&] { return ++cancellationChecks >= 2; });
+    require(cancelled.status() == HistoryReadStatus::Busy, "cancelled reader bypassed a pin");
+    // 在竞争路径释放最后一个外部 pin，缓存仍持有块，但额度已经可回收。
+    auto recovered = reader->readSequentialChunk(other, [&] { pin = {}; return false; });
+    require(bool(recovered), "sequential reader failed to reclaim unpinned cache");
+    recovered = {};
     auto parser = reader->read(other, 0, HistoryReadMode::Parser); require(bool(parser), "reserved parser decode failed");
     pin = {}; resources.trim(); require(resources.statistics().decodedBytes == 0, "cache charge leaked");
 
@@ -213,6 +220,9 @@ void decodedCacheLruTests() {
     const auto tight = constrained.createContext();
     require(tight->read(a, 0, HistoryReadMode::Synchronous).status() == HistoryReadStatus::Busy,
         "temporary decode peak exceeded limit");
+
+    require(tight->readSequentialChunk(a, [] { return false; }).status() == HistoryReadStatus::DecodeError,
+        "sequential reader waited for an impossible decode budget");
 
     ++limits.storeDecodedBytes;
     ++limits.processDecodedBytes;

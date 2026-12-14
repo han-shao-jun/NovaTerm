@@ -76,10 +76,12 @@ private:
 /** @brief 顺序读者仅持最近一个块；不把整个扫描灌入共享 LRU。 */
 class HistoryReadCursor {
 public:
-    explicit HistoryReadCursor(ScrollbackSnapshot snapshot) : _snapshot(std::move(snapshot)) {}
+    explicit HistoryReadCursor(ScrollbackSnapshot snapshot, std::function<bool()> cancelled = {})
+        : _snapshot(std::move(snapshot)), _cancelled(std::move(cancelled)) {}
     PinnedHistoryLine lineAt(isize row);
 private:
     ScrollbackSnapshot _snapshot;
+    std::function<bool()> _cancelled;
     PinnedHistoryChunk _chunk;
     isize _first{-1};
     isize _last{-1};

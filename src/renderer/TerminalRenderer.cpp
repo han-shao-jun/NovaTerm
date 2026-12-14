@@ -5,7 +5,6 @@
 #include <QFutureWatcher>
 #include <QPromise>
 #include <QThreadPool>
-#include <QThread>
 #include <stdexcept>
 #include "core/ThreadNaming.h"
 #include <QKeyEvent>
@@ -805,7 +804,7 @@ void TerminalRenderer::copySelection()
         NovaTerm::setCurrentThreadName("nvterm-copy");
         QString text, error;
         try {
-            NovaTerm::HistoryReadCursor cursor(history);
+            NovaTerm::HistoryReadCursor cursor(history, [&] { return promise->isCanceled(); });
             for (int row = start.row; row <= end.row && !promise->isCanceled(); ++row) {
                 const auto displayIndex = layout.size() + row;
                 const NovaTerm::DisplayLine* display = row < 0 && displayIndex >= 0 && displayIndex < layout.size() ? &layout[displayIndex] : nullptr;
@@ -816,9 +815,6 @@ void TerminalRenderer::copySelection()
                 if (display) {
                     const auto documentRow = history.rowForLineId(display->lineId);
                     logical = cursor.lineAt(documentRow);
-                    while (logical.status() == NovaTerm::HistoryReadStatus::Busy && !promise->isCanceled()) {
-                        QThread::msleep(2); logical = cursor.lineAt(documentRow);
-                    }
                     if (!logical && !promise->isCanceled()) throw std::runtime_error(logical.error().empty() ? "history is unavailable" : logical.error());
                 }
                 const int first = row == start.row ? start.col : 0;

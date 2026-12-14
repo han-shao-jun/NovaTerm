@@ -177,7 +177,8 @@ private:
     void retireChunk(StoredChunk& stored, bool countAsEvicted);
     static isize lineBytes(const LogicalLine& line);
     void collectRetired() const;
-    void reportCharge() const;
+    isize retainedSnapshotBytes() const;
+    void reportCharge(isize retained) const;
 
     std::shared_ptr<HistoryCompressionService> _historyRuntime;
     std::shared_ptr<HistoryRegistration> _registration;

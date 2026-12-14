@@ -342,7 +342,7 @@ P8 的读取走 `TerminalSession::tryTerminalContext()` 与 Core 的 try-lock �
 
 本机 sudo/su 凭据分开保存；UI 的异步凭据入口由专用工作线程拥有独立系统连接。
 内存历史/LZ4（`novaterm_history`）、持久接收流录制（`novaterm_history_recording`）、离线历史读取与搜索（`novaterm_history_search`）与来源无关 `novaterm_evidence` 分别作为独立模块维护，组合边界与资源共享服务位于 `src/resources/`。
-- **内存历史与 LZ4**：`novaterm_core` 单向依赖纯 C++17 `novaterm_history`。`terminal.historyCompression.enabled` 默认 `false`；默认普通块目标 512 KiB、上限 1 MiB，热区保留 2 MiB，每终端 live 预算 1 GiB，进程共享解码缓存 32 MiB（每存储 8 MiB）。读取返回 `PinnedHistoryLine`/`PinnedHistoryChunk`，GUI 滚动仅触发有界 `CacheOnly` 准备与整页预读，不阻塞 Parser/UI。
+- **内存历史与 LZ4**：`novaterm_core` 单向依赖纯 C++17 `novaterm_history`。`terminal.historyCompression.enabled` 默认 `false`；默认普通块目标 512 KiB、上限 1 MiB，热区保留 2 MiB，每终端 live 预算 1 GiB，进程共享解码缓存 32 MiB（每存储 8 MiB）。读取返回 `PinnedHistoryLine`/`PinnedHistoryChunk`，GUI 滚动仅触发有界 `CacheOnly` 准备与整页预读，不阻塞 Parser/UI。重排、搜索与选区复制的后台顺序游标在解码竞争时等待共享资源通知，并定期复核取消与缓存 pin 释放。
 - **持久录制与离线查询**：唯一 `SessionInputPump` 在文件传输分流后、Framer 前向 `HistoryService` 提供只读原始字节；录制默认关闭、手动启停。启用统一 MCP 后已有录制可直接读取和搜索，不随终端关闭或 MCP 停用删除。
 - **终端解析批读约束**：`vterm_screen_get_cells()` 是 vendored libvterm 的 NovaTerm 扩展，只允许在 `VTAdapter` 内使用，与 `ScreenBuffer::writableRowSpan()` 配合按行同步。
 - **MCP 准入与文件后端**：终端交互、任务启动及提权请求默认省略 `inputToken`（采用请求到达点内部准入，显式旧令牌仍严格校验）；全 20 工具要求必填显示字段 `1_action`/`2_target`/`3_content`。`FileTransfers` 与 `SerialFileTransfers` 分别复用原 `SftpSession` 与 `SerialFileTransferController`/`TransferFileWorker`，本地安全读写后端已支持 Windows 与 Linux（macOS 未实现）。MCP 协议状态读取只查引用元数据不取密；托管提权适配器当前不可用，返回 `ELEVATION_ADAPTER_UNAVAILABLE`。

@@ -176,7 +176,7 @@ LogPage ChunkedScrollback::readLog(const LogRequest& request) const
             }
             break;
         }
-        if (page.status != LogStatus::Ok || !complete
+        if (!complete
             || bytes == request.maxBytes || work > request.maxBytes * 2 + 1024) {
             break;
         }

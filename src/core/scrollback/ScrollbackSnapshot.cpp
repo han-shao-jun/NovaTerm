@@ -68,7 +68,10 @@ PinnedHistoryLine HistoryReadCursor::lineAt(isize row)
     _first = view->documentStart;
     _last = _first + view->lineCount;
     _chunkFirstLine = view->firstLine;
-    _chunk = pinChunk(view->chunk, HistoryReadMode::Sequential);
+    const auto& chunk = view->chunk;
+    _chunk = _cancelled && chunk->encoded && chunk->reader
+        ? chunk->reader->readSequentialChunk(chunk->encoded, _cancelled)
+        : pinChunk(chunk, HistoryReadMode::Sequential);
     return _chunk.lineAt(_chunkFirstLine + row - _first);
 }
 } // namespace NovaTerm

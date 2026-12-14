@@ -17,7 +17,6 @@
 
 #include <algorithm>
 #include <condition_variable>
-#include <chrono>
 #include <iterator>
 #include <mutex>
 #include <optional>
@@ -233,7 +232,7 @@ public:
             }
             try {
               isize physicalRows = 0;
-              HistoryReadCursor historyCursor(request.snapshot);
+              HistoryReadCursor historyCursor(request.snapshot, [&] { return isCancelled(request.generation); });
               for (isize start = 0;
                    start < request.snapshot.lineCount();) {
                 const isize end = std::min(
@@ -248,10 +247,6 @@ public:
                         break;
                     }
                     auto line = historyCursor.lineAt(row);
-                    while (line.status() == HistoryReadStatus::Busy && !isCancelled(request.generation)) {
-                        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                        line = historyCursor.lineAt(row);
-                    }
                     if (!line && !isCancelled(request.generation)) throw std::runtime_error(line.error().empty() ? "history read failed" : line.error());
                     if (line) {
                         // 超长逻辑行由 wrapLine 按 MaxWrapCells 截断，此处

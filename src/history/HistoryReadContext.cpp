@@ -3,6 +3,8 @@
  */
 #include "HistoryReadContext.h"
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <list>
 #include <mutex>
 #include <algorithm>
@@ -11,6 +13,7 @@ namespace {
 using Charge = std::shared_ptr<std::atomic<std::size_t>>;
 
 struct DecodedEntry {
+    std::shared_ptr<std::condition_variable> available;
     Charge process;
     Charge store;
     std::weak_ptr<const EncodedHistoryBlock> block;
@@ -23,6 +26,7 @@ struct DecodedEntry {
         process->fetch_sub(amount);
         store->fetch_sub(amount);
         bytes -= amount;
+        available->notify_all();
     }
 
     ~DecodedEntry()
@@ -56,6 +60,7 @@ struct HistoryResources::State {
     explicit State(HistoryResourceLimits value) : limits(value), reserved(value.workerSlotBytes) {}
     HistoryResourceLimits limits;
     mutable std::mutex mutex;
+    std::shared_ptr<std::condition_variable> available{std::make_shared<std::condition_variable>()};
     Charge payload{std::make_shared<std::atomic<std::size_t>>(0)};
     Charge decoded{std::make_shared<std::atomic<std::size_t>>(0)};
     std::size_t reserved{0};
@@ -353,6 +358,7 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
             resources.loading.erase(
                 std::remove_if(resources.loading.begin(), resources.loading.end(), match),
                 resources.loading.end());
+            resources.available->notify_all();
         }
     } loading{*resources};
 
@@ -371,6 +377,7 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
         }
         entry->process = resources->decoded;
         entry->store = _state->decoded;
+        entry->available = resources->available;
         entry->bytes = charge;
         const auto store = _state->decoded;
         resources->loading.push_back({block, store});
@@ -412,6 +419,39 @@ PinnedHistoryChunk HistoryReadContext::readChunk(
     return {std::move(entry), data, count};
 }
 
+PinnedHistoryChunk HistoryReadContext::readSequentialChunk(
+    const std::shared_ptr<const EncodedHistoryBlock>& block, const std::function<bool()>& cancelled)
+{
+    const auto& resources = _state->resources;
+    for (;;) {
+        auto chunk = readChunk(block, HistoryReadMode::Sequential);
+        if (chunk.status() != HistoryReadStatus::Busy || cancelled())
+            return chunk;
+        const auto charge = decodeCharge(*block);
+        if (charge > resources->limits.storeDecodedBytes || charge > resources->limits.processDecodedBytes)
+            return PinnedHistoryChunk(HistoryReadStatus::DecodeError, "history block exceeds decode budget");
+
+        std::unique_lock<std::mutex> lock(resources->mutex);
+        // 缓存命中不需要新额度。外部缓存 pin 释放与调用方取消均可不经过资源锁，
+        // 因此为这两类状态保留有界复核，其他额度归还和解码完成直接通知。
+        resources->available->wait_for(lock, std::chrono::milliseconds(50), [&] {
+            const auto sameBlock = [&](const auto& entry) {
+                return entry->store == _state->decoded && entry->block.lock() == block;
+            };
+            if (std::any_of(resources->lru.begin(), resources->lru.end(), sameBlock))
+                return true;
+            for (const auto& loading : resources->loading) {
+                if (loading.store == _state->decoded && loading.block.lock() == block)
+                    return false;
+            }
+            return resources->canDecodeAfterTrim(_state->decoded, charge);
+        });
+        lock.unlock();
+        if (cancelled())
+            return chunk;
+    }
+}
+
 PinnedHistoryLine HistoryReadContext::read(
     std::shared_ptr<const EncodedHistoryBlock> block, isize row, HistoryReadMode mode)
 {
@@ -433,6 +473,7 @@ PinnedHistoryLine HistoryReadContext::copy(const LogicalLine& line)
         }
         entry->process = resources->decoded;
         entry->store = _state->decoded;
+        entry->available = resources->available;
         entry->bytes = charge;
     }
     entry->lines.push_back(line);

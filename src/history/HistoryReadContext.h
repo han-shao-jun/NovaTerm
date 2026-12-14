@@ -58,6 +58,9 @@ public:
     /** @brief 解码整个压缩块并返回块级句柄；CacheOnly 未命中返回 Pending/Busy。 */
     PinnedHistoryChunk readChunk(std::shared_ptr<const EncodedHistoryBlock> block,
                                  HistoryReadMode mode);
+    /** @brief 后台顺序读取遇到竞争时等待额度或解码完成；取消返回 Busy。 */
+    PinnedHistoryChunk readSequentialChunk(const std::shared_ptr<const EncodedHistoryBlock>& block,
+                                           const std::function<bool()>& cancelled);
     /** @brief 同步只解码一个普通块；CacheOnly 未命中返回 Pending/Busy。 */
     PinnedHistoryLine read(std::shared_ptr<const EncodedHistoryBlock> block,
                           isize row, HistoryReadMode mode);

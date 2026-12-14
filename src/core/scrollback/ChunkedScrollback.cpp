@@ -533,11 +533,8 @@ ScrollbackStatistics ChunkedScrollback::statistics() const
     }
     // 仍被旧快照持有的淘汰分块计入 retainedBySnapshots，便于排查内存
     // 无法回收的问题（通常是某个长生命周期快照未释放）。
-    for (const RetiredChunk& item : _retired) {
-        if (!item.chunk.expired())
-            result.retainedBySnapshots += item.bytes;
-    }
-    reportCharge();
+    result.retainedBySnapshots = retainedSnapshotBytes();
+    reportCharge(result.retainedBySnapshots);
     return result;
 }
 
@@ -545,12 +542,17 @@ ScrollbackStatistics ChunkedScrollback::statistics() const
 ChunkedScrollback::~ChunkedScrollback() {
     if (_historyRuntime) { _historyRuntime->unregisterStore(_registration); _historyRuntime->removeDiagnostic(_diagnosticId); }
 }
-void ChunkedScrollback::reportCharge() const {
+isize ChunkedScrollback::retainedSnapshotBytes() const {
+    isize retained = 0;
+    for (const auto& item : _retired) {
+        if (!item.chunk.expired()) retained += item.bytes;
+    }
+    return retained;
+}
+void ChunkedScrollback::reportCharge(isize retained) const {
     if (!_historyRuntime || !_diagnosticId) return;
     if (_active && _active->allocation) _active->allocation->set(std::size_t(_activeBytes));
-    std::size_t retained = 0;
-    for (const auto& item : _retired) if (!item.chunk.expired()) retained += std::size_t(item.bytes);
-    _historyRuntime->updateDiagnostic(_diagnosticId, std::size_t(std::max<isize>(0, _effectiveBytes)), retained);
+    _historyRuntime->updateDiagnostic(_diagnosticId, std::size_t(std::max<isize>(0, _effectiveBytes)), std::size_t(retained));
 }
 void ChunkedScrollback::setHistoryRuntime(std::shared_ptr<HistoryCompressionService> runtime,
                                         std::function<void()> wake) {
@@ -580,8 +582,11 @@ void ChunkedScrollback::setCompressionPolicy(HistoryCompressionPolicy policy) {
     // 关闭只取消新任务；旧块继续持 reader，不能在此一次性展开。
 }
 bool ChunkedScrollback::processHistory() {
-    reportCharge();
-    if (!_historyRuntime || !_registration) return false;
+    if (!_historyRuntime) return false;
+    if (!_registration) {
+        reportCharge(retainedSnapshotBytes());
+        return false;
+    }
     bool changed = false; HistoryCompletion result;
     while (_historyRuntime->take(_registration, result)) {
         if (result.epoch != _registration->epoch()) continue;
@@ -623,7 +628,9 @@ bool ChunkedScrollback::processHistory() {
             _nextCompressionChunkId = it->chunk->id + 1;
         }
     }
-    enforceLimits(); reportCharge(); return changed;
+    enforceLimits();
+    reportCharge(retainedSnapshotBytes());
+    return changed;
 }
 
 } // namespace NovaTerm
