@@ -93,6 +93,7 @@ TerminalSession::TerminalSession(TerminalCore* core, QObject* parent)
     , _streamFramer(std::make_unique<InteractiveStreamFramer>())
     , _commandCoordinator(std::make_unique<SessionCommandCoordinator>(
           _inputArbiter.get(), this))
+    , _interactiveProfile(ShellIntegration::profileFor(_config))
     , _core(core)
 {
     if (_core) {
@@ -112,6 +113,7 @@ TerminalSession::TerminalSession(RuntimeConfig config, QObject* parent)
     , _commandCoordinator(std::make_unique<SessionCommandCoordinator>(
           _inputArbiter.get(), this))
     , _config(std::move(config))
+    , _interactiveProfile(ShellIntegration::profileFor(_config))
     , _ownedCore(std::make_unique<TerminalCore>(80, 24))
     , _core(_ownedCore.get())
 {
@@ -166,14 +168,12 @@ void TerminalSession::attach(ITransport* transport, Ownership ownership,
 
     _transport = transport;
     _ownership = ownership;
+    if (_config.transportKind != config.transportKind || _config.transport != config.transport)
+        _interactiveProfile = ShellIntegration::profileFor(config);
     _config = std::move(config);
-    if (const auto interactiveProfile = ShellIntegration::profileFor(_config)) {
-        _streamFramer->configure(*interactiveProfile);
-        _commandCoordinator->configure(*interactiveProfile);
-    } else {
-        _streamFramer->configure(InteractiveCommandProfile{});
-        _commandCoordinator->configure(InteractiveCommandProfile{});
-    }
+    const auto profile = _interactiveProfile.value_or(InteractiveCommandProfile{});
+    _streamFramer->configure(profile);
+    _commandCoordinator->configure(profile);
     _inputArbiter->bind(transport, _statistics.generation);
     _streamFramer->reset();
     _commandCoordinator->reset();
@@ -214,7 +214,7 @@ void TerminalSession::attach(ITransport* transport, Ownership ownership,
 SessionTerminalController* TerminalSession::terminalController()
 {
     if (!_terminalController) {
-        const auto profile = ShellIntegration::profileFor(_config);
+        const auto& profile = _interactiveProfile;
         const bool integrated = profile && profile->shellIntegration && !profile->allowUnverifiedPrompt;
         QByteArray ending = "\r";
         const auto configured = _config.transport.value(QStringLiteral("interactiveLineEnding")).toString();

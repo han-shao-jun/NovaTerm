@@ -8,6 +8,7 @@
  */
 #pragma once
 
+#include "InteractiveCommandProfile.h"
 #include "SessionTypes.h"
 #include "TerminalContextProvider.h"
 #include "transport/ITransport.h"
@@ -70,6 +71,8 @@ public:
     [[nodiscard]] SessionId id() const noexcept { return _sessionId; }
     /** @brief 当前会话状态。 */
     [[nodiscard]] SessionState state() const noexcept { return _state; }
+    /** @brief 当前配置快照的交互能力；换绑时同步更新。 */
+    [[nodiscard]] const std::optional<InteractiveCommandProfile>& interactiveProfile() const noexcept { return _interactiveProfile; }
     /** @brief 运行时配置。 */
     [[nodiscard]] const RuntimeConfig& runtimeConfig() const noexcept { return _config; }
     /** @brief 会话统计。 */
@@ -307,6 +310,7 @@ private:
     SessionId _sessionId{QUuid::createUuid()};
     SessionState _state{SessionState::Created};
     RuntimeConfig _config;
+    std::optional<InteractiveCommandProfile> _interactiveProfile;
     SessionStatistics _statistics;
     std::unique_ptr<TerminalCore> _ownedCore;  ///< 内部拥有的核心（构造时创建）
     TerminalCore* _core{nullptr};               ///< 当前核心（可能借用或自有）

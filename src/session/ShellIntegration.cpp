@@ -47,7 +47,7 @@ std::optional<InteractiveCommandProfile> ShellIntegration::profileFor(
         const QRegularExpression expression(pattern);
         if (!expression.isValid())
             return std::nullopt;
-        profile.promptPattern = pattern;
+        profile.promptMatcher = expression;
         return profile;
     }
     // 无提示符串口仍保留行结束符、回显等配置元数据，不推断命令完成。

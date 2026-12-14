@@ -797,7 +797,7 @@ private:
             {
                 QMutexLocker lock(&_s.keyMutex);
                 while (_s.running.load(std::memory_order_acquire) && _s.keyDecision < 0)
-                    _s.keyWait.wait(&_s.keyMutex, 100);
+                    _s.keyWait.wait(&_s.keyMutex);
                 decision = _s.keyDecision;
             }
 

@@ -8,7 +8,6 @@
 
 #include <QByteArray>
 #include <QMetaType>
-#include <QRegularExpression>
 #include <QVector>
 
 #include <optional>
@@ -58,7 +57,6 @@ private:
         const QByteArray& body);
 
     InteractiveCommandProfile _profile;
-    QRegularExpression _promptMatcher; ///< _profile.promptPattern 的编译结果
     QByteArray _pending;
     bool _transactionActive{false};
     quint64 _promptGeneration{0};

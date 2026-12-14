@@ -2,7 +2,6 @@
  *  @brief 会话目录的弱引用、连接 epoch 与私有目标指纹。
  */
 #include "SessionDirectory.h"
-#include "ShellIntegration.h"
 #include "transport/SshTransport.h"
 #include <QCryptographicHash>
 #include <QSysInfo>
@@ -44,9 +43,7 @@ QString targetFingerprint(
         return fingerprint(hostKey.toUtf8() + '\0' + QByteArray::number(config.port)
             + '\0' + config.username.trimmed().toUtf8());
     }
-    const auto interactiveProfile = owner
-        ? ShellIntegration::profileFor(owner->runtimeConfig()) : std::nullopt;
-    if (interactiveProfile && !interactiveProfile->allowUnverifiedPrompt
+    if (owner && owner->interactiveProfile() && !owner->interactiveProfile()->allowUnverifiedPrompt
         && kind != TransportKind::LocalShell) {
         const auto& values = owner->runtimeConfig().transport;
         const QString endpoint = kind == TransportKind::Serial

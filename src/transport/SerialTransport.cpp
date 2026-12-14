@@ -323,15 +323,14 @@ private:
         if (!_port || !_port->isOpen() || _fatal) return;
         const auto current = _state->snapshot();
         if (current.generation != _generation || !current.connected) return;
+        if (_port->bytesToWrite() != 0) return;
         if (current.clearPending) {
             // 仅保留已经提交底层的一个小前缀。Windows Qt 6.8 的 PurgeComm
             // 会中止在途 WriteFile 并产生 ResourceError，不能用它伪造清写
             // 完成；新数据在此有限前缀排空和屏障确认之后才允许提交。
-            if (_port->bytesToWrite() != 0) { retry(); return; }
             if (_state->completeClear(_generation, current.writeEpoch))
                 _writeEpoch = current.writeEpoch;
         }
-        if (_port->bytesToWrite() != 0) return;
         // 底层只保留一个 1 KiB 前缀，取消不会继续排出整段 GUI 出件箱。
         const auto block = _state->takeWrite(_generation, 1024);
         if (block.bytes.isEmpty()) return;

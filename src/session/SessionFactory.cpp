@@ -95,7 +95,6 @@ SessionFactory::create(const RuntimeConfig& runtime,
         SshConfig config = NovaTerm::RuntimeConfigCodec::toSsh(
             runtime, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
         config.label = runtime.title;
-        config.environment = ShellIntegration::startupEnvironmentFor(runtime);
         if (!runtime.credentialRef.isEmpty()) {
             if (!credentials) {
                 if (error)

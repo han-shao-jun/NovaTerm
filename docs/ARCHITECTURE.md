@@ -321,7 +321,7 @@ P8 的读取走 `TerminalSession::tryTerminalContext()` 与 Core 的 try-lock �
 复用同一核验入口，不再通过创建执行器获取指纹。
 
 `SessionTerminalController` 由 Session 按需拥有，
-通过 Core 有界队列编码文本、按键、粘贴和设备行尾，再经唯一 Arbiter/Transport
+复用当前会话配置快照的交互能力和提示符正则。控制器通过 Core 有界队列编码文本、按键、粘贴和设备行尾，再经唯一 Arbiter/Transport
 写入。普通用户输出、协议回复和 Agent 编码结果按 Parser 顺序发布；同一批次
 更早的用户输入会先触发抢占，DSR/DA 回复不会冒充用户输入。非空 Agent 输入
 使 Coordinator 中的提示符证据失效，并由 Controller 跟踪输入状态，空输入保留原就绪状态。

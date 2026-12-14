@@ -1146,14 +1146,15 @@ void SessionTests::configuredDevicePromptDoesNotProbeTransport()
     QVERIFY(unconfigured);
     QVERIFY(!unconfigured->allowUnverifiedPrompt);
     QVERIFY(!unconfigured->shellIntegration);
-    QVERIFY(unconfigured->promptPattern.isEmpty());
+    QVERIFY(!unconfigured->promptMatcher);
     QCOMPARE(unconfigured->lineEnding, QByteArrayLiteral("\r"));
 
     runtime.transport.insert(QStringLiteral("interactivePromptPattern"),
                              QStringLiteral("device> $"));
     const auto profile = ShellIntegration::profileFor(runtime);
     QVERIFY(profile);
-    QCOMPARE(profile->promptPattern, QStringLiteral("device> $"));
+    QVERIFY(profile->promptMatcher);
+    QCOMPARE(profile->promptMatcher->pattern(), QStringLiteral("device> $"));
 
     FakeTransport transport;
     QVERIFY(transport.connectToHost());

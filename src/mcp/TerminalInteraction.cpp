@@ -11,7 +11,6 @@
 #include "protocol/ToolCodec.h"
 #include "session/SessionTerminalController.h"
 #include "session/SessionInputPump.h"
-#include "session/ShellIntegration.h"
 #include "transport/SerialTransport.h"
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -868,13 +867,13 @@ public:
                                  QJsonObject& ioStatus) const
     {
         const auto ending = ctrl->lineEnding();
-        const auto profile = ShellIntegration::profileFor(entry.session->runtimeConfig());
+        const auto& profile = entry.session->interactiveProfile();
         configuration = {
             {"lineEnding", ending == "\r\n" ? "crlf" : ending == "\n" ? "lf" : "cr"},
             {"remoteEcho", profile ? QJsonValue(profile->remoteEcho) : QJsonValue(QJsonValue::Null)},
             {"promptConfigured", profile
                 ? QJsonValue((profile->shellIntegration && !profile->allowUnverifiedPrompt)
-                             || !profile->promptPattern.isEmpty())
+                             || profile->promptMatcher.has_value())
                 : QJsonValue(QJsonValue::Null)},
             {"serial", QJsonValue(QJsonValue::Null)}
         };

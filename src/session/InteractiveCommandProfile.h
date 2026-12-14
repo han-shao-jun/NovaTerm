@@ -5,7 +5,8 @@
 #pragma once
 
 #include <QByteArray>
-#include <QString>
+#include <QRegularExpression>
+#include <optional>
 #include <QtTypes>
 
 /** @brief Session 交互命令使用的 framing 基础配置。 */
@@ -13,7 +14,7 @@ struct InteractiveCommandProfile
 {
     QByteArray markerPrefix{QByteArrayLiteral("\x1b]633;NT;")};
     QByteArray lineEnding{QByteArrayLiteral("\r")};
-    QString promptPattern;
+    std::optional<QRegularExpression> promptMatcher; ///< 配置解析时校验并编译，供会话共享。
     int promptSilenceMs{150};
     bool remoteEcho{true};
     bool shellIntegration{false};
