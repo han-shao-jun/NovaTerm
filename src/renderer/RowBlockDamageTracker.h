@@ -104,10 +104,7 @@ public:
         }
 
         auto& cached = _rowHashes[row];
-        if (cached.size() != blockCount) {
-            cached.fill(0, blockCount);
-            _validRows[row] = false;
-        }
+        Q_ASSERT(cached.size() == blockCount);
 
         for (int block = 0; block < blockCount; ++block) {
             const int start = block * BlockColumns;

@@ -484,8 +484,8 @@ void MainWindow::refreshDockResizeHighlight()
     }
     updateDockResizeHighlight(mapFromGlobal(globalPosition));
     // 拖动分隔条时 Qt 进入鼠标抓取循环，移动事件可能不再派发到窗口内的
-    // 控件；按住左键期间持续安排单次检查，松开后自然停止。
-    if (dragging)
+    // 控件；仅在分隔条拖动期间持续安排单次检查。
+    if (dragging && _activeDockResizeKind != DockResizeKind::None)
         scheduleDockResizeHoverCheck();
 }
 

@@ -430,6 +430,7 @@ void TerminalRenderer::setColorScheme(const TerminalColorScheme& scheme)
 void TerminalRenderer::setHighlightRules(
     QVector<NovaTerm::TerminalHighlightRule> rules)
 {
+    rules.removeIf([](const auto& rule) { return !rule.pattern.isValid(); });
     _highlightRules = std::move(rules);
     requestFullFrame();
 }
