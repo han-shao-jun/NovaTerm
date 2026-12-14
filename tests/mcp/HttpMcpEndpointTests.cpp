@@ -400,17 +400,70 @@ private slots:
         Harness h;
         QVERIFY(h.start());
         QList<QByteArray> sessions;
+        std::vector<std::unique_ptr<QNetworkAccessManager>> pools;
+        QList<QNetworkReply*> activeReplies;
         for (int i = 0; i < MaxClients; ++i) {
             sessions.append(h.initialize());
             QVERIFY(!sessions.last().isEmpty());
+            if (i % 4 == 0)
+                pools.push_back(std::make_unique<QNetworkAccessManager>());
+            auto message = TestSupport::presentedRpc(toolCall(i + 2));
+            QNetworkRequest request{h.url};
+            request.setTransferTimeout(std::chrono::seconds(5));
+            request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+            request.setRawHeader("Accept", "application/json, text/event-stream");
+            request.setRawHeader("Authorization", "Bearer one");
+            request.setRawHeader("MCP-Protocol-Version", "2025-11-25");
+            request.setRawHeader("Mcp-Session-Id", sessions.last());
+            activeReplies.append(pools.back()->post(
+                request, QJsonDocument(message).toJson(QJsonDocument::Compact)));
         }
+        QTRY_COMPARE(h.messages.size(), MaxClients);
         auto* overflow = h.post({{"jsonrpc", "2.0"}, {"id", 1}, {"method", "initialize"},
             {"params", QJsonObject{{"protocolVersion", ProtocolVersion}, {"capabilities", QJsonObject{}},
                 {"clientInfo", QJsonObject{{"name", "test"}, {"version", "1"}}}}}});
         QTRY_VERIFY(overflow->isFinished());
         QCOMPARE(status(overflow), 429);
+        overflow->deleteLater();
         h.endpoint.closeConnection(QString::fromLatin1(sessions.first()));
+        QTRY_VERIFY(activeReplies.first()->isFinished());
         QVERIFY(!h.initialize().isEmpty());
+        for (auto* reply : activeReplies) {
+            reply->abort();
+            reply->deleteLater();
+        }
+    }
+    void fullPoolEvictsOldestIdleSession()
+    {
+        Harness h;
+        QVERIFY(h.start());
+        QList<QByteArray> sessions;
+        for (int i = 0; i < MaxClients; ++i) {
+            sessions.append(h.initialize());
+            QVERIFY(!sessions.last().isEmpty());
+        }
+        // 刷新最早创建的会话，使 sessions[1] 成为最久未活跃的空闲会话。
+        auto* keepAlive = h.post({{"jsonrpc", "2.0"}, {"id", 2}, {"method", "ping"}}, sessions.first());
+        QTRY_VERIFY(keepAlive->isFinished());
+        QCOMPARE(status(keepAlive), 200);
+        keepAlive->deleteLater();
+
+        const auto replacement = h.initialize();
+        QVERIFY(!replacement.isEmpty());
+        QCOMPARE(h.peers.size(), MaxClients);
+        QVERIFY(!h.peers.contains(QString::fromLatin1(sessions.at(1))));
+        QVERIFY(h.peers.contains(QString::fromLatin1(sessions.first())));
+        QVERIFY(h.peers.contains(QString::fromLatin1(replacement)));
+
+        auto* evictedReply = h.post({{"jsonrpc", "2.0"}, {"id", 3}, {"method", "ping"}}, sessions.at(1));
+        QTRY_VERIFY(evictedReply->isFinished());
+        QCOMPARE(status(evictedReply), 404);
+        evictedReply->deleteLater();
+
+        auto* aliveReply = h.post({{"jsonrpc", "2.0"}, {"id", 4}, {"method", "ping"}}, sessions.first());
+        QTRY_VERIFY(aliveReply->isFinished());
+        QCOMPARE(status(aliveReply), 200);
+        aliveReply->deleteLater();
     }
 };
 QTEST_GUILESS_MAIN(HttpMcpEndpointTests)

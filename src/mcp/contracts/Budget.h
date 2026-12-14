@@ -29,7 +29,7 @@ inline constexpr std::chrono::milliseconds SerialFileUploadMaxTimeout{3600000};
 inline constexpr quint64 SerialFileUploadBitsPerByte = 32;
 
 // --- 接入与请求调度 -------------------------------------------------------
-inline constexpr int MaxClients = 4;
+inline constexpr int MaxClients = 16;
 inline constexpr int MaxActiveRequests = 8;
 inline constexpr int MaxQueuedRequests = 10;
 inline constexpr int MaxWireCalls = MaxActiveRequests + MaxQueuedRequests;

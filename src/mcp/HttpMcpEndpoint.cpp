@@ -29,6 +29,7 @@ public:
         QPointer<WireSession> wire;
         bool modern{false};
         qint64 touched{0};
+        quint64 touchSeq{0};
     };
     struct Exchange {
         QString peer;
@@ -55,10 +56,7 @@ public:
             const auto peers = contexts.keys();
             for (const auto &peer : peers) {
                 const auto context = contexts.value(peer);
-                bool active = context.wire && context.wire->hasPendingCalls();
-                for (const auto &exchange : exchanges)
-                    active = active || exchange.peer == peer;
-                if (!active && now() - context.touched > ContextLifetimeMs)
+                if (!isContextActive(peer, context) && now() - context.touched > ContextLifetimeMs)
                     close(peer);
             }
         });
@@ -151,13 +149,42 @@ public:
             exchange.wire->deleteLater();
         }
     }
+    bool isContextActive(const QString &peer, const Context &context) const
+    {
+        if (context.wire && context.wire->hasPendingCalls())
+            return true;
+        for (const auto &exchange : exchanges) {
+            if (exchange.peer == peer)
+                return true;
+        }
+        return false;
+    }
+    bool evictOldestIdleContext()
+    {
+        QString victim;
+        quint64 oldestSeq = 0;
+        for (auto it = contexts.cbegin(); it != contexts.cend(); ++it) {
+            if (isContextActive(it.key(), it.value()))
+                continue;
+            if (victim.isEmpty() || it.value().touchSeq < oldestSeq) {
+                victim = it.key();
+                oldestSeq = it.value().touchSeq;
+            }
+        }
+        if (victim.isEmpty())
+            return false;
+        close(victim);
+        return true;
+    }
     bool attach(const QString &peer, const QString &client, bool modern)
     {
         if (contexts.contains(peer))
             return contexts.value(peer).client == client;
-        if (contexts.size() >= MaxClients || !backend.attach(peer, client))
+        if (contexts.size() >= MaxClients && !evictOldestIdleContext())
             return false;
-        Context context{client, {}, modern, now()};
+        if (!backend.attach(peer, client))
+            return false;
+        Context context{client, {}, modern, now(), ++nextTouchSeq};
         contexts.insert(peer, context);
         if (!timer.isActive())
             timer.start();
@@ -339,7 +366,9 @@ public:
             }
             wire = contexts.value(peer).wire;
         }
-        contexts[peer].touched = now();
+        auto &context = contexts[peer];
+        context.touched = now();
+        context.touchSeq = ++nextTouchSeq;
         const bool hasId = message.contains("id");
         const bool notificationOrResponse = !hasId || rpcMethod.isEmpty();
         if (notificationOrResponse) {
@@ -375,6 +404,7 @@ public:
     HttpMcpServer io;
     QTimer timer;
     bool stopping{false};
+    quint64 nextTouchSeq{0};
     QHash<QString, Context> contexts;
     QHash<QString, Exchange> exchanges;
     QHash<QString, QPointer<WireSession>> jobs;
