@@ -533,6 +533,7 @@ typedef struct {
   char     width;
   VTermScreenCellAttrs attrs;
   VTermColor fg, bg;
+  uint32_t link_id; /* 宿主分配的超链接标识，0 表示无链接。 */
 } VTermScreenCell;
 
 typedef struct {
@@ -606,6 +607,7 @@ typedef enum {
 
 int vterm_screen_get_attrs_extent(const VTermScreen *screen, VTermRect *extent, VTermPos pos, VTermAttrMask attrs);
 
+void vterm_screen_set_link_id(VTermScreen *screen, uint32_t id);
 int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCell *cell);
 
 /**

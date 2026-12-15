@@ -2157,6 +2157,8 @@ void vterm_state_set_lf_implies_cr(VTermState *state, int enabled)
 
 void vterm_state_reset(VTermState *state, int hard)
 {
+  if(state->vt->screen)
+    vterm_screen_set_link_id(state->vt->screen, 0);
   state->scrollregion_top = 0;
   state->scrollregion_bottom = -1;
   state->scrollregion_left = 0;

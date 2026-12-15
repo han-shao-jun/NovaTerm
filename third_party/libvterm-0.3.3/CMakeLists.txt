@@ -28,7 +28,9 @@ target_include_directories(libvterm
 )
 
 # 隐藏内部符号，仅导出 vterm.h 中声明的 API
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+if(MSVC)
+    target_compile_options(libvterm PRIVATE /utf-8)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     # 与原始 Makefile 保持一致的警告级别
     target_compile_options(libvterm PRIVATE -Wall -Wpedantic)
     

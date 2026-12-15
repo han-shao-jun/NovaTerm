@@ -40,12 +40,14 @@ typedef struct
 {
   uint32_t chars[VTERM_MAX_CHARS_PER_CELL];
   ScreenPen pen;
+  uint32_t link_id;
 } ScreenCell;
 
 struct VTermScreen
 {
   VTerm *vt;
   VTermState *state;
+  uint32_t link_id;
 
   const VTermScreenCallbacks *callbacks;
   void *cbdata;
@@ -83,6 +85,7 @@ struct VTermScreen
 static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
 {
   cell->chars[0] = 0;
+  cell->link_id = 0;
   cell->pen = screen->pen;
 }
 
@@ -90,6 +93,7 @@ static inline void clearcell(const VTermScreen *screen, ScreenCell *cell)
 static inline void erasecell(const VTermScreen *screen, ScreenCell *cell, int dwl, int dhl)
 {
   cell->chars[0] = 0;
+  cell->link_id = 0;
   cell->pen = (ScreenPen){ .fg = screen->pen.fg, .bg = screen->pen.bg, .dwl = dwl, .dhl = dhl };
 }
 
@@ -220,6 +224,11 @@ static VTermRect whole_glyphs_in_row(const ScreenCell *row, int cols, VTermRect 
   return rect;
 }
 
+void vterm_screen_set_link_id(VTermScreen *screen, uint32_t id)
+{
+  screen->link_id = id;
+}
+
 static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
 {
   VTermScreen *screen = user;
@@ -246,10 +255,12 @@ static int putglyph(VTermGlyphInfo *info, VTermPos pos, void *user)
 
   for(int col = 1; col < width; col++) {
     cell[col].chars[0] = (uint32_t)-1;
+    cell[col].link_id = screen->link_id;
     cell[col].pen.wrap_padding = 0;
     cell[col].pen.protected_cell = info->protected_cell;
   }
 
+  cell->link_id = screen->link_id;
   cell->pen.protected_cell = info->protected_cell;
   cell->pen.dwl            = info->dwl;
   cell->pen.dhl            = info->dhl;
@@ -618,6 +629,7 @@ static void import_scrollback_row(VTermScreen *screen, ScreenCell *row, int cols
     ScreenCell *dst = &row[col];
     clearcell(screen, dst);
     memcpy(dst->chars, src->chars, sizeof(dst->chars));
+    dst->link_id = src->link_id;
     dst->pen.bold = src->attrs.bold;
     dst->pen.underline = src->attrs.underline;
     dst->pen.italic = src->attrs.italic;
@@ -1187,6 +1199,7 @@ int vterm_screen_get_cell(const VTermScreen *screen, VTermPos pos, VTermScreenCe
       break;
   }
 
+  cell->link_id = intcell->link_id;
   cell->attrs.bold      = intcell->pen.bold;
   cell->attrs.underline = intcell->pen.underline;
   cell->attrs.italic    = intcell->pen.italic;
@@ -1243,6 +1256,7 @@ int vterm_screen_get_cells(const VTermScreen *screen, int row,
     for(; i < VTERM_MAX_CHARS_PER_CELL; i++)
       cell->chars[i] = 0;
 
+    cell->link_id = intcell->link_id;
     cell->attrs.bold      = intcell->pen.bold;
     cell->attrs.underline = intcell->pen.underline;
     cell->attrs.italic    = intcell->pen.italic;
