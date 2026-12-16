@@ -11,6 +11,7 @@
 #include <QStringList>
 #include <QWidget>
 
+class ElaCheckBox;
 class ElaComboBox;
 class ElaIconButton;
 class ElaLineEdit;
@@ -74,6 +75,7 @@ private:
     ElaLineEdit* _path{nullptr};
     ElaIconButton* _browse{nullptr};
     ElaText* _sizeLabel{nullptr};
+    ElaCheckBox* _startRz{nullptr};
     ElaLineEdit* _expectedSize{nullptr};
     ElaText* _hint{nullptr};
     ElaPushButton* _start{nullptr};

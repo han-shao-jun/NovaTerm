@@ -15,6 +15,7 @@ struct SerialTransferRequest {
     QString destination; ///< 接收 X 的完整目标路径，Y/Z 的接收目录。
     std::optional<quint64> expectedSize; ///< 仅 X 接收的已知长度，不猜测填充。
     std::function<bool()> admission; ///< GUI admission callback.
+    bool startRemoteRz{false}; ///< 仅 GUI 明确选择的 ZMODEM 路径发送，独占后启动对端。
     std::optional<SerialTransferSourceSpec> source; ///< ZMODEM 单源发送，不与路径字段混用。
 };
 struct SerialTransferProgress {

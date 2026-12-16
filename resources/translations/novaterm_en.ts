@@ -1481,6 +1481,14 @@ Built with:
 <context>
     <name>SerialFileTransferDialog</name>
     <message>
+        <source>Run rz on the device</source>
+        <translation>Run rz on the device</translation>
+    </message>
+    <message>
+        <source>Make sure the device is at a shell prompt. Start will send rz followed by Enter.</source>
+        <translation>Make sure the device is at a shell prompt. Start will send rz followed by Enter.</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="238"/>
         <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="247"/>
         <source>Transfer completed.</source>

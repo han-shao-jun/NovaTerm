@@ -12,6 +12,7 @@
 #include "session/transfer/SerialFileTransferController.h"
 #include "service/LanguageManager.h"
 
+#include "ElaCheckBox.h"
 #include "ElaComboBox.h"
 #include "ElaIconButton.h"
 #include "ElaLineEdit.h"
@@ -116,6 +117,10 @@ SerialTransferPanel::SerialTransferPanel(QWidget* parent)
     form->addWidget(_sizeLabel, 3, 0, Qt::AlignVCenter);
     form->addWidget(_expectedSize, 3, 1);
     cardLayout->addLayout(form);
+    _startRz = new ElaCheckBox(card);
+    _startRz->setProperty("serialTransferRole", QStringLiteral("startRemoteRz"));
+    cardLayout->addWidget(_startRz);
+    connect(_startRz, &QCheckBox::toggled, this, &SerialTransferPanel::updateSetup);
 
     // 只显示需要用户处理的提示（如 XMODEM 选了多个文件）；常规说明放在开始按钮的悬停提示里。
     _hint = NovaTerm::Ui::createCaptionText(QString{}, card, 12);
@@ -211,11 +216,17 @@ void SerialTransferPanel::setSessionContext(const QString& label,
         resetForm();
     }
     bindController(controller);
+    if (sessionChanged)
+        updateSetup();
     updateState();
 }
 
 void SerialTransferPanel::resetForm()
 {
+    {
+        const QSignalBlocker blocker(_startRz);
+        _startRz->setChecked(false);
+    }
     _files.clear();
     _path->clear();
     _path->setToolTip(QString{});
@@ -260,9 +271,16 @@ void SerialTransferPanel::bindController(SerialFileTransferController* controlle
     }));
     _progress = _controller->progress();
     if (_controller->isActive()) {
-        const QSignalBlocker blocker(_send);
-        _send->setChecked(_progress.direction == NovaTerm::FileTransfer::Direction::Send);
-        _receive->setChecked(!_send->isChecked());
+        const bool sending = _progress.direction == NovaTerm::FileTransfer::Direction::Send;
+        const bool directionChanged = _send->isChecked() != sending;
+        {
+            const QSignalBlocker sendBlocker(_send);
+            const QSignalBlocker receiveBlocker(_receive);
+            _send->setChecked(sending);
+            _receive->setChecked(!sending);
+        }
+        if (directionChanged)
+            updateSetup();
     }
 }
 
@@ -328,6 +346,7 @@ void SerialTransferPanel::startTransfer()
     input.direction = direction();
     input.files = _files;
     input.destination = _path->text();
+    input.startRemoteRz = _startRz->isChecked();
     input.expectedSizeText = _expectedSize->text();
     SerialTransferRequest request;
     if (const QString error = Form::buildRequest(input, &request); !error.isEmpty()) {
@@ -361,9 +380,21 @@ void SerialTransferPanel::updateSetup()
     _browse->setToolTip(_path->placeholderText());
     _sizeLabel->setVisible(receiveX);
     _expectedSize->setVisible(receiveX);
+    const bool canStartRz = sending && protocol() == SerialTransferProtocol::Zmodem;
+    _startRz->setVisible(canStartRz);
+    if (!canStartRz && _startRz->isChecked()) {
+        const QSignalBlocker blocker(_startRz);
+        _startRz->setChecked(false);
+    }
+
+    const QString rzPrompt = QCoreApplication::translate("SerialFileTransferDialog",
+        "Make sure the device is at a shell prompt. Start will send rz followed by Enter.");
+    _startRz->setToolTip(rzPrompt);
 
     // 操作说明与覆盖/取消规则放在开始按钮的悬停提示中，窄栏只保留需要处理的提示。
-    QString tooltip = sending
+    QString tooltip = _startRz->isChecked()
+        ? rzPrompt
+        : sending
         ? QCoreApplication::translate("SerialFileTransferDialog",
             "On the device, start its receiving program with the same protocol, then click Start.")
         : QCoreApplication::translate("SerialFileTransferDialog",
@@ -376,12 +407,16 @@ void SerialTransferPanel::updateSetup()
     _start->setToolTip(tooltip);
 
     const bool tooManyForXmodem = sending && xmodem && _files.size() > 1;
-    _hint->setText(tooManyForXmodem
-        ? QCoreApplication::translate("SerialFileTransferDialog",
+    QString hint;
+    if (tooManyForXmodem) {
+        hint = QCoreApplication::translate("SerialFileTransferDialog",
             "XMODEM sends one file at a time. %1 files are selected; choose a single file or switch to YMODEM/ZMODEM.")
-            .arg(_files.size())
-        : QString{});
-    _hint->setVisible(tooManyForXmodem);
+            .arg(_files.size());
+    } else if (_startRz->isChecked()) {
+        hint = rzPrompt;
+    }
+    _hint->setText(hint);
+    _hint->setVisible(!hint.isEmpty());
 }
 
 void SerialTransferPanel::updateState()
@@ -391,7 +426,7 @@ void SerialTransferPanel::updateState()
 
     for (QWidget* control : {static_cast<QWidget*>(_protocol), static_cast<QWidget*>(_send),
                              static_cast<QWidget*>(_receive), static_cast<QWidget*>(_path),
-                             static_cast<QWidget*>(_browse), static_cast<QWidget*>(_expectedSize)})
+                             static_cast<QWidget*>(_browse), static_cast<QWidget*>(_startRz), static_cast<QWidget*>(_expectedSize)})
         control->setEnabled(available && !active);
     for (QWidget* label : {static_cast<QWidget*>(_protocolLabel), static_cast<QWidget*>(_directionLabel),
                            static_cast<QWidget*>(_pathLabel), static_cast<QWidget*>(_sizeLabel)})
@@ -431,10 +466,15 @@ void SerialTransferPanel::updateProgress(const SerialTransferProgress& progress)
     {
         // 传输可能由右键菜单的传输窗口发起，面板方向跟随实际传输。
         const bool sending = progress.direction == NovaTerm::FileTransfer::Direction::Send;
-        const QSignalBlocker sendBlocker(_send);
-        const QSignalBlocker receiveBlocker(_receive);
-        _send->setChecked(sending);
-        _receive->setChecked(!sending);
+        const bool directionChanged = _send->isChecked() != sending;
+        {
+            const QSignalBlocker sendBlocker(_send);
+            const QSignalBlocker receiveBlocker(_receive);
+            _send->setChecked(sending);
+            _receive->setChecked(!sending);
+        }
+        if (directionChanged)
+            updateSetup();
     }
     _status->setText(progress.preparing
         ? QCoreApplication::translate("SerialFileTransferDialog", "Preparing transfer…")
@@ -487,6 +527,7 @@ void SerialTransferPanel::retranslateUi()
     _expectedSize->setAccessibleName(_sizeLabel->text());
     _expectedSize->setPlaceholderText(
         QCoreApplication::translate("SerialFileTransferDialog", "Optional, 0–4294967295"));
+    _startRz->setText(QCoreApplication::translate("SerialFileTransferDialog", "Run rz on the device"));
     _start->setText(QCoreApplication::translate("SerialFileTransferDialog", "Start"));
     _cancel->setText(QCoreApplication::translate("SerialFileTransferDialog", "Cancel Transfer"));
     _openWindow->setToolTip(tr("Open in transfer window"));

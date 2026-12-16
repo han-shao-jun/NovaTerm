@@ -125,6 +125,57 @@ std::optional<QByteArray> sourcePayload(const QByteArray& wire)
 class SerialFileTransferTests : public QObject {
     Q_OBJECT
 private slots:
+    void remoteRzAfterActivation() {
+        QTemporaryDir dir;
+        QFile file(dir.filePath(QStringLiteral("example.bin")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("abc"), 3);
+        file.close();
+        SourceChannel channel;
+        auto io = channel.channel();
+        bool earlyWrite = false;
+        io.write = [&](QByteArrayView bytes) -> qint64 {
+            earlyWrite |= !channel.reserved || channel.activations != 1;
+            channel.output.append(bytes.first(1));
+            return 1;
+        };
+        SerialFileTransferController controller(io);
+        SerialTransferRequest request;
+        request.files = {file.fileName()};
+        request.startRemoteRz = true;
+        QVERIFY(controller.start(request));
+        QTRY_COMPARE(channel.output, QByteArray("rz\r"));
+        controller.acceptBytes(QByteArray("rz\r\n"));
+        QCOMPARE(channel.output, QByteArray("rz\r"));
+        sourcePeerHeader(controller, FT::ZFrame::ReceiveInit);
+        auto hasFileHeader = [&] {
+            FT::ZmodemCodec codec;
+            for (qsizetype i = 3; i < channel.output.size(); ++i) {
+                if (const auto ev = codec.feed(quint8(channel.output.at(i)));
+                    ev && ev->kind == FT::ZEventKind::Header && ev->frame == FT::ZFrame::File) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QTRY_VERIFY(hasFileHeader());
+        QVERIFY(!earlyWrite);
+        controller.cancel();
+        QTRY_VERIFY(!controller.isActive());
+    }
+    void remoteRzRejectedWithSourceAdapter() {
+        SourceChannel channel;
+        SerialFileTransferController controller(channel.channel());
+        auto trace = std::make_shared<SourceTrace>();
+        trace->contents = QByteArray("payload");
+        auto request = sourceRequest(trace);
+        request.startRemoteRz = true;
+        QVERIFY(!controller.start(request));
+        QVERIFY(!controller.isActive());
+        QVERIFY(!channel.reserved);
+        QVERIFY(channel.output.isEmpty());
+        QCOMPARE(trace->opened.load(), 0);
+    }
     void synchronousStartDeletionDoesNotOpenSource() {
         SourceChannel channel;
         QPointer<SerialFileTransferController> controller = new SerialFileTransferController(channel.channel());

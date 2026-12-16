@@ -8,6 +8,7 @@
 #include <ElaDialog.h>
 #include <QPointer>
 
+class ElaCheckBox;
 class ElaComboBox;
 class ElaLineEdit;
 class ElaProgressBar;
@@ -53,6 +54,7 @@ private:
     ElaComboBox* _protocol{nullptr};
     ElaComboBox* _direction{nullptr};
     ElaLineEdit* _path{nullptr};
+    ElaCheckBox* _startRz{nullptr};
     ElaLineEdit* _expectedSize{nullptr};
     ElaPushButton* _browse{nullptr};
     ElaPushButton* _start{nullptr};

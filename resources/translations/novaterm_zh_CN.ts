@@ -1480,6 +1480,14 @@ Built with:
 <context>
     <name>SerialFileTransferDialog</name>
     <message>
+        <source>Run rz on the device</source>
+        <translation>在设备上执行 rz</translation>
+    </message>
+    <message>
+        <source>Make sure the device is at a shell prompt. Start will send rz followed by Enter.</source>
+        <translation>请确认设备已进入 Shell 命令行。点击“开始”将发送 rz 和回车。</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/widgets/SerialFileTransferDialog.cpp" line="238"/>
         <location filename="../../src/ui/widgets/SerialTransferPanel.cpp" line="247"/>
         <source>Transfer completed.</source>

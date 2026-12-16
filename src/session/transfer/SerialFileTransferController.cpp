@@ -944,6 +944,7 @@ bool SerialFileTransferController::start(const SerialTransferRequest& request, q
             || !request.files.isEmpty()
             || !request.destination.isEmpty()
             || request.expectedSize
+            || request.startRemoteRz
             || !request.source->open
             || !validSerialTransferSourceName(request.source->name))) {
         d.error = QCoreApplication::translate("SerialFileTransferController", "Invalid source adapter request");
@@ -1061,6 +1062,9 @@ bool SerialFileTransferController::start(const SerialTransferRequest& request, q
                     current.progress.totalBytes = total;
                 }
                 auto& config = current.prepared.config;
+                config.zmodemStartRz = current.request.startRemoteRz && !current.request.source
+                    && current.request.protocol == SerialTransferProtocol::Zmodem
+                    && current.request.direction == FT::Direction::Send;
                 if (current.request.protocol == SerialTransferProtocol::XmodemChecksum)
                     config.xmodemMode = FT::XmodemMode::Checksum;
                 else if (current.request.protocol == SerialTransferProtocol::Xmodem1K)

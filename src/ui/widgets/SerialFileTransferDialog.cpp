@@ -5,6 +5,7 @@
 #include "SerialTransferForm.h"
 #include "session/transfer/SerialFileTransferController.h"
 #include "service/LanguageManager.h"
+#include "ElaCheckBox.h"
 #include "ElaComboBox.h"
 #include "ElaLineEdit.h"
 #include "ElaProgressBar.h"
@@ -19,6 +20,7 @@
 #include <QLocale>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -132,6 +134,10 @@ SerialFileTransferDialog::SerialFileTransferDialog(
     form->addLayout(sizeRow, 2, 1, 1, 3);
 
     settingsLayout->addLayout(form);
+    _startRz = new ElaCheckBox(settingsCard);
+    _startRz->setProperty("serialTransferRole", QStringLiteral("startRemoteRz"));
+    settingsLayout->addWidget(_startRz);
+    connect(_startRz, &QCheckBox::toggled, this, &SerialFileTransferDialog::updateSetup);
 
     _note = NovaTerm::Ui::createCaptionText(QString{}, settingsCard, 12);
     settingsLayout->addWidget(_note);
@@ -301,7 +307,17 @@ void SerialFileTransferDialog::updateSetup()
         : receiveX ? tr("Full path of the new file") : tr("Choose a receiving folder"));
     _sizeLabel->setVisible(receiveX);
     _expectedSize->setVisible(receiveX);
-    _instructions->setText(sending
+    const bool canStartRz = sending
+        && static_cast<SerialTransferProtocol>(_protocol->currentData().toInt())
+            == SerialTransferProtocol::Zmodem;
+    _startRz->setVisible(canStartRz);
+    if (!canStartRz && _startRz->isChecked()) {
+        const QSignalBlocker blocker(_startRz);
+        _startRz->setChecked(false);
+    }
+    _instructions->setText(_startRz->isChecked()
+        ? tr("Make sure the device is at a shell prompt. Start will send rz followed by Enter.")
+        : sending
         ? tr("On the device, start its receiving program with the same protocol, then click Start.")
         : tr("On the device, start its sending program with the same protocol, then click Start."));
     QString note = tr("Existing files will not be overwritten. Cancelling sends a protocol cancel sequence and keeps the serial port connected.");
@@ -333,7 +349,7 @@ void SerialFileTransferDialog::setActive(bool active)
 {
     _active = active;
     for (auto* control : {static_cast<QWidget*>(_protocol), static_cast<QWidget*>(_direction),
-            static_cast<QWidget*>(_path), static_cast<QWidget*>(_expectedSize),
+            static_cast<QWidget*>(_path), static_cast<QWidget*>(_startRz), static_cast<QWidget*>(_expectedSize),
             static_cast<QWidget*>(_browse)})
         control->setEnabled(!active && _controller);
     _start->setEnabled(!active && _controller);
@@ -399,6 +415,7 @@ void SerialFileTransferDialog::startTransfer()
     input.direction = direction();
     input.files = _files;
     input.destination = _path->text();
+    input.startRemoteRz = _startRz->isChecked();
     input.expectedSizeText = _expectedSize->text();
     SerialTransferRequest request;
     if (const QString error = Form::buildRequest(input, &request); !error.isEmpty()) {
@@ -479,6 +496,7 @@ void SerialFileTransferDialog::retranslateUi()
     _expectedSize->setAccessibleName(tr("Exact size (bytes)"));
     _expectedSize->setPlaceholderText(tr("Optional, 0–4294967295"));
     _browse->setText(tr("Browse…"));
+    _startRz->setText(tr("Run rz on the device"));
     _start->setText(tr("Start"));
     _cancel->setText(tr("Cancel Transfer"));
     _close->setText(tr("Close"));

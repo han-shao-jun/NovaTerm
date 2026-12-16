@@ -81,7 +81,11 @@ bool ZmodemEngine::onStart(TimePoint now)
     }
     if (_request.direction == Direction::Send) {
         _phase = Phase::WaitInit;
-        sendPacket(ZmodemCodec::header(ZFrame::RequestInit, 0, ZHeaderFormat::Hex), now);
+        // 命令复用有界输出和部分写确认，但不进入可重传包；只使用握手总期限。
+        if (_request.config.zmodemStartRz)
+            emitBytes(Bytes{'r', 'z', '\r'});
+        else
+            sendPacket(ZmodemCodec::header(ZFrame::RequestInit, 0, ZHeaderFormat::Hex), now);
     } else {
         _phase = Phase::ReceiveHeader;
         sendInit(now);
@@ -171,6 +175,11 @@ void ZmodemEngine::event(ZEvent item, TimePoint now)
         cancel(now);
         return;
     }
+    // 对端 Shell 可能回显命令或提示文本，握手前不要向其回写协议反馈。
+    if (_phase == Phase::WaitInit && _request.config.zmodemStartRz
+        && (item.kind == ZEventKind::Error || item.frame == ZFrame::Nak
+            || item.frame == ZFrame::Challenge))
+        return;
     if (item.kind == ZEventKind::Error) {
         if (!retry())
             return;

@@ -57,6 +57,7 @@ struct Input {
     QStringList files;
     QString destination;
     QString expectedSizeText;
+    bool startRemoteRz{false};
 };
 
 /**
@@ -80,6 +81,7 @@ inline QString buildRequest(const Input& input, SerialTransferRequest* request)
             return QCoreApplication::translate("SerialFileTransferDialog",
                 "Choose no more than %1 files.").arg(NovaTerm::FileTransfer::MaxFiles);
         result.files = input.files;
+        result.startRemoteRz = input.startRemoteRz && input.protocol == SerialTransferProtocol::Zmodem;
     } else {
         result.destination = input.destination;
         if (result.destination.isEmpty())

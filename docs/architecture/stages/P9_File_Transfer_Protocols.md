@@ -2,7 +2,7 @@
 
 **状态：纯 C++ 协议库、串口 Session 接线、侧边“串口文件传输”面板、完整传输窗口及 MCP UART/ZMODEM 发送工具均已接入；Linux 与 Windows 软件测试通过，macOS 与真实 UART 文件传输验收待补**
 
-> **范围说明**：纯协议库位于 `src/filetransfer/`，不依赖 Qt 或 Transport；串口接线经 `src/session/transfer/` 的 Qt 门面（`novaterm_serial_transfer`）完成，UI 提供侧边 `SerialTransferPanel`（串口标签下替换 SFTP 面板）及完整 `SerialFileTransferDialog`。MCP 的 UART/ZMODEM 发送工具复用同一 `SerialFileTransferController` 与 `TransferFileWorker` 安全源工厂（见 [MCP 现行契约](P8_AI_MCP_Interface/02_Current_MCP_Contract.md)）。自动探测握手与自动注入设备命令不在范围内。
+> **范围说明**：纯协议库位于 `src/filetransfer/`，不依赖 Qt 或 Transport；串口接线经 `src/session/transfer/` 的 Qt 门面（`novaterm_serial_transfer`）完成，UI 提供侧边 `SerialTransferPanel`（串口标签下替换 SFTP 面板）及完整 `SerialFileTransferDialog`。MCP 的 UART/ZMODEM 发送工具复用同一 `SerialFileTransferController` 与 `TransferFileWorker` 安全源工厂（见 [MCP 现行契约](P8_AI_MCP_Interface/02_Current_MCP_Contract.md)）。仅 GUI 可显式选择在 ZMODEM 发送时启动远端 `rz`；不自动探测普通终端流，MCP 不注入命令。
 
 ## 目标
 
@@ -408,7 +408,9 @@ X/Y 的 ACK 不携带包号，未宣称能识别所有已排空后的任意迟�
 3. 接收 X 指定新的文件路径，可选填写真实字节数；留空时保留末包填充，
    不按 0x1A/0x00 内容猜长度。接收 Y/Z 指定目录，文件名来自协议元信息。
 4. 先选择好文件/目标，再在设备端启动相应收发程序，点击“开始”。
-   窗口不自动发送设备命令；串口对端可以是 shell、bootloader 或设备 CLI。
+   若设备已在空白 Shell 提示符且支持 `rz`，也可在窗口或侧边面板勾选“在设备上执行 rz”后直接开始 ZMODEM 发送。
+   此选项默认关闭。文件准备、输出屏障及入站接管完成后，发送引擎通过现有输出队列仅写一次 `rz\r`，
+   不发送初始 ZRQINIT，不重发命令，按原握手总期限等待合法 ZRINIT。手动输入不触发任何检测。
 5. 通过传输窗口或侧边面板查看方向、文件、字节、批次进度、耗时与结果；两者观察
    同一控制器，任一处发起的传输都可在另一处查看或取消。取消时发送协议 CAN 序列并保持串口连接，
    文件/协议错误仍可断开，用户通过既有连接动作或 Enter 重连。

@@ -40,6 +40,7 @@ struct TransferConfig {
     TimePoint closingTimeoutMs{3000};
     unsigned maxRetries{10};
     bool zmodemCrc32{true};
+    bool zmodemStartRz{false}; ///< 发送端仅一次输出 rz 回车，等待 ZRINIT，不重发命令。
 };
 struct TransferRequest {
     Direction direction{Direction::Receive};

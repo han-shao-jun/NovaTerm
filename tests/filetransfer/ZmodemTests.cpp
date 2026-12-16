@@ -244,6 +244,67 @@ void metadataTests()
     action=receiver.takeAction(); check(action && action->kind==ActionKind::FinishFile,"unknown size finish");
     receiver.completeOperation(action->id,{},0);
 }
+void remoteRzTests()
+{
+    ZmodemEngine sender;
+    TransferRequest send;
+    send.direction = Direction::Send;
+    send.files = {{"s", 10}};
+    send.config.zmodemStartRz = true;
+    check(sender.start(send, 0), "rz start");
+    check(drain(sender) == Bytes{'r', 'z', '\r'}, "only rz before handshake");
+    feed(sender, Bytes{'r', 'z', '\r', '\n', '*', 0x18, 'X'});
+    feed(sender, ZmodemCodec::header(ZFrame::Nak, 0, ZHeaderFormat::Hex));
+    feed(sender, ZmodemCodec::header(ZFrame::Challenge, 0x1234U, ZHeaderFormat::Hex));
+    sender.advance(send.config.handshakeRetryMs);
+    check(sender.pendingOutput().empty()
+          && sender.progress().retransmissions == 0
+          && sender.nextDeadline() == send.config.handshakeTimeoutMs,
+          "no rz retry or handshake probes");
+    sender.advance(send.config.handshakeTimeoutMs);
+    check(sender.progress().error == Error::Timeout, "rz handshake timeout");
+
+    check(sender.start(send, 0), "rz restart for full send");
+    check(drain(sender) == Bytes{'r', 'z', '\r'}, "rz emitted once on restart");
+    feed(sender, Bytes{'r', 'z', '\r', '\n', '*', 0x18, 'X'});
+    feed(sender, ZmodemCodec::header(ZFrame::ReceiveInit, 0x21002000U, ZHeaderFormat::Hex));
+    {
+        const auto fileFrame = drain(sender);
+        ZmodemCodec codec;
+        std::optional<ZEvent> header;
+        for (const auto byte : fileFrame) {
+            if (auto item = codec.feed(byte); item && item->kind == ZEventKind::Header) {
+                header = std::move(item);
+                break;
+            }
+        }
+        check(header && header->frame == ZFrame::File, "rz handshake transitions to ZFILE");
+    }
+    feed(sender, ZmodemCodec::header(ZFrame::ResumePosition, 0, ZHeaderFormat::Hex));
+    auto action = sender.takeAction();
+    check(action && action->kind == ActionKind::ReadAt && action->count == 10, "rz read action");
+    OperationResult readResult;
+    readResult.bytes.assign(10, 0x42);
+    check(sender.completeOperation(action->id, std::move(readResult), 0), "rz read complete");
+    check(!drain(sender).empty(), "rz data packet");
+    feed(sender, ZmodemCodec::header(ZFrame::Ack, 10, ZHeaderFormat::Hex));
+    check(!drain(sender).empty(), "rz eof packet");
+    feed(sender, ZmodemCodec::header(ZFrame::ReceiveInit, 0, ZHeaderFormat::Hex));
+    action = sender.takeAction();
+    check(action && action->kind == ActionKind::FinishFile, "rz finish file action");
+    check(sender.completeOperation(action->id, {}, 0), "rz finish complete");
+    check(!drain(sender).empty(), "rz zfin packet");
+    feed(sender, ZmodemCodec::header(ZFrame::Finish, 0, ZHeaderFormat::Hex));
+    check(drain(sender) == Bytes{'O', 'O'}
+          && sender.progress().state == State::Completed
+          && sender.progress().completedFiles == 1,
+          "rz transfer completes");
+
+    send.config.zmodemStartRz = false;
+    check(sender.start(send, 0), "manual sender restart");
+    check(drain(sender) == ZmodemCodec::header(ZFrame::RequestInit, 0, ZHeaderFormat::Hex),
+          "manual start still sends ZRQINIT");
+}
 void senderFeedbackTests()
 {
     ZmodemEngine sender; TransferRequest send;
@@ -410,6 +471,6 @@ void batchTests(bool crc32)
 }
 int main()
 { ProtocolSizeTests::matrix(ProtocolSizeTests::Mode::Z16); ProtocolSizeTests::matrix(ProtocolSizeTests::Mode::Z32); codecTests(); codecSizeBoundaries(); declaredSizeBoundaries(); committedOffsetTests(); errorTests(); duplicateMetadataBudgetTests(); metadataTests();
-  senderFeedbackTests(); closingTests(); metadataBudgetTests();
+  remoteRzTests(); senderFeedbackTests(); closingTests(); metadataBudgetTests();
   challengeRetryTests(); timingAndBudgetTests(); batchTests(false); batchTests(true);
   std::cout << "ZMODEM tests passed\n"; }

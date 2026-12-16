@@ -1,8 +1,10 @@
 /** @file SerialFileTransferDialogTests.cpp @brief 串口传输窗口状态与生命周期测试。 */
 #include "ui/widgets/SerialFileTransferDialog.h"
+#include "ui/widgets/SerialTransferForm.h"
 #include "ui/widgets/SerialTransferPanel.h"
 #include "session/transfer/SerialFileTransferController.h"
 #include "ElaApplication.h"
+#include "ElaCheckBox.h"
 #include "ElaComboBox.h"
 #include "ElaIconButton.h"
 #include "ElaRadioButton.h"
@@ -36,6 +38,69 @@ class SerialFileTransferDialogTests final : public QObject
     Q_OBJECT
 private slots:
     void initTestCase() { eApp->init(); }
+
+    void remoteRzRequiresExplicitZmodemSend()
+    {
+        SerialFileTransferController controller({});
+        SerialFileTransferDialog dialog(&controller, NovaTerm::FileTransfer::Direction::Send);
+        SerialTransferPanel panel;
+        panel.setSessionContext(QStringLiteral("COM6"), &controller);
+        auto* mainRz = transferControl<ElaCheckBox>(dialog, "startRemoteRz");
+        auto* sideRz = transferControl<ElaCheckBox>(panel, "startRemoteRz");
+        for (auto* box : {mainRz, sideRz}) {
+            QVERIFY(box && !box->isHidden() && !box->isChecked());
+            box->setChecked(true);
+        }
+        QVERIFY(!sideRz->toolTip().isEmpty());
+
+        auto* dialogProtocol = transferControl<ElaComboBox>(dialog, "transferProtocol");
+        dialogProtocol->setCurrentIndex(0);
+        QVERIFY(mainRz->isHidden() && !mainRz->isChecked());
+        dialogProtocol->setCurrentIndex(4);
+        QVERIFY(!mainRz->isHidden() && !mainRz->isChecked());
+        mainRz->setChecked(true);
+        dialog.setDirection(NovaTerm::FileTransfer::Direction::Receive);
+        QVERIFY(mainRz->isHidden() && !mainRz->isChecked());
+
+        panel.setSessionContext(QStringLiteral("COM7"), &controller);
+        QVERIFY(!sideRz->isChecked());
+        sideRz->setChecked(true);
+        auto* panelProtocol = transferControl<ElaComboBox>(panel, "panelProtocol");
+        panelProtocol->setCurrentIndex(0);
+        QVERIFY(sideRz->isHidden() && !sideRz->isChecked());
+        panelProtocol->setCurrentIndex(4);
+        QVERIFY(!sideRz->isHidden() && !sideRz->isChecked());
+        sideRz->setChecked(true);
+        transferControl<ElaRadioButton>(panel, "panelReceive")->setChecked(true);
+        QVERIFY(sideRz->isHidden() && !sideRz->isChecked());
+
+        // 外部（完整窗口）发起接收时，侧边面板应同步隐藏并取消勾选 startRemoteRz。
+        transferControl<ElaRadioButton>(panel, "panelSend")->setChecked(true);
+        QVERIFY(!sideRz->isHidden() && !sideRz->isChecked());
+        sideRz->setChecked(true);
+        SerialTransferProgress externalReceive;
+        externalReceive.active = true;
+        externalReceive.transferId = 9;
+        externalReceive.direction = NovaTerm::FileTransfer::Direction::Receive;
+        controller.activeChanged(true);
+        controller.progressChanged(externalReceive);
+        QVERIFY(sideRz->isHidden() && !sideRz->isChecked() && !sideRz->isEnabled());
+        controller.activeChanged(false);
+        QVERIFY(sideRz->isHidden() && !sideRz->isChecked());
+
+        // 表单构造仅在 ZMODEM 发送时保留 startRemoteRz。
+        NovaTerm::Ui::SerialTransferForm::Input input;
+        input.protocol = SerialTransferProtocol::Zmodem;
+        input.direction = NovaTerm::FileTransfer::Direction::Send;
+        input.files = {QStringLiteral("a.bin")};
+        input.startRemoteRz = true;
+        SerialTransferRequest request;
+        QVERIFY(NovaTerm::Ui::SerialTransferForm::buildRequest(input, &request).isEmpty());
+        QVERIFY(request.startRemoteRz);
+        input.protocol = SerialTransferProtocol::Ymodem;
+        QVERIFY(NovaTerm::Ui::SerialTransferForm::buildRequest(input, &request).isEmpty());
+        QVERIFY(!request.startRemoteRz);
+    }
 
     void protocolControlsFollowReceiveMode()
     {
@@ -76,6 +141,7 @@ private slots:
         controller.progressChanged(progress);
         QVERIFY(!transferControl<ElaComboBox>(dialog, "transferProtocol")->isEnabled());
         QVERIFY(!transferControl<ElaComboBox>(dialog, "transferDirection")->isEnabled());
+        QVERIFY(!transferControl<ElaCheckBox>(dialog, "startRemoteRz")->isEnabled());
         QVERIFY(!transferControl<ElaPushButton>(dialog, "transferStart")->isEnabled());
         QVERIFY(transferControl<ElaPushButton>(dialog, "transferCancel")->isEnabled());
         auto* bar = transferControl<ElaProgressBar>(dialog, "transferProgress");
