@@ -68,6 +68,7 @@ public:
      *        在持有外部 modelMutex 的线程内调用，回调同步触发。
      */
     void writeInput(ByteView data);
+    std::string linkTarget(uint32_t id) const;
 
     /**
      * @brief 刷新尚未发布的脏区域，触发 damage 回调。

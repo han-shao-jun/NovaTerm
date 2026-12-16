@@ -852,6 +852,23 @@ void TerminalView::setupContextMenu(const QPoint& pos)
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setMenuItemHeight(27);
 
+    // 菜单弹出后终端仍可能滚动，操作始终指向右击时的地址。
+    const QPoint local = _renderer->mapFrom(this, pos);
+    if (_renderer->rect().contains(local)) {
+        const QString link = _renderer->linkAtPosition(local);
+        if (!link.isEmpty()) {
+            connect(menu->addElaIconAction(ElaIconType::Link, tr("Open Link")),
+                    &QAction::triggered, _renderer, [renderer = _renderer, link] {
+                renderer->openNetworkLink(link);
+            });
+            connect(menu->addElaIconAction(ElaIconType::Copy, tr("Copy Link Address")),
+                    &QAction::triggered, this, [link] {
+                QApplication::clipboard()->setText(link);
+            });
+            menu->addSeparator();
+        }
+    }
+
     connect(menu->addElaIconAction(ElaIconType::Copy, tr("Copy")),
             &QAction::triggered, _renderer, &TerminalRenderer::copySelection);
 

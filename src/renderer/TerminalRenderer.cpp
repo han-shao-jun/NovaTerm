@@ -19,7 +19,7 @@
 #include <QByteArray>
 #include <QClipboard>
 #include <QDesktopServices>
-#include <QRegularExpression>
+#include <QCursor>
 #include <QUrl>
 #include <QDebug>
 #include <QElapsedTimer>
@@ -203,6 +203,9 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
                 NovaTerm::DirtyRegion visible = region;
                 visible.startRow += _scrollLine;
                 visible.endRow += _scrollLine;
+                if (_hoverCell && _hoverCell->y() >= region.startRow
+                    && _hoverCell->y() < region.endRow)
+                    clearLinkHover();
                 _renderScheduler->schedule(visible, revision);
             });
 
@@ -291,6 +294,7 @@ TerminalRenderer::TerminalRenderer(TerminalCore* core, QWidget* parent)
         if (!batch.completed)
             return;
         _reflowInFlight = false;
+        clearLinkHover();
         _historyLayout = std::move(_pendingHistoryLayout);
         _layoutColumns = _pendingLayoutColumns;
         if (_selectAllPending && _layoutColumns == _core->columns())
@@ -675,6 +679,7 @@ void TerminalRenderer::publishScrollState()
         && _scrollLine == _publishedScrollOffset) {
         return;
     }
+    clearLinkHover();
     _publishedMaximumOffset = maximumOffset;
     _publishedScrollOffset = _scrollLine;
     emit scrollStateChanged(maximumOffset, _scrollLine);
@@ -1704,6 +1709,10 @@ void TerminalRenderer::resizeTerminalToViewport()
 
 void TerminalRenderer::keyPressEvent(QKeyEvent* event)
 {
+    if (event->key() == Qt::Key_Control && underMouse())
+        updateLinkHover(mapFromGlobal(QCursor::pos()), event->modifiers() | Qt::ControlModifier);
+    else if (event->key() == Qt::Key_Shift)
+        clearLinkHover();
     emit activityDetected();
 
     if (!isModifierOnlyKey(event->key()))
@@ -1792,79 +1801,109 @@ QVariant TerminalRenderer::inputMethodQuery(
 //  鼠标事件
 // ═══════════════════════════════════════════════════════════════════
 
-QString TerminalRenderer::networkLinkAt(const QPoint& screenCell) const
+NovaTerm::TerminalLink TerminalRenderer::networkLinkAt(const QPoint& target) const
 {
-    const std::vector<NovaTerm::Cell> cells =
-        _core->screenRowSnapshot(screenCell.y());
-    if (screenCell.x() < 0 || screenCell.x() >= int(cells.size()))
-        return {};
-
-    QString row;
-    row.reserve(int(cells.size()));
-    QVector<int> utf16Columns;
-    utf16Columns.reserve(int(cells.size()));
-    for (int column = 0; column < int(cells.size()); ++column) {
-        const NovaTerm::Cell& cell = cells[std::size_t(column)];
-        QString text;
-        if (cell.isWideContinuation() || cell.chars[0] == 0) {
-            text = QLatin1Char(' ');
-        } else {
-            for (const auto codepoint : cell.chars) {
-                if (codepoint == 0)
-                    break;
-                const char32_t scalar = static_cast<char32_t>(codepoint);
-                text += QString::fromUcs4(&scalar, 1);
+    const auto snapshot = _core->logicalRowSnapshot(target.y());
+    NovaTerm::TerminalLinkDetector detector(target);
+    bool includeLive = target.y() >= 0;
+    if (target.y() < 0 || snapshot.joinsHistory) {
+        const qsizetype count = _historyLayout.size();
+        const qsizetype index = count + std::min(-1, target.y());
+        if (index < 0 || _layoutColumns != snapshot.columns)
+            return {};
+        const auto& display = _historyLayout[index];
+        const auto line = snapshot.history.lineById(display.lineId);
+        if (!line)
+            return {};
+        const bool joinsLive = snapshot.joinsHistory && !line->hardBreak
+            && display.lineId == snapshot.history.lastLineId();
+        if (includeLive && !joinsLive)
+            return {};
+        // 按实际重排切片恢复列号，历史末行可与活动屏首行属于同一逻辑行。
+        for (auto i = index - display.wrapIndex; i < count && i >= 0; ++i) {
+            const auto& part = _historyLayout[i];
+            if (part.lineId != display.lineId)
+                break;
+            if (part.endCell > qsizetype(line->cells.size()))
+                return {};
+            for (auto j = part.startCell; j < part.endCell; ++j)
+                detector.append(line->cells[j], int(i - count), int(j - part.startCell));
+        }
+        includeLive = joinsLive;
+    }
+    if (includeLive) {
+        int row = snapshot.firstRow;
+        int col = 0;
+        for (const auto& cell : snapshot.cells) {
+            detector.append(cell, row, col);
+            if (++col == snapshot.columns) {
+                col = 0;
+                ++row;
             }
         }
-        row += text;
-        for (qsizetype unit = 0; unit < text.size(); ++unit)
-            utf16Columns.push_back(column);
     }
+    const auto id = detector.linkId();
+    return detector.resolve(id ? _core->linkTarget(id) : QString{});
+}
 
-    static const QRegularExpression urlPattern(
-        QStringLiteral(R"((?:https?://|www\.)[^\s<>"']+)"),
-        QRegularExpression::CaseInsensitiveOption);
-    auto match = urlPattern.globalMatch(row);
-    while (match.hasNext()) {
-        const auto found = match.next();
-        const int start = found.capturedStart();
-        int end = found.capturedEnd();
-        while (end > start && QStringLiteral(".,;:!?)]}").contains(row.at(end - 1)))
-            --end;
-        if (start >= utf16Columns.size() || end <= start
-            || end > utf16Columns.size()) {
-            continue;
-        }
-        const int firstColumn = utf16Columns[start];
-        const int lastColumn = utf16Columns[end - 1];
-        if (screenCell.x() < std::min(firstColumn, lastColumn)
-            || screenCell.x() > std::max(firstColumn, lastColumn)) {
-            continue;
-        }
-
-        QString text = row.mid(start, end - start);
-        if (text.startsWith(QStringLiteral("www."), Qt::CaseInsensitive))
-            text.prepend(QStringLiteral("https://"));
-        const QUrl url(text, QUrl::StrictMode);
-        if ((url.scheme() == QStringLiteral("http")
-             || url.scheme() == QStringLiteral("https"))
-            && !url.host().isEmpty()) {
-            return url.toString();
-        }
-        return {};
-    }
-    return {};
+QString TerminalRenderer::linkAtPosition(const QPointF& position) const
+{
+    return networkLinkAt(widgetToCell(position)).address;
 }
 
 void TerminalRenderer::openNetworkLink(const QString& link)
 {
     const QUrl url(link, QUrl::StrictMode);
-    if ((url.scheme() == QStringLiteral("http")
-         || url.scheme() == QStringLiteral("https"))
-        && !url.host().isEmpty()
-        && !QDesktopServices::openUrl(url)) {
+    if (NovaTerm::TerminalLinkDetector::isWebUrl(url) && !QDesktopServices::openUrl(url))
         emit linkOpenFailed(link);
+}
+
+void TerminalRenderer::clearLinkHover()
+{
+    _hoverCell.reset();
+    if (_hoverLink.address.isEmpty())
+        return;
+    _hoverLink = {};
+    setCursor(Qt::IBeamCursor);
+    requestOverlayFrame();
+}
+
+void TerminalRenderer::updateLinkHover(const QPointF& position, Qt::KeyboardModifiers modifiers)
+{
+    if (!(modifiers & Qt::ControlModifier) || (modifiers & Qt::ShiftModifier)
+        || !rect().contains(position.toPoint())) {
+        clearLinkHover();
+        return;
     }
+    const auto cell = widgetToCell(position);
+    if (_hoverCell == cell)
+        return;
+    _hoverCell = cell;
+    for (const auto& span : _hoverLink.spans) {
+        if (span.contains(cell))
+            return;
+    }
+    const bool hadLink = !_hoverLink.address.isEmpty();
+    _hoverLink = networkLinkAt(cell);
+    if (hadLink || !_hoverLink.address.isEmpty()) {
+        setCursor(_hoverLink.address.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+        requestOverlayFrame();
+    }
+}
+
+void TerminalRenderer::keyReleaseEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Control)
+        clearLinkHover();
+    else if (event->key() == Qt::Key_Shift && underMouse())
+        updateLinkHover(mapFromGlobal(QCursor::pos()), event->modifiers());
+    QRhiWidget::keyReleaseEvent(event);
+}
+
+void TerminalRenderer::leaveEvent(QEvent* event)
+{
+    clearLinkHover();
+    QRhiWidget::leaveEvent(event);
 }
 
 void TerminalRenderer::promotePendingLinkToSelection(const QPointF& position)
@@ -1886,19 +1925,17 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
     emit activityDetected();
     setFocus();
 
-    _pendingLinkClick = false;
-    _pendingLinkUrl.clear();
-    // 链接命中只针对实时屏幕：回看历史时 widgetToScreenCell 得到的行号
-    // 对应的是实时屏幕行而非用户所见的历史行，会打开看不见的链接。
+    if (event->button() == Qt::LeftButton) {
+        _pendingLinkClick = false;
+        _pendingLinkUrl.clear();
+    }
     if (event->button() == Qt::LeftButton
-        && _scrollLine == 0
-        && _core->mouseTrackingMode() == NovaTerm::MouseTrackingMode::None
         && !event->modifiers().testFlag(Qt::ShiftModifier)
         && event->modifiers().testFlag(Qt::ControlModifier)) {
-        const QPoint screenCell = widgetToScreenCell(event->position());
-        const QString link = networkLinkAt(screenCell);
+        const QString link = linkAtPosition(event->position());
         if (!link.isEmpty()) {
             clearSelection();
+            _activeGestureIsVtMouse = false;
             _pendingLinkClick = true;
             _pendingLinkPressPosition = event->position();
             _pendingLinkSelectionCell = widgetToCell(event->position());
@@ -1910,7 +1947,7 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
         }
     }
 
-    // VT 鼠标跟踪开启时左键手势归应用：任何开启 ?1000/?1002/?1003 的 TUI
+    // 除上述 Ctrl+链接外，VT 鼠标跟踪开启时左键手势归应用：任何开启 ?1000/?1002/?1003 的 TUI
     // （vim、htop、opencode、claude 等）都自带选中与点击语义，本地选区
     // 让位；按住 Shift 强制走本地选区（xterm 逃生口，与各 TUI 自己的
     // "Shift+拖选走原生复制"提示语义一致）。
@@ -1955,6 +1992,10 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
 
 void TerminalRenderer::mouseMoveEvent(QMouseEvent* event)
 {
+    if (event->buttons() == Qt::NoButton)
+        updateLinkHover(event->position(), event->modifiers());
+    else
+        clearLinkHover();
     if (_pendingLinkClick && event->buttons().testFlag(Qt::LeftButton)) {
         if ((event->position() - _pendingLinkPressPosition).manhattanLength()
             >= QApplication::startDragDistance()) {
@@ -2206,6 +2247,7 @@ void TerminalRenderer::focusInEvent(QFocusEvent* event)
 
 void TerminalRenderer::focusOutEvent(QFocusEvent* event)
 {
+    clearLinkHover();
     QWidget::focusOutEvent(event);
     _core->focusOut();
     _preeditLabel->clear();
@@ -2772,6 +2814,14 @@ quint64 TerminalRenderer::rebuildOverlays(
     appendSearchCommands(overlays, rows, columns);
     // 在搜索高亮之上重绘选中文字，光标保留自身的块体与前景色。
     appendSelectionInkCommands(overlays, rows, columns);
+    for (const auto& span : _hoverLink.spans) {
+        const int row = span.y() + _scrollLine;
+        if (row < 0 || row >= rows)
+            continue;
+        overlays.push_back(makeSolidCommand(NovaTerm::RenderCommandType::Underline,
+            QRectF(span.x() * _cellWidth, (row + 1) * _cellHeight - 1,
+                   span.width() * _cellWidth, 1), _scheme.foreground));
+    }
     appendCursorCommand(overlays, cursor, rows, columns);
     const quint64 commandCount = quint64(overlays.size());
     _commandBuffer.swapOverlays(overlays);

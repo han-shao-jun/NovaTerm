@@ -1408,6 +1408,41 @@ bool TerminalCore::getCell(int row, int col, NovaTerm::Cell& out) const
     return true;
 }
 
+QString TerminalCore::linkTarget(uint32_t id) const
+{
+    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
+    return QString::fromStdString(_runtime->adapter->linkTarget(id));
+}
+
+TerminalCore::LogicalRowSnapshot TerminalCore::logicalRowSnapshot(int row) const
+{
+    std::lock_guard<std::mutex> locker(_runtime->modelMutex);
+    const auto& screen = _runtime->screen;
+    LogicalRowSnapshot result;
+    result.columns = screen.columns();
+    if (row >= screen.rows() || !result.columns)
+        return result;
+    int first = std::max(0, row);
+    while (first > 0 && screen.rowContinuation(first))
+        --first;
+    result.firstRow = first;
+    result.joinsHistory = first == 0 && screen.rowContinuation(0)
+        && !_runtime->adapter->alternateScreen();
+    if (row < 0 || result.joinsHistory)
+        result.history = _runtime->scrollback.snapshot();
+    if (row < 0 && !result.joinsHistory)
+        return result;
+    int end = std::max(0, row) + 1;
+    while (end < screen.rows() && screen.rowContinuation(end))
+        ++end;
+    result.cells.reserve(std::size_t(end - first) * result.columns);
+    for (int i = first; i < end; ++i) {
+        const auto* begin = screen.cellAt(i, 0);
+        result.cells.insert(result.cells.end(), begin, begin + result.columns);
+    }
+    return result;
+}
+
 std::vector<NovaTerm::Cell> TerminalCore::screenRowSnapshot(int row) const
 {
     std::lock_guard<std::mutex> locker(_runtime->modelMutex);

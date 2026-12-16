@@ -123,6 +123,8 @@ struct Cell
     CellAttributes attributes;
     TerminalColor foreground;
     TerminalColor background;
+    bool wrapPadding{false}; // 宽字符折行前的占位，不属于逻辑文本。
+    uint32_t linkId{0}; // 会话内 OSC 8 标识，0 表示普通文本。
 
     // 是否为宽字符的视觉延续 Cell（无独立字形）。
     bool isWideContinuation() const

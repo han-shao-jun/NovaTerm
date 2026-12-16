@@ -121,6 +121,16 @@ public:
 
     // ── 模型查询（持有 modelMutex，可由 GUI 线程调用）──
     bool getCell(int row, int col, NovaTerm::Cell& out) const;
+    /** 命中测试只复制同一逻辑行的活动部分。历史前缀由调用方按稳定行 ID 读取。 */
+    struct LogicalRowSnapshot {
+        int firstRow{0};
+        int columns{0};
+        std::vector<NovaTerm::Cell> cells;
+        NovaTerm::ScrollbackSnapshot history;
+        bool joinsHistory{false};
+    };
+    [[nodiscard]] LogicalRowSnapshot logicalRowSnapshot(int row) const;
+    [[nodiscard]] QString linkTarget(uint32_t id) const;
     /** @brief 在一次模型锁内复制活动屏幕指定行，用于轻量级命中测试。 */
     [[nodiscard]] std::vector<NovaTerm::Cell> screenRowSnapshot(int row) const;
 

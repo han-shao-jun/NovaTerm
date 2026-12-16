@@ -14,6 +14,8 @@
 #include <vterm.h>
 
 #include <algorithm>
+#include <deque>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <utility>
@@ -133,6 +135,8 @@ void populateCell(const VTermScreenCell& source, Cell& cell)
         cell.chars[index] = source.chars[index];
     if (index < count)
         cell.chars[index] = 0;
+    cell.linkId = source.link_id;
+    cell.wrapPadding = source.attrs.wrap_padding;
     cell.width = static_cast<uint8_t>(std::max(1, int(source.width)));
     cell.attributes = fromVTermAttributes(source.attrs);
     cell.foreground = fromVTermColor(source.fg);
@@ -151,6 +155,7 @@ VTermScreenCell toVTermCell(const Cell& source)
     VTermScreenCell cell{};
     const int count = std::min(MaxCharsPerCell, VTERM_MAX_CHARS_PER_CELL);
     std::copy_n(source.chars.begin(), count, cell.chars);
+    cell.link_id = source.linkId;
     cell.width = static_cast<char>(source.width);
     cell.attrs = toVTermAttributes(source.attributes);
     cell.fg = toVTermColor(source.foreground, true);
@@ -227,6 +232,8 @@ public:
         callbacks.sb_popline_ex = &Impl::onScrollbackPop;
         callbacks.sb_clear = &Impl::onScrollbackClear;
         vterm_screen_set_callbacks(vts, &callbacks, this);
+        fallbacks.osc = &Impl::onOsc;
+        vterm_state_set_unrecognised_fallbacks(state, &fallbacks, this);
 
         // OSC 52（剪贴板转义序列）：vim/nvim 的 osc52 provider、
         // opencode、claude code 等经此把选中文本写入系统剪贴板或查询
@@ -673,6 +680,46 @@ public:
         return 1;
     }
 
+    // OSC 8 的参数与地址可跨任意输入分片。标识单调递增，淘汰后旧格子永不指向新地址。
+    static int onOsc(int command, VTermStringFragment frag, void* user)
+    {
+        if (command != 8)
+            return 0;
+        auto& self = *static_cast<Impl*>(user);
+        if (frag.initial) {
+            self.linkPayload.clear();
+            self.linkOverflow = false;
+        }
+        if (frag.len > 8192 - self.linkPayload.size())
+            self.linkOverflow = true;
+        if (!self.linkOverflow && frag.str)
+            self.linkPayload.append(frag.str, frag.len);
+        if (!frag.final)
+            return 1;
+
+        vterm_screen_set_link_id(self.vts, 0);
+        const auto separator = self.linkPayload.find(';');
+        if (self.linkOverflow || separator == std::string::npos
+            || separator + 1 == self.linkPayload.size()
+            || self.lastLinkId == std::numeric_limits<uint32_t>::max())
+            return 1;
+
+        self.links.push_back(self.linkPayload.substr(separator + 1));
+        self.linkBytes += self.links.back().size();
+        while (self.links.size() > 8192 || self.linkBytes > 4 * 1024 * 1024) {
+            self.linkBytes -= self.links.front().size();
+            self.links.pop_front();
+        }
+        vterm_screen_set_link_id(self.vts, ++self.lastLinkId);
+        return 1;
+    }
+
+    VTermStateFallbacks fallbacks{};
+    std::deque<std::string> links;
+    std::size_t linkBytes{0};
+    uint32_t lastLinkId{0};
+    std::string linkPayload;
+    bool linkOverflow{false};
     ScreenBuffer& screen;
     ScrollbackBuffer& scrollback;
     Observer observer;
@@ -733,6 +780,14 @@ void VTAdapter::writeInput(ByteView data)
     _impl->feedWithPassthrough(data, 0);
     // 解析可能改变任意行的软换行状态（自动换行、滚动、清屏），统一重读。
     _impl->syncLineInfo();
+}
+
+std::string VTAdapter::linkTarget(uint32_t id) const
+{
+    const auto distance = _impl->lastLinkId - id;
+    if (!id || id > _impl->lastLinkId || distance >= _impl->links.size())
+        return {};
+    return _impl->links[_impl->links.size() - 1 - distance];
 }
 
 void VTAdapter::flushDamage()

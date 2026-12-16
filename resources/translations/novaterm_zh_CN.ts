@@ -4253,6 +4253,14 @@ Built with:
 <context>
     <name>TerminalView</name>
     <message>
+        <source>Open Link</source>
+        <translation>打开链接</translation>
+    </message>
+    <message>
+        <source>Copy Link Address</source>
+        <translation>复制链接地址</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/terminal/TerminalView.cpp" line="1047"/>
         <location filename="../../src/ui/terminal/TerminalView.cpp" line="1054"/>
         <source>Find in scrollback</source>

@@ -25,6 +25,7 @@ void codecTests() {
     a.protectedCell = a.dim = a.conceal = true; a.underlineStyle = UnderlineStyle::Curly;
     c.foreground = {ColorType::Indexed, 255, 12, 13, 14};
     c.background = {ColorType::Rgb, 41, 255, 1, 2};
+    c.linkId = 123456;
     source[0].cells.push_back(c); c.chars[0] = WideCharContinuation; c.width = 0;
     source[0].cells.push_back(c);
     c = {}; c.chars[0] = ' '; source[2].cells.assign(200, c);
@@ -39,6 +40,7 @@ void codecTests() {
     require(!ScrollbackBlockCodec::encode(source, exact), "encode allocation bound ignored");
     auto decoded = ScrollbackBlockCodec::decode(encoded.block);
     require(bool(decoded), decoded.error.c_str());
+    require(decoded.lines.at(0).cells.at(0).linkId == 123456, "OSC 8 link lost");
     require(decoded.lines.size() == 3 && decoded.lines[1].cells.empty(), "empty row lost");
     require(decoded.lines[1].id == 4 && !decoded.lines[1].hardBreak, "line metadata lost");
     // 显式字段编码相等，保证每个属性/颜色/组合码点相同，不比较 padding。

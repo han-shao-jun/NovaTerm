@@ -9,6 +9,8 @@
 #include "../benchmarks/history/lz4/HistoryGuiScrollBenchmarkSupport.h"
 
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QElapsedTimer>
 #include <QFontMetricsF>
 #include <QJsonArray>
@@ -104,7 +106,7 @@ public:
     }
     static QString networkLinkAt(const TerminalRenderer& renderer,
                                  const QPoint& cell) {
-        return renderer.networkLinkAt(cell);
+        return renderer.networkLinkAt(cell).address;
     }
     static QString pendingLinkUrl(const TerminalRenderer& renderer) {
         return renderer._pendingLinkUrl;
@@ -204,6 +206,9 @@ public:
 class RendererP3Tests : public QObject
 {
     Q_OBJECT
+
+signals:
+    void linkOpened(const QUrl& url);
 
 private slots:
     void selectionUsesPerCellBackground() {
@@ -353,9 +358,15 @@ private slots:
     void mouseSelectionUsesFractionalPointerCoordinates();
     void terminalKeyboardInputClearsMouseSelection();
     void networkLinkHitTestMapsUtf16OffsetsToTerminalColumns();
+    void webLinkBoundaries_data();
+    void webLinkBoundaries();
+    void softWrappedWebLink();
+    void webLinkAcrossHistoryBoundary();
+    void oscLinkSurvivesScrollAndOverwrite();
+    void ctrlHoverAndHistoryClick();
     void ctrlClickInHistoryDoesNotHitLiveScreenLink();
     void alternateScreenChangeClearsMouseSelection();
-    void vtMouseTrackingRetainsCtrlLinkMouseEvents();
+    void vtMouseTrackingOpensCtrlLinksAndForwardsOtherClicks();
     void vtMouseTrackingClaimsLeftButtonGesture();
     void searchMatchesAppendByGeneration();
     void searchJumpReachesWrappedCell();
@@ -2505,7 +2516,107 @@ void RendererP3Tests::networkLinkHitTestMapsUtf16OffsetsToTerminalColumns()
              QStringLiteral("https://example.com"));
 }
 
-// 回归：链接命中按实时屏幕行取内容。回看历史时同一控件行显示的是历史，
+void RendererP3Tests::webLinkBoundaries_data()
+{
+    QTest::addColumn<QString>("text");
+    QTest::addColumn<int>("column");
+    QTest::addColumn<QString>("expected");
+    QTest::newRow("www") << QStringLiteral("www.example.com.") << 4 << QStringLiteral("https://www.example.com");
+    QTest::newRow("ipv6") << QStringLiteral("http://[::1]") << 11 << QStringLiteral("http://[::1]");
+    QTest::newRow("parentheses") << QStringLiteral("(https://a.com/Foo_(bar))") << 20 << QStringLiteral("https://a.com/Foo_(bar)");
+    QTest::newRow("encoded") << QStringLiteral("https://a.com/a%20b?q=x%20y#part") << 15 << QStringLiteral("https://a.com/a%20b?q=x%20y#part");
+    QTest::newRow("wide-second-cell") << QStringLiteral("https://a.com/中文。下一句") << 15 << QStringLiteral("https://a.com/中文");
+    QTest::newRow("outside") << QStringLiteral("(https://a.com/)") << 15 << QString{};
+    QTest::newRow("invalid") << QStringLiteral("https://a.com:999999/path") << 5 << QString{};
+    QTest::newRow("multiple") << QStringLiteral("http://a.com https://b.org/") << 17 << QStringLiteral("https://b.org/");
+}
+
+void RendererP3Tests::webLinkBoundaries()
+{
+    QFETCH(QString, text);
+    QFETCH(int, column);
+    QFETCH(QString, expected);
+    TerminalCore core(80, 6);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.writeInput(text.toUtf8()).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {column, 0}),
+             QUrl(expected).toString(QUrl::FullyEncoded));
+}
+
+void RendererP3Tests::softWrappedWebLink()
+{
+    TerminalCore core(16, 6);
+    TerminalRenderer renderer(&core);
+    const QString url = QStringLiteral("https://a.com/x中文/long/path?q=123");
+    QVERIFY(core.writeInput(url.toUtf8() + "\r\nnext").fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    for (int row = 0; row < 3; ++row)
+        QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {1, row}),
+                 QUrl(url).toString(QUrl::FullyEncoded));
+    QVERIFY(TerminalRendererTestAccess::networkLinkAt(renderer, {0, 3}).isEmpty());
+}
+
+void RendererP3Tests::webLinkAcrossHistoryBoundary()
+{
+    TerminalCore core(16, 3);
+    TerminalRenderer renderer(&core);
+    const QString url = QStringLiteral("https://example.org/long/path/123456");
+    QVERIFY(core.writeInput(url.toUtf8() + "\r\nnext").fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_COMPARE(renderer.historyDisplayRowCount(), 1);
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {4, -1}), url);
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {4, 0}), url);
+    QVERIFY(core.writeInput(QByteArrayLiteral("\r\nmore\r\nlines")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_COMPARE(renderer.historyDisplayRowCount(), 3);
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {2, -1}), url);
+}
+
+void RendererP3Tests::oscLinkSurvivesScrollAndOverwrite()
+{
+    TerminalCore core(48, 4);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.writeInput(QByteArrayLiteral("\x1b]8;id=1;https://example.")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QVERIFY(core.writeInput(QByteArrayLiteral("org/a%20b\x1b\\Title\x1b]8;;\x07 plain")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    const QString url = QStringLiteral("https://example.org/a%20b");
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {2, 0}), url);
+    QVERIFY(TerminalRendererTestAccess::networkLinkAt(renderer, {7, 0}).isEmpty());
+    QVERIFY(core.writeInput(QByteArrayLiteral("\rX\r\n\x1b]8;;file:///tmp/foo\x07local\x1b]8;;\x07")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QVERIFY(TerminalRendererTestAccess::networkLinkAt(renderer, {0, 0}).isEmpty());
+    QVERIFY(TerminalRendererTestAccess::networkLinkAt(renderer, {2, 1}).isEmpty());
+    QVERIFY(core.writeInput(QByteArrayLiteral("\r\n2\r\n3\r\n4")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_COMPARE(renderer.historyDisplayRowCount(), 1);
+    QCOMPARE(TerminalRendererTestAccess::networkLinkAt(renderer, {2, -1}), url);
+}
+
+void RendererP3Tests::ctrlHoverAndHistoryClick()
+{
+    TerminalCore core(40, 4);
+    TerminalRenderer renderer(&core);
+    QVERIFY(core.writeInput(QByteArrayLiteral("https://example.org/a%20b\r\nx\r\ny\r\nz\r\nend")).fullyAccepted());
+    QVERIFY(core.waitForIdle());
+    QTRY_COMPARE(renderer.historyDisplayRowCount(), 1);
+    renderer.scrollLines(1);
+    const QPoint pos(5, 2);
+    QMouseEvent move(QEvent::MouseMove, pos, pos, Qt::NoButton, Qt::NoButton, Qt::ControlModifier);
+    QApplication::sendEvent(&renderer, &move);
+    QCOMPARE(renderer.cursor().shape(), Qt::PointingHandCursor);
+    QTest::keyRelease(&renderer, Qt::Key_Control);
+    QCOMPARE(renderer.cursor().shape(), Qt::IBeamCursor);
+    QDesktopServices::setUrlHandler("https", this, "linkOpened");
+    const auto resetHandler = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+    QSignalSpy opened(this, &RendererP3Tests::linkOpened);
+    QTest::mouseClick(&renderer, Qt::LeftButton, Qt::ControlModifier, pos);
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened.first().first().toUrl().toEncoded(), QByteArrayLiteral("https://example.org/a%20b"));
+}
+
+// 回看历史时，同一控件行显示的是历史，
 // 若仍按实时行命中，Ctrl+点击会打开用户看不见的链接。
 void RendererP3Tests::ctrlClickInHistoryDoesNotHitLiveScreenLink()
 {
@@ -2556,21 +2667,29 @@ void RendererP3Tests::alternateScreenChangeClearsMouseSelection()
     QVERIFY(!renderer.hasSelection());
 }
 
-void RendererP3Tests::vtMouseTrackingRetainsCtrlLinkMouseEvents()
+void RendererP3Tests::vtMouseTrackingOpensCtrlLinksAndForwardsOtherClicks()
 {
     TerminalCore core(80, 24);
     TerminalRenderer renderer(&core);
     QVERIFY(core.waitForIdle());
-    QVERIFY(core.writeInput(QByteArrayLiteral("https://example.com\r\n\x1b[?1000h"))
-                .fullyAccepted());
+    const QUrl url(QStringLiteral("https://gerrit.example.com/c/axcl/+/182734"));
+    QVERIFY(core.writeInput("182734 (" + url.toEncoded() + ")\r\n\x1b[?1000h").fullyAccepted());
     QVERIFY(core.waitForIdle());
     QTRY_COMPARE(core.mouseTrackingMode(), NovaTerm::MouseTrackingMode::Click);
 
+    QDesktopServices::setUrlHandler("https", this, "linkOpened");
+    const auto resetHandler = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+    QSignalSpy opened(this, &RendererP3Tests::linkOpened);
     QSignalSpy outputSpy(&core, &TerminalCore::outputData);
-    const int x = qRound(8 * TerminalRendererTestAccess::cellWidth(renderer)
-                         + TerminalRendererTestAccess::cellWidth(renderer) / 2);
-    QTest::mouseClick(&renderer, Qt::LeftButton, Qt::ControlModifier,
-                      QPoint(x, 1));
+    const int x = qRound(12.5 * TerminalRendererTestAccess::cellWidth(renderer));
+    QTest::mouseClick(&renderer, Qt::LeftButton, Qt::ControlModifier, QPoint(x, 1));
+    QCOMPARE(opened.size(), 1);
+    QCOMPARE(opened.first().first().toUrl(), url);
+    QVERIFY(core.waitForIdle());
+    QVERIFY(outputSpy.isEmpty());
+
+    QTest::mouseClick(&renderer, Qt::LeftButton, Qt::ControlModifier, QPoint(1, 1));
+    QCOMPARE(opened.size(), 1);
     QVERIFY(core.waitForIdle());
     QTRY_VERIFY_WITH_TIMEOUT(!outputSpy.isEmpty(), 1000);
 }

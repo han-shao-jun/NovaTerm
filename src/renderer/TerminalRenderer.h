@@ -4,6 +4,7 @@
 
 #include <optional>
 #include "HistoryLayout.h"
+#include "TerminalLinkDetector.h"
 #include <QRhiWidget>
 #include <QFont>
 #include <QTimer>
@@ -174,6 +175,9 @@ public:
     QString selectedText() const;
     bool hasSelection() const;
     void copySelection();
+    /** @brief 按控件坐标获取已校验、完整编码的网页地址，供右键菜单使用。 */
+    [[nodiscard]] QString linkAtPosition(const QPointF& position) const;
+    void openNetworkLink(const QString& link);
     /** @brief 选择完整历史与当前屏幕；备用屏仅选择当前屏幕。 */
     void selectAll();
     void clearSelection();
@@ -235,6 +239,8 @@ protected:
     void changeEvent(QEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void keyReleaseEvent(QKeyEvent* event) override;
+    void leaveEvent(QEvent* event) override;
     void inputMethodEvent(QInputMethodEvent* event) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -327,8 +333,9 @@ private:
     int cellRowAt(int widgetY) const;
     int cellColAt(int widgetX) const;
     bool isDocumentPositionValid(const NovaTerm::Position& pos) const;
-    [[nodiscard]] QString networkLinkAt(const QPoint& screenCell) const;
-    void openNetworkLink(const QString& link);
+    [[nodiscard]] NovaTerm::TerminalLink networkLinkAt(const QPoint& documentCell) const;
+    void updateLinkHover(const QPointF& position, Qt::KeyboardModifiers modifiers);
+    void clearLinkHover();
     void promotePendingLinkToSelection(const QPointF& position);
 
     /**
@@ -581,6 +588,8 @@ private:
     // 不看 release 时刻的跟踪状态 —— 手势期间应用退出/进入鼠标模式
     // 不能切换半途手势的归属。
     bool _activeGestureIsVtMouse{false};
+    std::optional<QPoint> _hoverCell;
+    NovaTerm::TerminalLink _hoverLink;
     bool _pendingLinkClick{false};
     QPointF _pendingLinkPressPosition;
     QPoint _pendingLinkSelectionCell;

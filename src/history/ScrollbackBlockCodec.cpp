@@ -10,8 +10,8 @@
 
 namespace NovaTerm {
 namespace {
-constexpr u64 CellBytes = 38;
-static_assert(CellBytes == MaxCharsPerCell * 4 + 14, "history cell format size must match fields");
+constexpr u64 CellBytes = 42;
+static_assert(CellBytes == MaxCharsPerCell * 4 + 18, "history cell format size must match fields");
 constexpr u32 AttributeMask = (1u << 14) - 1;
 void put(char*& bytes, u64 value, unsigned count) {
     for (unsigned n = 0; n < count; ++n) *bytes++ = char((value >> (n * 8)) & 255);
@@ -53,7 +53,8 @@ TerminalColor readColor(const char*& bytes) {
     return c;
 }
 std::size_t validatedDecodedCharge(const EncodedHistoryBlock& b, HistoryCodecLimits limits) {
-    if (b.version != 1 || (b.encoding != HistoryEncoding::Raw && b.encoding != HistoryEncoding::Lz4))
+    const u64 cellBytes = b.version == 1 ? 38 : CellBytes;
+    if ((b.version != 1 && b.version != 2) || (b.encoding != HistoryEncoding::Raw && b.encoding != HistoryEncoding::Lz4))
         throw std::runtime_error("unsupported history format");
     if (b.index.size() > limits.lines || b.serializedBytes > limits.serializedBytes
         || b.serializedBytes > u64(std::numeric_limits<int>::max())
@@ -63,9 +64,9 @@ std::size_t validatedDecodedCharge(const EncodedHistoryBlock& b, HistoryCodecLim
     u64 expected = 0; LineId previous = 0;
     for (const auto& row : b.index) {
         if (!row.id || row.id <= previous || row.offset != expected
-            || row.cells > (b.serializedBytes - expected) / CellBytes)
+            || row.cells > (b.serializedBytes - expected) / cellBytes)
             throw std::runtime_error("invalid history index");
-        expected += row.cells * CellBytes; previous = row.id;
+        expected += row.cells * cellBytes; previous = row.id;
     }
     const auto charge = ScrollbackBlockCodec::decodedCharge(b.index);
     if (expected != b.serializedBytes || charge > limits.decodedBytes)
@@ -96,6 +97,7 @@ HistoryEncodeResult ScrollbackBlockCodec::encode(const std::vector<LogicalLine>&
     HistoryEncodeResult result;
     try {
         auto& b = result.block;
+        b.version = 2;
         if (lines.size() > limits.lines) throw std::runtime_error("history line limit");
         b.index.reserve(lines.size());
         for (const auto& line : lines) {
@@ -122,6 +124,7 @@ HistoryEncodeResult ScrollbackBlockCodec::encode(const std::vector<LogicalLine>&
             put(cursor, cell.width, 1); put(cursor, attributes(cell.attributes), 2);
             put(cursor, u8(cell.attributes.underlineStyle), 1);
             writeColor(cursor, cell.foreground); writeColor(cursor, cell.background);
+            put(cursor, cell.linkId, 4);
         }
         if (bytes.empty()) { b.encoding = HistoryEncoding::Raw; return result; }
         const int bound = LZ4_compressBound(int(bytes.size()));
@@ -167,6 +170,8 @@ HistoryDecodeResult ScrollbackBlockCodec::decode(const EncodedHistoryBlock& b, H
                 if (cell.width > 2 || bits > AttributeMask || cell.attributes.underlineStyle > UnderlineStyle::Curly)
                     throw std::runtime_error("invalid decoded cell fields");
                 cell.foreground = readColor(cursor); cell.background = readColor(cursor);
+                if (b.version == 2)
+                    cell.linkId = u32(get(cursor, 4));
             }
             result.lines.push_back(std::move(line));
         }
