@@ -211,6 +211,8 @@ private:
         void closeInboundForGeneration(quint64 generation);
         /// 写入完成后扣减待写字节；代际已变则忽略。
         void releaseWrittenBytesForGeneration(qint64 bytes, quint64 generation);
+        /// 停止本代写入，释放未发送的数据和队列额度，不影响待交付的入站尾包。
+        void stopWritesForGeneration(quint64 generation);
         void reportError(const QString& message,
                          TransportErrorCategory category = TransportErrorCategory::Io,
                          bool retryable = false,

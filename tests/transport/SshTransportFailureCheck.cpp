@@ -33,6 +33,17 @@
 class SshTransportTestAccess
 {
 public:
+    static bool waitForWorkerExit(const SshTransport& transport)
+    {
+        QElapsedTimer cleanup;
+        cleanup.start();
+        while (transport._workerActive && cleanup.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(5);
+        }
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        return !transport._workerActive;
+    }
     static void markConnected(SshTransport& transport)
     { transport._state->connected.store(true); }
     static void knownHosts(SshTransport& transport, const QString& path)
@@ -58,6 +69,8 @@ public:
     { transport._state->pendingWriteBytes.store(bytes, std::memory_order_release); }
     static qint64 pendingWrite(const SshTransport& transport)
     { return transport._state->pendingWriteBytes.load(std::memory_order_acquire); }
+    static void stopWrites(SshTransport& transport, quint64 generation)
+    { transport._state->stopWritesForGeneration(generation); }
     static void releaseWritten(SshTransport& transport, qint64 bytes, quint64 generation)
     { transport._state->releaseWrittenBytesForGeneration(bytes, generation); }
     static qsizetype capacity(const SshTransport& transport)
@@ -706,6 +719,7 @@ int main(int argc, char** argv)
         SshTransportTestAccess::appendForGeneration(transport, QByteArrayLiteral("stale"), stale);
         SshTransportTestAccess::closeForGeneration(transport, stale);
         SshTransportTestAccess::releaseWritten(transport, 10, stale);
+        SshTransportTestAccess::stopWrites(transport, stale);
         QCoreApplication::sendPostedEvents(&transport, QEvent::MetaCall);
         if (current == stale || disconnects != 1 || deliveries != 0
             || !transport.isConnected()
@@ -936,6 +950,7 @@ int main(int argc, char** argv)
             return 1;
         }
 
+        transport.write("pending-before-failure");
         QTimer::singleShot(15000, &app, [&]() {
             std::printf("[refused] TIMEOUT: no error within 15s\n");
             ++failures;
@@ -943,7 +958,14 @@ int main(int argc, char** argv)
         });
         app.exec();
 
-        // 错误应已触发；此时析构应立即返回，工作线程异步收尾（不崩溃即通过）。
+        // 建连失败后 transport 仍保留供重连使用，但已退出的线程不应再接收写入。
+        if (!SshTransportTestAccess::waitForWorkerExit(transport))
+            return 1;
+        transport.write("after-failure");
+        if (SshTransportTestAccess::pendingWrite(transport) != 0) {
+            std::printf("FAIL: stopped SSH worker retained writes after connection failure\n");
+            ++failures;
+        }
         std::printf("[refused] teardown ok, errorString='%s'\n",
                     transport.errorString().toUtf8().constData());
     }

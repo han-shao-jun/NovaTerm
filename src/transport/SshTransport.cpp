@@ -163,6 +163,16 @@ void SshTransport::WorkerState::closeInboundForGeneration(quint64 generation)
     scheduleInboundLocked();
 }
 
+void SshTransport::WorkerState::stopWritesForGeneration(quint64 generation)
+{
+    QMutexLocker lock(&writeMutex);
+    if (activeGeneration.load(std::memory_order_acquire) != generation)
+        return;
+    running.store(false, std::memory_order_release);
+    writeQueue = QByteArray{};
+    pendingWriteBytes.store(0, std::memory_order_release);
+}
+
 void SshTransport::WorkerState::releaseWrittenBytesForGeneration(
     qint64 bytes, quint64 generation)
 {
@@ -385,11 +395,7 @@ void SshTransport::disconnect()
         _state->monitorRequestId = 0;
     }
 
-    {
-        QMutexLocker lock(&_state->writeMutex);
-        _state->writeQueue = QByteArray{};  // 同上：归还 1 MiB 峰值容量
-        _state->pendingWriteBytes.store(0, std::memory_order_release);
-    }
+    _state->stopWritesForGeneration(connectionGeneration());
 
     // 主动断开使旧的输入/EOF 投递失效，必须在清理完成后自行通知一次。
     // 同步发布可让 Session 及时进入 Failed，且不会迟到下一代连接。
@@ -399,11 +405,13 @@ void SshTransport::disconnect()
 
 void SshTransport::write(const QByteArray& data)
 {
-    if (data.isEmpty() || !_state->running.load(std::memory_order_acquire))
+    if (data.isEmpty())
         return;
 
     {
         QMutexLocker lock(&_state->writeMutex);
+        if (!_state->running.load(std::memory_order_acquire))
+            return;
         if (_state->pendingWriteBytes.load(std::memory_order_relaxed) + data.size()
             > MaxPendingWriteBytes) {
             lock.unlock();
@@ -1418,6 +1426,8 @@ private:
 
     void teardown()
     {
+        // 握手或认证失败、远端主动断开都不一定经过 GUI 的 disconnect()。
+        _s.stopWritesForGeneration(_generation);
         bool wasConnected = false;
         if (_enteredEventLoop) {
             QMutexLocker lock(&_s.lifecycleMutex);

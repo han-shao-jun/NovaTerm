@@ -413,12 +413,13 @@ SSH→GUI 输入暂存上限 1 MiB，单次交付 64 KiB，最多一个 queued d
 发布 disconnected，显式关闭/重连使旧投递失效。`inboundStatistics()` 提供统计。
 主 Shell 单轮读取上限 256 KiB 或 2 ms，辅助通道每 stream 为 64 KiB 或 2 ms；
 预算耗尽而 libssh 仍有缓冲时立即进入下一轮，避免等待新网络事件。输入泵与
-SSH 待写缓冲使用 head offset 消费，仅在空间不足或排空时整理。
+SSH 待写缓冲使用 head offset 消费，仅在空间不足或排空时整理。SSH 工作线程退出时，
+无论建连失败还是远端断开，都停止本代写入并释放剩余写队列和额度，不丢弃待交付的入站尾包。
 
 所有连接实现 `ITransport`：连接、断开、写入、resize、暂停读取、错误和字节到达。SSH、Serial、Telnet 必须使用与 Local PTY 相同的数据入口。
 
-SSH 的 SFTP、单次命令和资源遥测等辅助 channel 必须复用所属 Transport 的
-既有连接，并与交互 Shell 一起只在 SSH 工作线程访问 libssh session。资源快速
+SFTP 由 `SftpSession` 的工作线程独立建连和回收，先释放 SFTP channel，再断开并释放其 SSH session。
+单次命令和资源遥测等辅助 channel 复用终端连接，与交互 Shell 一起只在 SSH 工作线程访问该 libssh session。资源快速
 采样使用无 PTY 的请求驱动常驻 exec channel：会话切换时保留，真正暂停时关闭，
 空闲时阻塞等待请求；详情可见时 `df` 在同一轮顺序读取，不再另开 exec channel。
 基础指标独立采样；静态详情使用延后分批的串行单次命令，两者不互相等待。辅助通道

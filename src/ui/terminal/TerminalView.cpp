@@ -645,6 +645,8 @@ bool TerminalView::attachTransport(ITransport* transport, bool lfImpliesCr,
             // 按项目约定挂到窗口一级（Ela 对话框的 parent 不能为空，
             // 且浮层类控件必须落在窗口层），这样对话框比视图活得更久。
             // 此处取 window() 时视图必然健在——它尚未进入任何嵌套循环。
+            const auto generation = sshGuard->connectionGeneration();
+            const QPointer<TerminalView> viewGuard(this);
             auto* dialog = new SshHostKeyDialog(info, window());
             dialog->setAttribute(Qt::WA_DeleteOnClose);
             sshGuard->setProperty("novatermHostKeyDecisionPending", true);
@@ -652,6 +654,10 @@ bool TerminalView::attachTransport(ITransport* transport, bool lfImpliesCr,
             if (!sshGuard)
                 return;
             sshGuard->setProperty("novatermHostKeyDecisionPending", false);
+            // 嵌套事件循环中同一 transport 也可能已经重连，旧决定不能唤醒新握手。
+            if (!viewGuard || !sshGuard || viewGuard->_displayTransport != sshGuard.data()
+                || sshGuard->connectionGeneration() != generation)
+                return;
             if (accepted)
                 sshGuard->acceptHostKey();
             else
