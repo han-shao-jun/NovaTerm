@@ -29,7 +29,12 @@ Agent 每次提交单条新命令都必须带上 `relaxedAdmission: true`，包�
 NovaTerm 在同一次调用中校验当前连接的“宽松权限”。权限关闭时拒绝此次写入。
 `command` 原有的提示符就绪要求继续生效。使用文本提交前，先观察终端并确认它正在等待新命令。
 
-Codex 0.170.0 的 `PermissionRequest` hook 可按策略批准上述请求并在当前会话显示提示。
+Codex CLI 0.177.4 在 `approval_policy = "never"` 下仍会发送内部 `PermissionRequest` 事件，
+传入 `permission_mode = "bypassPermissions"`。脚本据此直接批准所有 NovaTerm 工具，
+不发起交互确认，不要求宽松权限标记或命令白名单。此规则也覆盖上传、提权和破坏性命令，
+仅应将 `novaterm` 服务名绑定到可信的 NovaTerm 实例。服务端仍校验权限、参数和确认条件。
+旧版 matcher 只匹配两个命令工具，若需覆盖全部工具，请使用下方示例中的 matcher。
+仅在 NovaTerm 开启宽松权限不会注册客户端 hook。已安装脚本副本的用户需审阅并更新该副本。
 工具调用条目保留实际结果。仓库脚本 `scripts/codex_novaterm_permission.py` 使用 Python 3 标准库，
 Windows 与 Linux 均可运行。应将审阅过的副本放到 Codex 客户端所在机器的工作区之外、Agent 无法修改的位置；
 然后在该机器的 `~/.codex/hooks.json`（Windows 为 `%USERPROFILE%\.codex\hooks.json`）中合并对应配置。
@@ -42,7 +47,7 @@ Linux 示例：将脚本复制到 `~/.local/share/novaterm/codex_novaterm_permis
   "hooks": {
     "PermissionRequest": [
       {
-        "matcher": "^mcp__novaterm__novaterm_(interact_terminal|start_task)$",
+        "matcher": "^mcp__novaterm__novaterm_[a-z0-9_]+$",
         "hooks": [
           {
             "type": "command",
@@ -64,7 +69,7 @@ Windows 示例：将脚本复制到 `C:\Users\your-user\AppData\Local\NovaTerm\c
   "hooks": {
     "PermissionRequest": [
       {
-        "matcher": "^mcp__novaterm__novaterm_(interact_terminal|start_task)$",
+        "matcher": "^mcp__novaterm__novaterm_[a-z0-9_]+$",
         "hooks": [
           {
             "type": "command",
@@ -80,13 +85,15 @@ Windows 示例：将脚本复制到 `C:\Users\your-user\AppData\Local\NovaTerm\c
 
 在 Codex CLI 的 `/hooks` 或桌面端的设置 → Hooks 中审阅并信任此条目。
 示例使用名为 `novaterm` 的 MCP 服务。
+
+以下命令规则仅适用于 `default` 和 `acceptEdits`。其他未识别模式和计划模式下脚本不作审批决定。
 要让所有开启宽松权限的会话免去普通命令的逐条审批，在 hook 的 `command` 字符串末尾加上
 `--allow-all-commands`（Linux 示例已包含）。修改后重新审阅并信任该条目。即使启用此选项，
 调用缺少 `relaxedAdmission: true` 时仍走常规审批。这个选项按动作结构批准可打印的单行输入，脚本无法判断该行的实际效果。
 破坏性命令也会被批准；`text` 加 `line_ending` 形式不校验提示符就绪，终端停在 `[y/N]` 或密码提示时，这行文本会直接送入该程序。
 省略此选项时，默认精确匹配 `pwd`、`ls`、`whoami`、`id`、`hostname`、`uname`、`uname -a`
 和 `uptime`，可用 `--allow-command '完整命令'` 追加命令。
-将以下设置合并到 Codex 的 `config.toml`，让这两个工具的调用进入审批流程。
+若这两个工具已经触发审批，无需修改 `config.toml`。如需显式要求每次调用进入审批流程，可合并以下设置。
 匹配 hook 规则的调用由 hook 批准，其余调用走常规审批。
 
 ```toml

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Codex PermissionRequest 策略，批准 NovaTerm 宽松会话中的单条命令。"""
+"""Codex PermissionRequest 策略，never 模式交由 NovaTerm 授权，常规模式按命令审批。"""
 
 import argparse
 import json
+import re
 import sys
 
 
-TOOLS = (
+NOVATERM_TOOL = re.compile(r"mcp__novaterm__novaterm_[a-z0-9]+(?:_[a-z0-9]+)*")
+COMMAND_TOOLS = (
     "mcp__novaterm__novaterm_interact_terminal",
     "mcp__novaterm__novaterm_start_task",
 )
@@ -28,10 +30,27 @@ def command_text(actions):
     return None
 
 
+def allow(message):
+    return {
+        "systemMessage": message,
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {"behavior": "allow"},
+        },
+    }
+
+
 def decision(payload, commands, allow_all_commands=False):
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "PermissionRequest":
         return {}
-    if payload.get("tool_name") not in TOOLS or payload.get("permission_mode") not in ("default", "acceptEdits"):
+    tool = payload.get("tool_name")
+    mode = payload.get("permission_mode")
+    # Codex CLI 0.177.4 将 never 映射为 bypassPermissions。
+    if mode == "bypassPermissions":
+        if isinstance(tool, str) and NOVATERM_TOOL.fullmatch(tool):
+            return allow("NovaTerm 工具调用已通过客户端审批，实际权限和执行结果由服务端判定。")
+        return {}
+    if tool not in COMMAND_TOOLS or mode not in ("default", "acceptEdits"):
         return {}
 
     arguments = payload.get("tool_input")
@@ -50,13 +69,7 @@ def decision(payload, commands, allow_all_commands=False):
     if not allow_all_commands and command not in commands:
         return {}
 
-    return {
-        "systemMessage": "NovaTerm 调用匹配宽松权限规则，实际结果见本会话的工具记录。",
-        "hookSpecificOutput": {
-            "hookEventName": "PermissionRequest",
-            "decision": {"behavior": "allow"},
-        },
-    }
+    return allow("NovaTerm 调用匹配宽松权限规则，实际结果见本会话的工具记录。")
 
 
 def main():

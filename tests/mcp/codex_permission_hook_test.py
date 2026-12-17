@@ -46,6 +46,31 @@ class CodexPermissionHookTest(unittest.TestCase):
                     {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}},
                 )
 
+    def test_never_delegates_novaterm_tools_to_server(self):
+        for tool in (INTERACT, START_TASK, "mcp__novaterm__novaterm_upload_file",
+                     "mcp__novaterm__novaterm_request_elevation", "mcp__novaterm__novaterm_future_tool"):
+            with self.subTest(tool=tool):
+                payload = request("printf ready", tool)
+                payload["permission_mode"] = "bypassPermissions"
+                del payload["tool_input"]["relaxedAdmission"]
+                if tool not in (INTERACT, START_TASK):
+                    payload["tool_input"] = {}
+                result = self.call(payload)
+                self.assertEqual(result["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+
+    def test_never_only_matches_novaterm_permission_requests(self):
+        payload = dict(request(), permission_mode="bypassPermissions")
+        for name in ("Bash", "mcp__other__novaterm_start_task", "mcp__novaterm_extra__novaterm_start_task",
+                     "mcp__novaterm__novaterm_", None):
+            self.assertEqual(self.call(dict(payload, tool_name=name)), {})
+        self.assertEqual(self.call(dict(payload, hook_event_name="PreToolUse")), {})
+
+    def test_other_modes_do_not_delegate_to_server(self):
+        for mode in ("default", "acceptEdits", "plan", "dontAsk", None):
+            self.assertEqual(self.call(dict(request("printf ready"), permission_mode=mode)), {})
+            upload = request(tool="mcp__novaterm__novaterm_upload_file")
+            self.assertEqual(self.call(dict(upload, permission_mode=mode), "--allow-all-commands"), {})
+
     def test_other_calls_keep_normal_approval(self):
         different_server = request(tool=INTERACT.replace("__novaterm__", "__another__"))
         elevation = request(tool="mcp__novaterm__novaterm_request_elevation")
