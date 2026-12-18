@@ -588,6 +588,14 @@ void SshTransport::deliverInbound(quint64 generation)
         emit disconnected();
 }
 
+QString SshTransport::eventLoopError(int code, const QString& detail)
+{
+    // 仅附加本次连接的致命套接字错误，避免误报之前的通道错误。
+    if (code == SSH_FATAL && detail.startsWith(QStringLiteral("Socket error:")))
+        return QStringLiteral("SSH event loop failed: %1").arg(detail);
+    return QStringLiteral("SSH event loop failed.");
+}
+
 class SshTransport::WorkerLoop final
 {
 public:
@@ -624,7 +632,8 @@ public:
                && _channel
                && ssh_is_connected(_session)) {
             if (ssh_event_dopoll(_event, pollTimeoutMs) == SSH_ERROR) {
-                reportError(QStringLiteral("SSH event loop failed."),
+                reportError(eventLoopError(ssh_get_error_code(_session),
+                                           QString::fromUtf8(ssh_get_error(_session))),
                             TransportErrorCategory::Io, true);
                 _s.running.store(false);
             }

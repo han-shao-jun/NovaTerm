@@ -266,6 +266,7 @@ private:
     }
 
     class WorkerLoop;
+    static QString eventLoopError(int code, const QString& detail);
     void deliverInbound(quint64 generation);
     static void workerMain(std::shared_ptr<WorkerState> state, quint64 generation);
     void startWorker();

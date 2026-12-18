@@ -157,9 +157,9 @@ enum class DecodeMode {
     config.terminalType = useDefaults
         ? values.value(QStringLiteral("terminalType"), QStringLiteral("xterm-256color")).toString()
         : values.value(QStringLiteral("terminalType")).toString();
-    config.keepAliveSeconds = useDefaults
-        ? values.value(QStringLiteral("keepAliveSeconds"), 30).toInt()
-        : values.value(QStringLiteral("keepAliveSeconds")).toInt();
+    // 旧记录缺少保活字段时沿用新会话默认值，显式的 0 仍表示禁用。
+    config.keepAliveSeconds = values.value(QStringLiteral("keepAliveSeconds"),
+                                           config.keepAliveSeconds).toInt();
     config.label = values.value(QStringLiteral("label")).toString();
     config.interactiveShellKind =
         values.value(QStringLiteral("interactiveShellKind")).toString();

@@ -33,6 +33,8 @@
 class SshTransportTestAccess
 {
 public:
+    static QString eventLoopError(int code, const QString& detail)
+    { return SshTransport::eventLoopError(code, detail); }
     static bool waitForWorkerExit(const SshTransport& transport)
     {
         QElapsedTimer cleanup;
@@ -435,6 +437,25 @@ int main(int argc, char** argv)
     if (app.arguments().contains(QStringLiteral("--local-ssh-check")))
         return localSshCheck(app);
     int failures = 0;
+
+    // 只有致命的套接字错误才应附带详情，避免误报之前的通道错误。
+    {
+        const QString socketDetail = QStringLiteral("Socket error: connection reset by peer");
+        const QString generic = QStringLiteral("SSH event loop failed.");
+        const auto check = [&](int code, const QString& detail, const QString& expected) {
+            const QString actual = SshTransportTestAccess::eventLoopError(code, detail);
+            if (actual != expected) {
+                std::fprintf(stderr, "[event-loop-error] code=%d detail=%s expected=%s actual=%s\n",
+                             code, qPrintable(detail), qPrintable(expected), qPrintable(actual));
+                ++failures;
+            }
+        };
+        check(SSH_FATAL, socketDetail,
+              QStringLiteral("SSH event loop failed: Socket error: connection reset by peer"));
+        check(SSH_REQUEST_DENIED, socketDetail, generic);
+        check(SSH_FATAL, QStringLiteral("Channel request failed"), generic);
+        check(SSH_NO_ERROR, QString(), generic);
+    }
 
     // 本地端口接受 TCP 连接但不发送 SSH 标识，稳定停在真实的握手等待中。
     {

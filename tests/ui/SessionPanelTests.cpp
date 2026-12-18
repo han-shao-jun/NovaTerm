@@ -268,6 +268,9 @@ void SessionPanelTests::runtimeConfigCodecRoundTripAndBounds()
     QCOMPARE(defaultSsh.authMethod, QStringLiteral("password"));
     QCOMPARE(defaultSsh.terminalType, QStringLiteral("xterm-256color"));
     QCOMPARE(defaultSsh.keepAliveSeconds, 30);
+    QCOMPARE(strictSsh.keepAliveSeconds, defaultSsh.keepAliveSeconds);
+    partialSsh.transport.insert(QStringLiteral("keepAliveSeconds"), 0);
+    QCOMPARE(Codec::toSsh(partialSsh).keepAliveSeconds, 0);
 
     // 4. 越界与非法端口不得截断回绕（例如 70000 绝不能静默变成 4464）。
     for (const QVariant& badPort : {QVariant(0), QVariant(-1), QVariant(70000), QVariant(QStringLiteral("abc"))}) {
