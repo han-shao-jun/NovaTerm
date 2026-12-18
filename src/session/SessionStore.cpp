@@ -66,6 +66,7 @@ bool SessionStore::save(const QList<SessionRestoreMetadata>& sessions,
             {QStringLiteral("profileId"), session.profileId},
             {QStringLiteral("overrides"), QJsonObject::fromVariantMap(session.overrides)},
             {QStringLiteral("runtime"), runtimeToJson(session.runtimeSnapshot)},
+            {QStringLiteral("mcpRelaxedPermissions"), session.mcpRelaxedPermissions},
             {QStringLiteral("reconnectOnRestore"), session.reconnectOnRestore}});
     }
     QSaveFile file(_filePath);
@@ -113,6 +114,7 @@ QList<SessionRestoreMetadata> SessionStore::load(QString* error) const
         item.overrides = object.value(QStringLiteral("overrides")).toObject().toVariantMap();
         item.runtimeSnapshot = runtimeFromJson(
             object.value(QStringLiteral("runtime")).toObject());
+        item.mcpRelaxedPermissions = object.value(QStringLiteral("mcpRelaxedPermissions")).toBool(false);
         item.reconnectOnRestore = object.value(
             QStringLiteral("reconnectOnRestore")).toBool(true);
         result.append(std::move(item));

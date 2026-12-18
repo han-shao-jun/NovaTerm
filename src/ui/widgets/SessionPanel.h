@@ -39,13 +39,17 @@ public:
     explicit SessionPanel(QWidget* parent = nullptr, const QString& historyPath = {});
     ~SessionPanel() override;
 
-    void recordLocal(TerminalView::LocalShellType type,
+    /** 将本次创建的传输绑定到历史条目，换传输不继承。 */
+    void bindHistory(QObject* transport, const SessionId& id);
+    [[nodiscard]] bool relaxedPreference(QObject* transport) const;
+    void setRelaxedPreference(QObject* transport, bool enabled);
+    SessionId recordLocal(TerminalView::LocalShellType type,
                      const QString& wslDistribution,
                      const QString& label = {},
                      const QString& workingDirectory = {});
-    void recordSerial(const SerialConfig& config);
-    void recordSsh(const SshConfig& config);
-    void recordTelnet(const TelnetConfig& config);
+    SessionId recordSerial(const SerialConfig& config);
+    SessionId recordSsh(const SshConfig& config);
+    SessionId recordTelnet(const TelnetConfig& config);
     void updateLocal(const SessionId& id, TerminalView::LocalShellType type,
                      const QString& wslDistribution,
                      const QString& label,
@@ -76,10 +80,10 @@ signals:
     void localReconnectRequested(TerminalView::LocalShellType type,
                                  const QString& wslDistribution,
                                  const QString& label,
-                                 const QString& workingDirectory);
-    void serialReconnectRequested(const SerialConfig& config);
-    void sshReconnectRequested(const SshConfig& config);
-    void telnetReconnectRequested(const TelnetConfig& config);
+                                 const QString& workingDirectory, SessionId id);
+    void serialReconnectRequested(const SerialConfig& config, SessionId id);
+    void sshReconnectRequested(const SshConfig& config, SessionId id);
+    void telnetReconnectRequested(const TelnetConfig& config, SessionId id);
     void editSessionRequested(const SessionId& id,
                               const RuntimeConfig& runtime,
                               const QByteArray& secret);
@@ -105,10 +109,12 @@ private:
     [[nodiscard]] std::optional<SshConfig> restoreSshConfig(const RuntimeConfig& runtime, QString& reason) const;
     void reconnectSession(const SessionId& id); ///< 按稳定 ID 重连，允许树被重建
     void reconnectItem(QTreeWidgetItem* item);
-    void upsert(RuntimeConfig runtime, const QByteArray& secret = {});
+    SessionId upsert(RuntimeConfig runtime, const QByteArray& secret = {});
     void replace(const SessionId& id, RuntimeConfig runtime,
                  const QByteArray& secret = {});
-    void saveHistory();
+    bool saveHistory();
+    void invalidateHistory(const SessionId& id);
+    QHash<QObject*, SessionId> _historyBindings;
     [[nodiscard]] QString runtimeKey(const RuntimeConfig& runtime) const;
 
     QVBoxLayout* _rootLayout{nullptr};

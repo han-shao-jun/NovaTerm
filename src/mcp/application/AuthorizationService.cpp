@@ -231,7 +231,8 @@ void AuthorizationService::removeSession(const SessionId& session)
     }
 }
 
-bool AuthorizationService::initializeDefaults(const ClientId& client, const GrantFacts& facts)
+bool AuthorizationService::initializeDefaults(const ClientId& client, const GrantFacts& facts,
+    const std::function<bool()>& relaxedPreference)
 {
     if (!_ports.enabled || !_ports.enabled() || !_ports.knownClient || !_ports.knownClient(client)
         || facts.binding.session.isEmpty() || !readyForInput(facts)
@@ -249,6 +250,7 @@ bool AuthorizationService::initializeDefaults(const ClientId& client, const Gran
     selection.fullTerminalInput = true;
     selection.elevation = true;
     selection.clearTerminal = true;
+    selection.relaxedPermissions = relaxedPreference && relaxedPreference();
     saveRow(client, facts.binding.session,
         {facts.binding, selection, GrantRevision{previous ? previous->revision.value() + 1 : 1}});
     // 新连接仅改变自身的绑定/行修订；不能使其他会话的任务和等待失效。

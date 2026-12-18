@@ -624,6 +624,7 @@ bool TerminalView::attachTransport(ITransport* transport, bool lfImpliesCr,
                          transportKindOf(transport));
     }
     _displayTransport = transport;
+    emit transportAttached(transport);
 
     // SSH 在打开 channel 前需要正确的 PTY 尺寸；Serial/Local 对 resize
     // 是幂等或 no-op，统一传入无副作用。

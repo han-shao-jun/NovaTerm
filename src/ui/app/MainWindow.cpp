@@ -705,7 +705,15 @@ void MainWindow::setupDocks()
     _sessionDock->setTitleBarWidget(hiddenSessionTitleBar);
 
     _sessionPanel = new SessionPanel(_sessionDock);
+    connect(_terminalPage, &TerminalPage::historyTransportAttached,
+            _sessionPanel, &SessionPanel::bindHistory);
     if (auto* mcp = Application::instance().mcpService()) {
+        mcp->access().setRelaxedPreferenceReader(
+            [panel = QPointer<SessionPanel>(_sessionPanel)](ITransport* transport) {
+                return panel && panel->relaxedPreference(transport);
+            });
+        connect(&mcp->access(), &NovaTerm::Mcp::AccessStore::relaxedPreferenceChanged,
+                _sessionPanel, &SessionPanel::setRelaxedPreference);
         mcp->setFileUploadStarter(
             [window = QPointer<MainWindow>(this), owner = QPointer<NovaTerm::Mcp::Service>(mcp)]
             (TerminalSession& session, const SftpFileUploadRequest& request,
@@ -810,22 +818,22 @@ void MainWindow::connectSessionAndPanelSignals()
     connect(_sessionPanel, &SessionPanel::localReconnectRequested, this,
             [this](TerminalView::LocalShellType type,
                    const QString& wslDistribution, const QString& label,
-                   const QString& workingDirectory) {
+                   const QString& workingDirectory, SessionId id) {
         const QString title = label.trimmed().isEmpty()
             ? tr("Terminal") : label.trimmed();
-        _terminalPage->addTerminalTab(title, type, wslDistribution, workingDirectory);
+        _terminalPage->addTerminalTab(title, type, wslDistribution, workingDirectory, id);
     });
     connect(_sessionPanel, &SessionPanel::serialReconnectRequested, this,
-            [this](const SerialConfig& config) {
-        _terminalPage->addSerialTerminalTab(config);
+            [this](const SerialConfig& config, SessionId id) {
+        _terminalPage->addSerialTerminalTab(config, id);
     });
     connect(_sessionPanel, &SessionPanel::sshReconnectRequested, this,
-            [this](const SshConfig& config) {
-        _terminalPage->addSshTerminalTab(config);
+            [this](const SshConfig& config, SessionId id) {
+        _terminalPage->addSshTerminalTab(config, id);
     });
     connect(_sessionPanel, &SessionPanel::telnetReconnectRequested, this,
-            [this](const TelnetConfig& config) {
-        _terminalPage->addTelnetTerminalTab(config);
+            [this](const TelnetConfig& config, SessionId id) {
+        _terminalPage->addTelnetTerminalTab(config, id);
     });
     connect(_sessionPanel, &SessionPanel::reconnectUnavailable, this,
             [this](const QString& message) {
@@ -1327,7 +1335,7 @@ void MainWindow::applySessionDialogResult(
                 parameters.wslDistribution, parameters.label,
                 parameters.workingDirectory));
         } else {
-            _sessionPanel->recordLocal(parameters.type,
+            const auto historyId = _sessionPanel->recordLocal(parameters.type,
                                        parameters.wslDistribution,
                                        parameters.label,
                                        parameters.workingDirectory);
@@ -1335,7 +1343,7 @@ void MainWindow::applySessionDialogResult(
                 ? tr("Terminal") : parameters.label;
             _terminalPage->addTerminalTab(
                 title, parameters.type, parameters.wslDistribution,
-                parameters.workingDirectory);
+                parameters.workingDirectory, historyId);
         }
         return;
     }
@@ -1349,8 +1357,8 @@ void MainWindow::applySessionDialogResult(
                 static_cast<void>(_terminalPage->replaceTerminalTab(
                     editingTerminal, config));
             } else {
-                _sessionPanel->recordSerial(config);
-                _terminalPage->addSerialTerminalTab(config);
+                const auto historyId = _sessionPanel->recordSerial(config);
+                _terminalPage->addSerialTerminalTab(config, historyId);
             }
         }
         return;
@@ -1364,8 +1372,8 @@ void MainWindow::applySessionDialogResult(
             static_cast<void>(_terminalPage->replaceTerminalTab(
                 editingTerminal, config));
         } else {
-            _sessionPanel->recordSsh(config);
-            _terminalPage->addSshTerminalTab(config);
+            const auto historyId = _sessionPanel->recordSsh(config);
+            _terminalPage->addSshTerminalTab(config, historyId);
         }
         return;
     }
@@ -1378,8 +1386,8 @@ void MainWindow::applySessionDialogResult(
             static_cast<void>(_terminalPage->replaceTerminalTab(
                 editingTerminal, config));
         } else {
-            _sessionPanel->recordTelnet(config);
-            _terminalPage->addTelnetTerminalTab(config);
+            const auto historyId = _sessionPanel->recordTelnet(config);
+            _terminalPage->addTelnetTerminalTab(config, historyId);
         }
     }
 }

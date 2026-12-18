@@ -49,10 +49,10 @@ public:
         const QString& title = QString(),
         TerminalView::LocalShellType type = TerminalView::LocalShellType::Cmd,
         const QString& wslDistribution = {},
-        const QString& workingDirectory = {});
-    TerminalView* addSerialTerminalTab(const SerialConfig& config);
-    TerminalView* addSshTerminalTab(const SshConfig& config);
-    TerminalView* addTelnetTerminalTab(const TelnetConfig& config);
+        const QString& workingDirectory = {}, SessionId historyId = {});
+    TerminalView* addSerialTerminalTab(const SerialConfig& config, SessionId historyId = {});
+    TerminalView* addSshTerminalTab(const SshConfig& config, SessionId historyId = {});
+    TerminalView* addTelnetTerminalTab(const TelnetConfig& config, SessionId historyId = {});
 
     /** 用新参数重建指定运行标签；确认编辑后由 MainWindow 调用。 */
     bool replaceTerminalTab(TerminalView* terminalView,
@@ -77,6 +77,7 @@ public:
     void openSerialFileTransfer(NovaTerm::FileTransfer::Direction direction);
 
 signals:
+    void historyTransportAttached(ITransport* transport, SessionId id);
     void localSessionConnected(TerminalView::LocalShellType type);
     void serialSessionConnected(const SerialConfig& config);
     void sshSessionConnected(const SshConfig& config);
@@ -116,7 +117,7 @@ private:
     void updateTerminalTabConnectionAction(TerminalView* terminalView);
     [[nodiscard]] TerminalView* currentConnectedSshTerminal() const;
     std::shared_ptr<NovaTerm::HistoryCompressionService> _historyRuntime;
-    void registerTerminalView(TerminalView* terminalView);
+    void registerTerminalView(TerminalView* terminalView, SessionId historyId);
     /** @brief 将标签名称同步到工具面板上下文与 MCP 会话目录。 */
     void setTerminalTabTitle(TerminalView* terminalView, const QString& title);
     void restartTerminalWhenClosed(TerminalView* terminalView,

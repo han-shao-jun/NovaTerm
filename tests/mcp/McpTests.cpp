@@ -422,6 +422,38 @@ class McpTests final : public QObject
 {
     Q_OBJECT
 private slots:
+    void historyPreferenceRestoresRelaxedPermissionOnReady()
+    {
+        bool saved = false;
+        Fixture f;
+        auto& access = f.service.access();
+        access.setRelaxedPreferenceReader([&](ITransport* transport) {
+            return transport == &f.local && saved;
+        });
+        connect(&access, &AccessStore::relaxedPreferenceChanged, &access,
+                [&](ITransport* transport, bool enabled) {
+            QCOMPARE(transport, static_cast<ITransport*>(&f.local));
+            saved = enabled;
+        });
+        QVERIFY(access.setEnabled(true));
+        const auto entry = [&] { return f.service.directory().entries().first(); };
+        const auto selection = [&] { return access.grantSnapshot(ClientId{f.client}, entry()).selection; };
+        QVERIFY(!selection().relaxedPermissions);
+        QVERIFY(NovaTerm::Mcp::TestSupport::setKind(access, f.client, entry(),
+            PermissionKind::RelaxedPermissions, true));
+        QVERIFY(saved);
+        QVERIFY(f.makeIntegratedLocal());
+        QVERIFY(selection().fullTerminalInput);
+        QVERIFY(selection().relaxedPermissions);
+        QVERIFY(NovaTerm::Mcp::TestSupport::setKind(access, f.client, entry(),
+            PermissionKind::FullTerminalInput, false));
+        QVERIFY(!saved);
+        QVERIFY(!access.initializeSessionDefaults(entry()));
+        QVERIFY(!selection().fullTerminalInput);
+        QVERIFY(f.makeIntegratedLocal());
+        QVERIFY(!selection().relaxedPermissions);
+    }
+
     void relaxedAdmissionUsesCurrentSessionPermission_data()
     {
         QTest::addColumn<QString>("version");

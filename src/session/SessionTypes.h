@@ -130,6 +130,7 @@ struct SessionRestoreMetadata
     QString profileId;               ///< 关联 profile
     QVariantMap overrides;           ///< 传输子配置覆盖项
     RuntimeConfig runtimeSnapshot;   ///< 运行时配置快照
+    bool mcpRelaxedPermissions{false}; ///< 历史条目的宽松偏好，不是运行期授权。
     bool reconnectOnRestore{true};    ///< 恢复后是否自动重连
 };
 Q_DECLARE_METATYPE(SessionRestoreMetadata)

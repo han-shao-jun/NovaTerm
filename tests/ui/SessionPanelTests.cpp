@@ -52,6 +52,7 @@ private slots:
     void contextMenuOnUnselectedRowMovesCurrent();
     void contextMenuOnGroupRowDoesNothing();
     void serialCommandSettingsRoundTripThroughFormAndHistory();
+    void relaxedPreferenceFollowsHistoryEntry();
     void serialDeviceChangesRefreshAvailablePorts();
 #ifdef Q_OS_WIN
     void serialRemovalPrecedesDebouncedArrival();
@@ -363,6 +364,44 @@ void SessionPanelTests::serialDeviceChangesRefreshAvailablePorts()
     monitor->update({QStringLiteral("COM2:Adapter")});
     QCOMPARE(ports->count(), 1);
     QVERIFY(ports->getCurrentSelectionIndex().isEmpty());
+}
+
+void SessionPanelTests::relaxedPreferenceFollowsHistoryEntry()
+{
+    ScopedAppDataIsolation isolation;
+    SerialConfig config;
+    config.portName = QStringLiteral("fake-history-port");
+    QObject first, second;
+    SessionId id;
+    {
+        SessionPanel panel(nullptr, isolation.historyPath());
+        id = panel.recordSerial(config);
+        panel.bindHistory(&first, id);
+        QVERIFY(!panel.relaxedPreference(&first));
+        panel.setRelaxedPreference(&first, true);
+    }
+    {
+        SessionPanel restored(nullptr, isolation.historyPath());
+        auto* tree = restored.findChild<ElaTreeWidget*>();
+        QVERIFY(tree && tree->topLevelItemCount() == 1);
+        QSignalSpy spy(&restored, &SessionPanel::serialReconnectRequested);
+        tree->itemDoubleClicked(tree->topLevelItem(0)->child(0), 0);
+        QCOMPARE(spy.size(), 1);
+        QCOMPARE(spy.first().last().toUuid(), id);
+        restored.bindHistory(&second, id);
+        QVERIFY(restored.relaxedPreference(&second));
+        QVERIFY(!restored.relaxedPreference(&first));
+        restored.setRelaxedPreference(&second, false);
+    }
+    SessionPanel reopened(nullptr, isolation.historyPath());
+    reopened.bindHistory(&first, id);
+    QVERIFY(!reopened.relaxedPreference(&first));
+    reopened.setRelaxedPreference(&first, true);
+    config.portName += QStringLiteral("-other");
+    reopened.updateSerial(id, config);
+    reopened.setRelaxedPreference(&first, true);
+    reopened.bindHistory(&second, id);
+    QVERIFY(!reopened.relaxedPreference(&second));
 }
 
 void SessionPanelTests::serialCommandSettingsRoundTripThroughFormAndHistory()

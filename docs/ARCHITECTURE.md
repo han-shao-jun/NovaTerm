@@ -11,7 +11,7 @@ NovaTerm 是基于 Qt 6、libvterm 和 QRhi 的跨平台 GPU 终端。核心目�
 - **P0～P5（已完成核心管线）**：异步解析、有界背压、增量渲染、分块 Scrollback（含可选 LZ4 压缩）与多页 Glyph/QRhi 管线；Linux Vulkan/OpenGL、Windows D3D11/D3D12 与 Windows 30 分钟长稳验收已完成，macOS Metal 与真实高刷硬件仍待补充。
 - **P6（Session 与 Transport）**：LocalShell、SSH、Serial、Telnet 四种 Transport 已落地并采用「1 `TerminalView` 拥有 1 `TerminalSession`」模型；剩余自包含项见 [P6 阶段文档](architecture/stages/P6_Session_and_Transport.md)。
 - **P7（系统资源查询）**：SSH 远端资源监控面板与系统信息窗口已作为内置功能落地。
-- **P8（AI MCP 接口）**：提供进程内 Streamable HTTP、统一 Bearer 令牌与 20 个工具，只操作用户已连接的会话及已有录制。每个新就绪连接默认开启读取、文件传输、完整输入、托管提权选择与清空五项权限，用户可逐项撤销；另有默认关闭的“宽松权限”（通过 `permissions.relaxedPermissions`、`Server.instructions` 与 `relaxedAdmission=true` 配合客户端策略使用）。凭据读取不向 MCP 开放，托管提权适配器当前不可用；Windows 与 Linux 安全本地文件读写后端已实现，macOS 文件后端与 B4 真机验收仍待完成。
+- **P8（AI MCP 接口）**：提供进程内 Streamable HTTP、统一 Bearer 令牌与 20 个工具，只操作用户已连接的会话及已有录制。每个新就绪连接默认开启读取、文件传输、完整输入、托管提权选择与清空五项权限，用户可逐项撤销；`SessionPanel` 在传输启动前将传输实例与历史条目 ID 关联，`AccessStore` 初始化新绑定时读取该条目默认关闭的“宽松权限”偏好，授权修改成功后由面板写回 `SessionStore`（通过 `permissions.relaxedPermissions`、`Server.instructions` 与 `relaxedAdmission=true` 配合客户端策略使用）。凭据读取不向 MCP 开放，托管提权适配器当前不可用；Windows 与 Linux 安全本地文件读写后端已实现，macOS 文件后端与 B4 真机验收仍待完成。
 - **P9（串口文件传输协议）**：XMODEM/YMODEM/ZMODEM 独立纯 C++17 协议库落地于 `src/filetransfer/`，经 `src/session/transfer/` 的 Qt 门面（`novaterm_serial_transfer`）接入串口。Session 管理控制器和文件任务生命周期，唯一 InputPump 分流协议字节，InputArbiter 独占出站；UI 提供侧边“串口文件传输”面板（串口标签下替换 SFTP 面板）及完整传输对话框。两处均可显式选择在 ZMODEM 发送时启动远端 `rz`，命令与协议帧共用独占输出队列，普通终端流不做检测。详见 [P9 阶段文档](architecture/stages/P9_File_Transfer_Protocols.md)。
 
 ## 2. 架构原则

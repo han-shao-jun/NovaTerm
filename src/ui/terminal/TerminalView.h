@@ -133,6 +133,8 @@ public:
     ElaScrollBar* scrollBar() const { return _scrollBar; }
 
 signals:
+    /** 传输已接管，尚未启动，供历史条目绑定。 */
+    void transportAttached(ITransport* transport);
     void titleChanged(const QString& title);  ///< 标题变更（终端转义序列触发）
     void workingDirectoryReported(const QString& path); ///< Shell 当前目录已上报
     void workingDirectoryRequestFailed();              ///< Shell 当前目录查询超时

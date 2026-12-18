@@ -299,10 +299,10 @@ void TerminalPage::openSerialFileTransfer(NovaTerm::FileTransfer::Direction dire
 TerminalView* TerminalPage::addTerminalTab(const QString& title,
                                            TerminalView::LocalShellType type,
                                            const QString& wslDistribution,
-                                           const QString& workingDirectory)
+                                           const QString& workingDirectory, SessionId historyId)
 {
     auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
-    registerTerminalView(terminalView);
+    registerTerminalView(terminalView, historyId);
     const QString tabTitle = title.isEmpty()
         ? tr("Terminal %1").arg(_terminalViews.size()) : title;
     _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, tabTitle));
@@ -311,20 +311,20 @@ TerminalView* TerminalPage::addTerminalTab(const QString& title,
     return terminalView;
 }
 
-TerminalView* TerminalPage::addSerialTerminalTab(const SerialConfig& config)
+TerminalView* TerminalPage::addSerialTerminalTab(const SerialConfig& config, SessionId historyId)
 {
     auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
-    registerTerminalView(terminalView);
+    registerTerminalView(terminalView, historyId);
     const QString title = config.label.isEmpty() ? config.portName : config.label;
     _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, title));
     static_cast<void>(replaceTerminalTab(terminalView, config));
     return terminalView;
 }
 
-TerminalView* TerminalPage::addTelnetTerminalTab(const TelnetConfig& config)
+TerminalView* TerminalPage::addTelnetTerminalTab(const TelnetConfig& config, SessionId historyId)
 {
     auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
-    registerTerminalView(terminalView);
+    registerTerminalView(terminalView, historyId);
     const QString title = config.label.isEmpty()
         ? QStringLiteral("%1:%2").arg(config.host).arg(config.port)
         : config.label;
@@ -333,19 +333,25 @@ TerminalView* TerminalPage::addTelnetTerminalTab(const TelnetConfig& config)
     return terminalView;
 }
 
-TerminalView* TerminalPage::addSshTerminalTab(const SshConfig& config)
+TerminalView* TerminalPage::addSshTerminalTab(const SshConfig& config, SessionId historyId)
 {
     auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
-    registerTerminalView(terminalView);
+    registerTerminalView(terminalView, historyId);
     const QString title = _tabWidget->uniqueTabTitle(sshBaseTabTitle(config));
     _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, title));
     static_cast<void>(replaceTerminalTab(terminalView, config));
     return terminalView;
 }
 
-void TerminalPage::registerTerminalView(TerminalView* terminalView)
+void TerminalPage::registerTerminalView(TerminalView* terminalView, SessionId historyId)
 {
     _terminalViews.append(terminalView);
+    if (!historyId.isNull()) {
+        connect(terminalView, &TerminalView::transportAttached, this,
+                [this, historyId](ITransport* transport) {
+            emit historyTransportAttached(transport, historyId);
+        }, Qt::SingleShotConnection);
+    }
     if (auto* service = Application::instance().mcpService())
         service->directory().add(terminalView->session());
 

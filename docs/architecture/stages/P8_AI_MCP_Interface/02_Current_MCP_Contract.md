@@ -54,7 +54,7 @@ mtime/ctime、uid/gid与初始摘要，防止同大小同时间戳改写被忽�
 - 接入文件采用单 access 记录；旧多客户端令牌不继续认证，旧授权不合并。重置令牌或停用会使旧身份、旧请求和资源绑定失效。
 - `novaterm_list_sessions` 列出获准读取的在线会话及保留终端缓存的断开会话。MCP 不打开、查询或关闭保存连接；本机手动保存会话界面继续保留。
 - 每个新就绪连接默认授予读取、文件传输、完整输入、托管提权和清空五项权限。同一绑定内手动撤权不会被状态刷新恢复，重连建立新绑定后重新应用默认选择；旧窗口仍按身份、连接代际和行版本拒绝。文件传输是独立执行类权限：不要求读取或完整输入，可只授权传输而不共享终端内容；读取撤销不级联撤销传输，传输撤销立即拒绝新请求并停止活动传输。
-- 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务；撤销读取或输入、换连接或停用后取消。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
+- 会话另有默认关闭的“宽松权限”，须先具备完整输入授权且连接就绪才能开启。复用同一绑定/行版本事务。历史条目以 `mcpRelaxedPermissions` 保存偏好，缺失或非布尔值按关闭处理。新连接就绪时随默认完整输入授权恢复，不沿用旧授权行。取消勾选或撤销读取、输入会清除偏好；停用 MCP 不删除历史偏好。`novaterm_list_sessions` 的 `permissions.relaxedPermissions` 在已选择且输入可用时为 true，表示当前任务内普通命令已预授权。共享 instructions 在 initialize/discover 中说明此语义，授权变化或重连后刷新会话列表。
 - `novaterm_interact_terminal`、`novaterm_start_task` 的 `relaxedAdmission=true` 接受单个新 `command` 动作，或一个非空 `text` 后紧跟一个 `line_ending`。共享指引要求 Agent 在目标会话已开启宽松权限时，对上述单条新命令显式传入 `relaxedAdmission=true`，终端应答和其他输入省略该字段。NovaTerm 在原有输入链路校验当前连接的宽松权限，调用缺省或为 false 时沿用现有准入。Codex 客户端可按 [宽松权限 hook 配置](../../../MCP_Usage.md#codex-免确认并在会话中留痕) 自行判定是否放行并显示记录。上传确认、提权和终端应答使用各自流程。
 - 宽松准入下两种形式的服务端校验不同，此为有意设计，使串口等没有提示符匹配的会话也能使用宽松权限：
   - `command` 仍要求提示符就绪（`canSubmitCommand=true`），否则返回 `CONTEXT_NOT_READY`。

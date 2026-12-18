@@ -699,7 +699,7 @@ void McpSettingsDialog::refresh()
         item->setCheckState(relaxedColumn,
             row.selection.relaxedPermissions ? Qt::Checked : Qt::Unchecked);
         item->setData(relaxedColumn, Qt::UserRole, row.relaxedPermissionsSelectable);
-        item->setToolTip(relaxedColumn, tr("须先允许执行命令。勾选后，当前任务内的普通命令一律放行，AI 无需逐条询问；客户端强制审批仍由客户端控制。默认关闭，撤销读取或执行权限、重连后取消。不自动应答终端提示，不扩大提权、破坏性操作或上传授权。"));
+        item->setToolTip(relaxedColumn, tr("须先允许执行命令。勾选后，当前任务内的普通命令一律放行，AI 无需逐条询问；客户端强制审批仍由客户端控制。默认关闭。历史会话会记住此选择，重连就绪后自动恢复。取消勾选或撤销读取、执行权限会清除保存的选择。不自动应答终端提示，不扩大提权、破坏性操作或上传授权。"));
         item->setCheckState(clearColumn,
             row.selection.clearTerminal ? Qt::Checked : Qt::Unchecked);
         item->setData(clearColumn, Qt::UserRole, row.clearTerminalSelectable);

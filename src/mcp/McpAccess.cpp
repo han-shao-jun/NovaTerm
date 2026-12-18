@@ -379,6 +379,11 @@ Result<GrantSnapshot, AuthorizationError> AccessStore::changePermission(
     auto result = _authorization.change(change, factsOf(entry));
     if (isError(result))
         return result;
+    if (change.kind == PermissionKind::RelaxedPermissions
+        || (!change.selected && (change.kind == PermissionKind::ReadOutput
+                                 || change.kind == PermissionKind::FullTerminalInput))) {
+        emit relaxedPreferenceChanged(entry.transport, change.selected);
+    }
     emit revoked(change.client.str(), entry.id);
     emit changed();
     // 首次授予读取后提前排一次发布，缩短首个 read_context 的不可用窗口；
@@ -424,7 +429,10 @@ quint64 AccessStore::tokenEpoch() const
 bool AccessStore::initializeSessionDefaults(const SessionDirectory::Entry& entry)
 {
     const auto id = accessId();
-    if (!_authorization.initializeDefaults(ClientId{id}, factsOf(entry))) return false;
+    const auto preference = [this, &entry] {
+        return _relaxedPreference && _relaxedPreference(entry.transport);
+    };
+    if (!_authorization.initializeDefaults(ClientId{id}, factsOf(entry), preference)) return false;
     emit revoked(id, entry.id);
     emit changed();
     if (NovaTerm::publishedContextSnapshotEnabled() && entry.session && entry.session->core())

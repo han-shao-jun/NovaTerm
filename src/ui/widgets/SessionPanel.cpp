@@ -508,27 +508,27 @@ void SessionPanel::updateCollapsedUi()
     updateGeometry();
 }
 
-void SessionPanel::recordLocal(TerminalView::LocalShellType type,
+SessionId SessionPanel::recordLocal(TerminalView::LocalShellType type,
                                const QString& wslDistribution,
                                const QString& label,
                                const QString& workingDirectory)
 {
-    upsert(localRuntime(type, wslDistribution, label, workingDirectory));
+    return upsert(localRuntime(type, wslDistribution, label, workingDirectory));
 }
 
-void SessionPanel::recordSerial(const SerialConfig& config)
+SessionId SessionPanel::recordSerial(const SerialConfig& config)
 {
-    upsert(serialRuntime(config));
+    return upsert(serialRuntime(config));
 }
 
-void SessionPanel::recordSsh(const SshConfig& config)
+SessionId SessionPanel::recordSsh(const SshConfig& config)
 {
-    upsert(sshRuntime(config), sshSecret(config));
+    return upsert(sshRuntime(config), sshSecret(config));
 }
 
-void SessionPanel::recordTelnet(const TelnetConfig& config)
+SessionId SessionPanel::recordTelnet(const TelnetConfig& config)
 {
-    upsert(telnetRuntime(config));
+    return upsert(telnetRuntime(config));
 }
 
 void SessionPanel::updateLocal(const SessionId& id,
@@ -556,7 +556,7 @@ void SessionPanel::updateTelnet(const SessionId& id, const TelnetConfig& config)
     replace(id, telnetRuntime(config));
 }
 
-void SessionPanel::upsert(RuntimeConfig runtime, const QByteArray& secret)
+SessionId SessionPanel::upsert(RuntimeConfig runtime, const QByteArray& secret)
 {
     const QString key = runtimeKey(runtime);
     auto it = std::find_if(_entries.begin(), _entries.end(),
@@ -585,9 +585,15 @@ void SessionPanel::upsert(RuntimeConfig runtime, const QByteArray& secret)
         _credentials->remove(it->runtimeSnapshot.credentialRef);
     }
 
+    const auto id = it->sessionId;
+    if (it->runtimeSnapshot.transport != runtime.transport) {
+        invalidateHistory(id);
+        it->mcpRelaxedPermissions = false;
+    }
     it->runtimeSnapshot = std::move(runtime);
     saveHistory();
     rebuildTree();
+    return id;
 }
 
 void SessionPanel::replace(const SessionId& id, RuntimeConfig runtime,
@@ -600,6 +606,11 @@ void SessionPanel::replace(const SessionId& id, RuntimeConfig runtime,
     if (it == _entries.end())
         return;
 
+    if (it->runtimeSnapshot.transportKind != runtime.transportKind
+        || it->runtimeSnapshot.transport != runtime.transport) {
+        invalidateHistory(id);
+        it->mcpRelaxedPermissions = false;
+    }
     const QString oldCredentialRef = it->runtimeSnapshot.credentialRef;
     if (runtime.transportKind == TransportKind::Ssh && !secret.isEmpty()) {
         runtime.credentialRef = oldCredentialRef.isEmpty()
@@ -645,11 +656,52 @@ QString SessionPanel::runtimeKey(const RuntimeConfig& runtime) const
     return {};
 }
 
-void SessionPanel::saveHistory()
+void SessionPanel::bindHistory(QObject* transport, const SessionId& id)
+{
+    if (!transport || id.isNull()) return;
+    _historyBindings.insert(transport, id);
+    connect(transport, &QObject::destroyed, this, [this](QObject* object) {
+        _historyBindings.remove(object);
+    });
+}
+
+void SessionPanel::invalidateHistory(const SessionId& id)
+{
+    _historyBindings.removeIf([&id](auto it) { return it.value() == id; });
+}
+
+bool SessionPanel::relaxedPreference(QObject* transport) const
+{
+    const auto id = _historyBindings.value(transport);
+    if (id.isNull()) return false;
+    for (const auto& entry : _entries)
+        if (entry.sessionId == id) return entry.mcpRelaxedPermissions;
+    return false;
+}
+
+void SessionPanel::setRelaxedPreference(QObject* transport, bool enabled)
+{
+    const auto id = _historyBindings.value(transport);
+    if (id.isNull()) return;
+    for (auto& entry : _entries) {
+        if (entry.sessionId != id || entry.mcpRelaxedPermissions == enabled) continue;
+        entry.mcpRelaxedPermissions = enabled;
+        if (!saveHistory()) {
+            entry.mcpRelaxedPermissions = false;
+            QMetaObject::invokeMethod(this, [this] {
+                NovaTerm::Ui::warn(this, tr("宽松权限"), tr("无法保存历史会话的宽松权限。重启后可能仍使用原设置。"));
+            }, Qt::QueuedConnection);
+        }
+        return;
+    }
+}
+
+bool SessionPanel::saveHistory()
 {
     QString error;
-    if (!_store->save(_entries, &error))
-        qWarning() << "Failed to save session history:" << error;
+    if (_store->save(_entries, &error)) return true;
+    qWarning() << "Failed to save session history:" << error;
+    return false;
 }
 
 std::optional<SerialConfig> SessionPanel::restoreSerialConfig(const RuntimeConfig& runtime) const
@@ -837,6 +889,7 @@ void SessionPanel::deleteSessions(const QList<SessionId>& ids)
             continue;
         if (!it->runtimeSnapshot.credentialRef.isEmpty())
             _credentials->remove(it->runtimeSnapshot.credentialRef);
+        invalidateHistory(id);
         _entries.erase(it);
     }
     saveHistory();
@@ -869,12 +922,12 @@ void SessionPanel::reconnectSession(const SessionId& id)
                 values.value(QStringLiteral("shellType")).toInt()),
             values.value(QStringLiteral("wslDistribution")).toString(),
             values.value(QStringLiteral("label")).toString(),
-            values.value(QStringLiteral("workingDirectory")).toString());
+            values.value(QStringLiteral("workingDirectory")).toString(), id);
         return;
     }
     if (runtime.transportKind == TransportKind::Serial) {
         if (const auto config = restoreSerialConfig(runtime)) {
-            emit serialReconnectRequested(*config);
+            emit serialReconnectRequested(*config, id);
         }
         return;
     }
@@ -887,13 +940,13 @@ void SessionPanel::reconnectSession(const SessionId& id)
                 : tr("The saved SSH credential is unavailable. Create the session again to refresh it."));
             return;
         }
-        emit sshReconnectRequested(*config);
+        emit sshReconnectRequested(*config, id);
         return;
     }
     if (runtime.transportKind == TransportKind::Telnet) {
         const TelnetConfig config = NovaTerm::RuntimeConfigCodec::toTelnet(runtime);
         if (config.isValid())
-            emit telnetReconnectRequested(config);
+            emit telnetReconnectRequested(config, id);
     }
 }
 

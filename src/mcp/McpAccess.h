@@ -55,6 +55,9 @@ public:
     /** @brief 当前绑定下的授权视图；执行类权限在重连后隐藏。 */
     [[nodiscard]] GrantSnapshot grantSnapshot(
         const ClientId& client, const SessionDirectory::Entry& entry) const;
+    /** 仅在新绑定初始化时同步读取历史条目的宽松偏好。 */
+    void setRelaxedPreferenceReader(std::function<bool(ITransport*)> reader)
+    { _relaxedPreference = std::move(reader); }
     [[nodiscard]] bool initializeSessionDefaults(const SessionDirectory::Entry&);
     /** @brief 会话从目录真正移除后回收运行期授权行；普通重连/换代不得调用。 */
     void removeSessionGrant(const QString& sessionId);
@@ -93,6 +96,7 @@ public:
     [[nodiscard]] SaveFailure lastSaveFailure() const { return _lastSaveFailure; }
     void clearSaveFailure() { _lastSaveFailure = SaveFailure::None; }
 signals:
+    void relaxedPreferenceChanged(ITransport* transport, bool enabled);
     void changed();
     void revoked(const QString& clientId, const QString& sessionId);
 private:
@@ -110,6 +114,7 @@ private:
     QString _directory;
     mutable std::unique_ptr<CredentialStore> _credentials;
     ClientRegistry _clients;
+    std::function<bool(ITransport*)> _relaxedPreference;
     AuthorizationService _authorization;
     QSet<QString> _elevationReferences; // 非秘密元数据；状态展示不访问系统凭据库。
     std::function<std::unique_ptr<CredentialStore>()> _elevationFactory;
