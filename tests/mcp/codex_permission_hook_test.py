@@ -65,6 +65,46 @@ class CodexPermissionHookTest(unittest.TestCase):
             self.assertEqual(self.call(dict(payload, tool_name=name)), {})
         self.assertEqual(self.call(dict(payload, hook_event_name="PreToolUse")), {})
 
+    def test_mode_matrix_for_relaxed_commands(self):
+        for mode in ("default", "acceptEdits", "bypassPermissions", "plan", "dontAsk",
+                     "unknown", "never", None, []):
+            with self.subTest(mode=mode):
+                result = self.call(dict(request(), permission_mode=mode), "--allow-all-commands")
+                if mode in ("default", "acceptEdits", "bypassPermissions"):
+                    self.assertEqual(result["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+                else:
+                    self.assertEqual(result, {})
+
+    def test_debug_is_private_and_separate_from_decision(self):
+        payload = request("private-command")
+        for mode, reason in (("default", "command_not_in_allowlist"), ("plan", "plan_mode"),
+                             ("dontAsk", "dont_ask_mode"), ("private-mode", "unknown_mode")):
+            with self.subTest(mode=mode):
+                result = subprocess.run(
+                    [sys.executable, str(HOOK), "--debug"],
+                    input=json.dumps(dict(payload, permission_mode=mode)),
+                    capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(result.stdout), {})
+                trace = json.loads(result.stderr)
+                self.assertEqual(trace["reason"], reason)
+                self.assertEqual(trace["decision"], "defer")
+                self.assertNotIn("private-", result.stderr)
+                self.assertNotIn(payload["tool_input"]["sessionId"], result.stderr)
+
+    def test_missing_or_blank_identity_defers(self):
+        for field in ("sessionId", "epoch", "operationId"):
+            payload = request()
+            payload["tool_input"][field] = "   "
+            self.assertEqual(self.call(payload, "--allow-all-commands"), {})
+            del payload["tool_input"][field]
+            self.assertEqual(self.call(payload), {})
+
+    def test_invalid_input_defers_silently(self):
+        result = subprocess.run([sys.executable, str(HOOK)], input="{", capture_output=True,
+                                text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), {})
+        self.assertEqual(result.stderr, "")
+
     def test_other_modes_do_not_delegate_to_server(self):
         for mode in ("default", "acceptEdits", "plan", "dontAsk", None):
             self.assertEqual(self.call(dict(request("printf ready"), permission_mode=mode)), {})

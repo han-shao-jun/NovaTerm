@@ -86,7 +86,17 @@ Windows 示例：将脚本复制到 `C:\Users\your-user\AppData\Local\NovaTerm\c
 在 Codex CLI 的 `/hooks` 或桌面端的设置 → Hooks 中审阅并信任此条目。
 示例使用名为 `novaterm` 的 MCP 服务。
 
-以下命令规则仅适用于 `default` 和 `acceptEdits`。其他未识别模式和计划模式下脚本不作审批决定。
+脚本只处理 Codex 实际发出的 `PermissionRequest`，不读取 `config.toml`。`permission_mode` 是事件字段，不等同于 `approval_policy`。未触发事件的调用不经过脚本。
+
+| `permission_mode` | NovaTerm 工具处理方式 |
+| --- | --- |
+| `default`、`acceptEdits` | 仅按下方规则审批两种终端命令工具 |
+| `plan`、`dontAsk` | 不作决定，由 Codex 处理 |
+| `bypassPermissions` | 沿用现有行为：客户端批准所有匹配的 NovaTerm 工具，由服务端校验 |
+| 缺失或未知 | 不作决定，由 Codex 处理 |
+
+排查时可在脚本命令末尾加 `--debug`。每次调用向标准错误输出一行 JSON，包含模式、工具分类、决定和原因，不记录命令或会话标识。`defer` 表示脚本未作决定，不代表拒绝。标准输出仍只返回 Hook 协议结果。
+
 要让所有开启宽松权限的会话免去普通命令的逐条审批，在 hook 的 `command` 字符串末尾加上
 `--allow-all-commands`（Linux 示例已包含）。修改后重新审阅并信任该条目。即使启用此选项，
 调用缺少 `relaxedAdmission: true` 时仍走常规审批。这个选项按动作结构批准可打印的单行输入，脚本无法判断该行的实际效果。
