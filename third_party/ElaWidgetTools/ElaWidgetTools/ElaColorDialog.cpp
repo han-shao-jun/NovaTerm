@@ -27,7 +27,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     d->q_ptr = this;
     setFixedSize(600, 600); // 默认宽高
     setObjectName("ElaColorDialog");
-    setWindowTitle("ElaColorDialog");
+    setWindowTitle(tr("编辑颜色"));
     setWindowModality(Qt::ApplicationModal);
 
     // 自定义AppBar
@@ -42,7 +42,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     });
 
     // 颜色选择器
-    ElaText* colorPickerText = new ElaText("编辑颜色", this);
+    ElaText* colorPickerText = new ElaText(tr("编辑颜色"), this);
     colorPickerText->setTextPixelSize(17);
     QHBoxLayout* colorPickerTextLayout = new QHBoxLayout();
     colorPickerTextLayout->setContentsMargins(0, 0, 0, 0);
@@ -106,7 +106,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     d->_firstEdit->setText("0");
     d->_firstEdit->setFixedSize(120, 33);
     d->_firstEdit->setValidator(new ElaIntValidator(0, 255, this));
-    d->_firstText = new ElaText("红色", this);
+    d->_firstText = new ElaText(tr("红色"), this);
     d->_firstText->setTextPixelSize(13);
     connect(d->_firstEdit, &ElaLineEdit::textEdited, d, &ElaColorDialogPrivate::onColorEditChanged);
 
@@ -122,7 +122,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     d->_secondEdit->setText("0");
     d->_secondEdit->setFixedSize(120, 33);
     d->_secondEdit->setValidator(new ElaIntValidator(0, 255, this));
-    d->_secondText = new ElaText("绿色", this);
+    d->_secondText = new ElaText(tr("绿色"), this);
     d->_secondText->setTextPixelSize(13);
     connect(d->_secondEdit, &ElaLineEdit::textEdited, d, &ElaColorDialogPrivate::onColorEditChanged);
     QHBoxLayout* secondEditLayout = new QHBoxLayout();
@@ -137,7 +137,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     d->_thridEdit->setText("0");
     d->_thridEdit->setFixedSize(120, 33);
     d->_thridEdit->setValidator(new ElaIntValidator(0, 255, this));
-    d->_thridText = new ElaText("蓝色", this);
+    d->_thridText = new ElaText(tr("蓝色"), this);
     d->_thridText->setTextPixelSize(13);
     connect(d->_thridEdit, &ElaLineEdit::textEdited, d, &ElaColorDialogPrivate::onColorEditChanged);
     QHBoxLayout* thridEditLayout = new QHBoxLayout();
@@ -183,7 +183,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     d->_initBasicColor();
     connect(d->_basicColorView, &ElaBaseListView::clicked, d, &ElaColorDialogPrivate::onBasicColorViewClicked);
 
-    ElaText* basicColorViewText = new ElaText("基本颜色", this);
+    ElaText* basicColorViewText = new ElaText(tr("基本颜色"), this);
     basicColorViewText->setTextPixelSize(14);
     QVBoxLayout* basicColorLayout = new QVBoxLayout();
     basicColorLayout->setContentsMargins(3, 0, 0, 0);
@@ -217,7 +217,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     d->_removeCustomColorButton->setElaIcon(ElaIconType::Minus);
     connect(d->_removeCustomColorButton, &ElaToolButton::clicked, d, &ElaColorDialogPrivate::onRemoveCustomColorButtonClicked);
 
-    ElaText* customColorViewText = new ElaText("自定义颜色", this);
+    ElaText* customColorViewText = new ElaText(tr("自定义颜色"), this);
     customColorViewText->setTextPixelSize(14);
     QHBoxLayout* customButtonLayout = new QHBoxLayout();
     customButtonLayout->setContentsMargins(0, 0, 0, 0);
@@ -241,7 +241,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
     colorDisplayLayout->addStretch();
 
     // 确定取消按钮
-    d->_overButton = new ElaPushButton("确定", this);
+    d->_overButton = new ElaPushButton(tr("确定"), this);
     d->_overButton->setBorderRadius(6);
     d->_overButton->setLightDefaultColor(ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
     d->_overButton->setLightHoverColor(ElaThemeColor(ElaThemeType::Light, PrimaryHover));
@@ -255,7 +255,7 @@ ElaColorDialog::ElaColorDialog(QWidget* parent)
         Q_EMIT colorSelected(d->_pCurrentColor);
         close();
     });
-    d->_cancelButton = new ElaPushButton("取消", this);
+    d->_cancelButton = new ElaPushButton(tr("取消"), this);
     d->_cancelButton->setBorderRadius(6);
     connect(d->_cancelButton, &ElaPushButton::clicked, this, [=]() {
         close();
