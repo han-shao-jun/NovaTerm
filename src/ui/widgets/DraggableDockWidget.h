@@ -30,10 +30,11 @@ protected:
 /** @brief 拖动可停靠面板时的主窗口四边停靠命中区提示层。 */
 class DockDropOverlay final : public QWidget
 {
+    Q_OBJECT
 public:
     explicit DockDropOverlay(QWidget* parent);
 
-    void begin(Qt::DockWidgetAreas allowedAreas);
+    void begin(Qt::DockWidgetAreas allowedAreas, const QString& panelTitle = {});
     void updateTarget(const QPoint& globalPosition);
     void finish();
     [[nodiscard]] Qt::DockWidgetArea activeArea() const noexcept { return _activeArea; }
@@ -51,14 +52,18 @@ private:
     void syncGeometry();
     void paintTarget(QPainter& painter, const QRect& target,
                      Qt::DockWidgetArea area, const QColor& accent);
+    void paintDragGhost(QPainter& painter, const QColor& accent);
 
     Qt::DockWidgetAreas _allowedAreas{Qt::NoDockWidgetArea};
     Qt::DockWidgetArea _activeArea{Qt::NoDockWidgetArea};
+    QString _panelTitle;
+    QPoint _pointerPos{-1, -1};
 };
 
 /** @brief 支持自定义标题栏拖动、收起/展开与四边停靠提示的工具面板。 */
 class DraggableDockWidget final : public QDockWidget
 {
+    Q_OBJECT
 public:
     explicit DraggableDockWidget(const QString& title, QWidget* parent = nullptr);
 
@@ -87,6 +92,7 @@ private:
     [[nodiscard]] Qt::DockWidgetArea currentDockArea() const;
     [[nodiscard]] Qt::Orientation resizeOrientation() const;
     [[nodiscard]] ElaIconType::IconName collapseIcon() const;
+    void retranslateUi();
     void updateTitleBarControls();
     void updateTitleMinimumWidth();
     void applyCollapsedState(bool resizeDock);

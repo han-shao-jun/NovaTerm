@@ -28,8 +28,62 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <cmath>
 
 namespace NovaTerm::Ui {
+
+/** @brief 按 WCAG 相对亮度选择在给定底色上清晰可读的前景色（白或黑）。 */
+inline QColor readableTextOn(const QColor& background)
+{
+    if (!background.isValid())
+        return Qt::white;
+    auto lin = [](qreal c) {
+        return c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    const qreal lum = 0.2126 * lin(background.redF())
+        + 0.7152 * lin(background.greenF())
+        + 0.0722 * lin(background.blueF());
+    const qreal whiteContrast = (1.0 + 0.05) / (lum + 0.05);
+    const qreal blackContrast = (lum + 0.05) / 0.05;
+    return whiteContrast >= blackContrast ? QColor(255, 255, 255) : QColor(0, 0, 0);
+}
+
+/** @brief 按给定不透明度生成半透明颜色，对齐 QML Tokens.alpha。 */
+inline QColor withAlpha(QColor color, qreal opacity)
+{
+    color.setAlphaF(std::clamp(opacity, 0.0, 1.0));
+    return color;
+}
+
+/** @brief 成功语义色（翡翠绿），对齐 QML Tokens.colorSuccess。 */
+inline QColor successColor(ElaThemeType::ThemeMode mode)
+{
+    return mode == ElaThemeType::Dark ? QColor(0x34, 0xD3, 0x99) : QColor(0x10, 0xB9, 0x81);
+}
+
+/** @brief 协议识别色（0:Local 蓝绿, 1:SSH 蓝, 2:Serial 琥珀, 3:Telnet 紫），对齐 QML Tokens.protocolColors。 */
+inline QColor protocolColor(int transportKindIndex)
+{
+    switch (transportKindIndex) {
+    case 0: return QColor(0x14, 0xB8, 0xA6);
+    case 1: return QColor(0x3B, 0x82, 0xF6);
+    case 2: return QColor(0xF5, 0x9E, 0x0B);
+    case 3: return QColor(0x8B, 0x5C, 0xF6);
+    default: return QColor(0x94, 0xA3, 0xB8);
+    }
+}
+
+/** @brief 协议对应的 ElaIcon 图标（0:Local, 1:SSH, 2:Serial, 3:Telnet）。 */
+inline ElaIconType::IconName protocolIcon(int transportKindIndex, bool tabStyle = false)
+{
+    switch (transportKindIndex) {
+    case 0: return tabStyle ? ElaIconType::Code : ElaIconType::Laptop;
+    case 1: return ElaIconType::Server;
+    case 2: return ElaIconType::Plug;
+    case 3: return ElaIconType::Globe;
+    default: return ElaIconType::Terminal;
+    }
+}
 
 // 桌面界面使用逻辑像素，终端网格与用户字体独立计算。
 namespace Metrics {
@@ -126,14 +180,16 @@ inline void stylePrimaryButton(ElaPushButton* button, int minHeight = Metrics::B
     if (minHeight > 0)
         button->setMinimumHeight(minHeight);
     fitButtonToText(button);
-    button->setLightDefaultColor(ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
+    const QColor lightBg = ElaThemeColor(ElaThemeType::Light, PrimaryNormal);
+    const QColor darkBg = ElaThemeColor(ElaThemeType::Dark, PrimaryNormal);
+    button->setLightDefaultColor(lightBg);
     button->setLightHoverColor(ElaThemeColor(ElaThemeType::Light, PrimaryHover));
     button->setLightPressColor(ElaThemeColor(ElaThemeType::Light, PrimaryPress));
-    button->setLightTextColor(Qt::white);
-    button->setDarkDefaultColor(ElaThemeColor(ElaThemeType::Dark, PrimaryNormal));
+    button->setLightTextColor(readableTextOn(lightBg));
+    button->setDarkDefaultColor(darkBg);
     button->setDarkHoverColor(ElaThemeColor(ElaThemeType::Dark, PrimaryHover));
     button->setDarkPressColor(ElaThemeColor(ElaThemeType::Dark, PrimaryPress));
-    button->setDarkTextColor(Qt::black);
+    button->setDarkTextColor(readableTextOn(darkBg));
 }
 
 /** @brief 为高危/删除按钮应用 Ela 语义危险色样式。 */

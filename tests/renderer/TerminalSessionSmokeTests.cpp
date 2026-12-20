@@ -324,16 +324,21 @@ void TerminalSessionSmokeTests::terminalSearchBarKeepsCompactHeight()
 
     for (const int height : {360, 760, 1200}) {
         view.resize(1000, height);
+        QCoreApplication::processEvents();
+        const int baselineRendererHeight = renderer->height();
+        const int baselineRendererY = renderer->y();
         QTest::keyClick(renderer, Qt::Key_F, Qt::ControlModifier);
         QTRY_VERIFY(bar->isVisible());
         QCoreApplication::processEvents();
-        QCOMPARE(bar->y(), 0);
-        QCOMPARE(bar->height(), bar->sizeHint().height());
-        QCOMPARE(renderer->y(), bar->height());
-        QCOMPARE(renderer->height(), view.height() - bar->height());
+        QCOMPARE(bar->height(), 40);
+        QVERIFY(bar->width() <= 380);
+        // 浮动查找条覆盖在右上角，不得挤压终端视口高度。
+        QCOMPARE(renderer->y(), baselineRendererY);
+        QCOMPARE(renderer->height(), baselineRendererHeight);
         QTest::keyClick(query, Qt::Key_Escape);
-        QTRY_COMPARE(renderer->height(), view.height());
-        QCOMPARE(renderer->y(), 0);
+        QTRY_VERIFY(!bar->isVisible());
+        QCOMPARE(renderer->height(), baselineRendererHeight);
+        QCOMPARE(renderer->y(), baselineRendererY);
     }
 }
 

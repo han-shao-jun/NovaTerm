@@ -1,33 +1,41 @@
 /**
  * @file   TerminalPage.cpp
- * @brief  终端页面实现：标签页管理与终端视图生命周期。
- *
- * 每个标签页内含一个 TerminalView，支持本地/串口/SSH/Telnet 创建方式。
- * 标签上下文菜单由 TerminalTabWidget 管理，页面只负责把标签索引解析为终端视图。
+ * @brief  终端页面实现：标签页管理、空工作区欢迎页与终端视图生命周期。
  */
 #include "TerminalPage.h"
 #include "ui/app/Application.h"
+#include "ui/app/UiThemeApplier.h"
 #include "mcp/McpService.h"
 #include "resources/ResourceSharingService.h"
 #include "ui/terminal/TerminalView.h"
-#include "ui/widgets/TerminalTabWidget.h"
+#include "ui/widgets/DialogThemeHelper.h"
 #include "ui/widgets/HistoryRecordingPanel.h"
+#include "ui/widgets/TitleBarTabStrip.h"
 #include "recording/HistoryService.h"
 #include "renderer/TerminalRenderer.h"
 #include "service/LanguageManager.h"
 #include "service/HistoryRecordingBinding.h"
+#include "session/RuntimeConfigCodec.h"
 #include "session/SerialHighlightRules.h"
 #include "session/TerminalSession.h"
 #include "transport/SerialTransport.h"
 #include "transport/SshTransport.h"
 #include "transport/TelnetTransport.h"
+
+#include "ElaPushButton.h"
+#include "ElaText.h"
+#include "ElaTheme.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
 #include <QPointer>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
-#include "session/RuntimeConfigCodec.h"
 #include <utility>
 
 namespace {
@@ -96,104 +104,167 @@ QString sshBaseTabTitle(const SshConfig& config)
 
 } // namespace
 
-TerminalPage::TerminalPage(QWidget* parent, std::shared_ptr<NovaTerm::HistoryCompressionService> history)
+TerminalPage::TerminalPage(QWidget* parent,
+                           std::shared_ptr<NovaTerm::HistoryCompressionService> history)
     : QWidget(parent), _historyRuntime(std::move(history))
 {
-    _tabWidget = new TerminalTabWidget(this);
-    _tabWidget->setTabPosition(QTabWidget::North);
-    _tabWidget->setIndicatorPosition(ElaTabBarType::Bottom);
-    _tabWidget->setTabsClosable(true);
-    _tabWidget->setMovable(true);
-    _tabWidget->setIsTabTransparent(true);
+    _stack = new QStackedWidget(this);
+    _stack->setContentsMargins(0, 0, 0, 0);
+    _emptyState = buildEmptyState();
+    _stack->addWidget(_emptyState);
+    _stack->setCurrentWidget(_emptyState);
 
-    // 中心就是纯粹的 TerminalTabWidget：零边距、零间距的布局让其完全铺满，
-    // 四周不留空隙。标题栏由 ElaWindow 的 AppBar 单独绘制，不受影响。
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(_tabWidget);
+    layout->addWidget(_stack);
 
-    // 动态语言切换
     connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
             this, [this](const QString&) { retranslateUi(); });
-    // 标签切换后通知依赖当前连接的 SFTP/资源监视面板刷新上下文。
-    connect(_tabWidget, &QTabWidget::currentChanged, this,
+    connect(_stack, &QStackedWidget::currentChanged, this,
             [this](int) { emitCurrentSessionContext(); });
-    connect(_tabWidget, &TerminalTabWidget::editSessionRequested,
-            this, [this](int index) {
-        QWidget* const tab = _tabWidget->widget(index);
-        auto* terminalView = qobject_cast<TerminalView*>(tab);
-        if (!terminalView && tab)
-            terminalView = tab->findChild<TerminalView*>();
-        const auto snapshot = _sessionEditSnapshots.constFind(terminalView);
-        if (snapshot != _sessionEditSnapshots.cend()) {
-            emit editSessionRequested(terminalView, snapshot->runtime,
-                                      snapshot->secret);
+
+    retranslateUi();
+}
+
+QWidget* TerminalPage::buildEmptyState()
+{
+    auto* container = new QWidget(_stack);
+    auto* outer = new QVBoxLayout(container);
+    outer->setContentsMargins(24, 24, 24, 24);
+    outer->addStretch(1);
+
+    auto* logo = new QLabel(container);
+    logo->setPixmap(QIcon(QStringLiteral(":/icons/app_logo.svg")).pixmap(56, 56));
+    logo->setFixedSize(56, 56);
+    logo->setAlignment(Qt::AlignCenter);
+    outer->addWidget(logo, 0, Qt::AlignHCenter);
+    outer->addSpacing(14);
+
+    _emptyTitle = new ElaText(container);
+    _emptyTitle->setTextStyle(ElaTextType::BodyStrong);
+    _emptyTitle->setTextPixelSize(15);
+    _emptyTitle->setAlignment(Qt::AlignHCenter);
+    outer->addWidget(_emptyTitle, 0, Qt::AlignHCenter);
+    outer->addSpacing(16);
+
+    auto* btnRow = new QHBoxLayout;
+    btnRow->setSpacing(10);
+    btnRow->addStretch(1);
+
+    _emptyNewButton = new ElaPushButton(container);
+    NovaTerm::Ui::stylePrimaryButton(_emptyNewButton, 34);
+    connect(_emptyNewButton, &ElaPushButton::clicked,
+            this, &TerminalPage::newSessionRequested);
+    btnRow->addWidget(_emptyNewButton);
+
+    _emptyLocalButton = new ElaPushButton(container);
+    NovaTerm::Ui::styleSecondaryButton(_emptyLocalButton, 34);
+    connect(_emptyLocalButton, &ElaPushButton::clicked,
+            this, &TerminalPage::newLocalShellRequested);
+    btnRow->addWidget(_emptyLocalButton);
+
+    btnRow->addStretch(1);
+    outer->addLayout(btnRow);
+    outer->addStretch(1);
+
+    const auto refreshTheme = [this]() {
+        if (_emptyNewButton)
+            NovaTerm::Ui::stylePrimaryButton(_emptyNewButton, 34);
+        if (_emptyLocalButton)
+            NovaTerm::Ui::styleSecondaryButton(_emptyLocalButton, 34);
+    };
+    connect(eTheme, &ElaTheme::themeModeChanged, container,
+            [refreshTheme](ElaThemeType::ThemeMode) { refreshTheme(); });
+    connect(&NovaTerm::Ui::UiThemeApplier::instance(),
+            &NovaTerm::Ui::UiThemeApplier::themeChanged,
+            container, [refreshTheme](const NovaTerm::Ui::ResolvedUiTheme&) { refreshTheme(); });
+
+    return container;
+}
+
+void TerminalPage::setTabStrip(TitleBarTabStrip* tabStrip)
+{
+    if (_tabStrip == tabStrip)
+        return;
+    if (_tabStrip)
+        QObject::disconnect(_tabStrip, nullptr, this, nullptr);
+    _tabStrip = tabStrip;
+    if (!_tabStrip)
+        return;
+
+    connect(_tabStrip, &TitleBarTabStrip::currentPageChanged, this, [this](QWidget* page) {
+        if (auto* tv = qobject_cast<TerminalView*>(page)) {
+            if (_stack->indexOf(tv) >= 0)
+                _stack->setCurrentWidget(tv);
+        } else {
+            _stack->setCurrentWidget(_emptyState);
         }
     });
-    connect(_tabWidget, &TerminalTabWidget::disconnectRequested,
-            this, [this](QWidget* page) {
-        auto* const terminalView = qobject_cast<TerminalView*>(page);
+    connect(_tabStrip, &TitleBarTabStrip::tabActivated, this, [this](QWidget* page) {
+        if (auto* tv = qobject_cast<TerminalView*>(page)) {
+            if (_stack->indexOf(tv) >= 0)
+                _stack->setCurrentWidget(tv);
+            if (tv->renderer())
+                tv->renderer()->setFocus();
+        }
+    });
+    connect(_tabStrip, &TitleBarTabStrip::closeRequested, this, [this](QWidget* page) {
+        closeTerminalTab(qobject_cast<TerminalView*>(page));
+    });
+    connect(_tabStrip, &TitleBarTabStrip::closeOthersRequested, this, [this](QWidget* keep) {
+        closeOtherTerminalTabs(qobject_cast<TerminalView*>(keep));
+    });
+    connect(_tabStrip, &TitleBarTabStrip::editSessionRequested, this, [this](QWidget* page) {
+        auto* terminalView = qobject_cast<TerminalView*>(page);
+        const auto snapshot = _sessionEditSnapshots.constFind(terminalView);
+        if (snapshot != _sessionEditSnapshots.cend()) {
+            emit editSessionRequested(terminalView, snapshot->runtime, snapshot->secret);
+        }
+    });
+    connect(_tabStrip, &TitleBarTabStrip::disconnectRequested, this, [this](QWidget* page) {
+        auto* terminalView = qobject_cast<TerminalView*>(page);
         if (!terminalView || !terminalView->session())
             return;
-        _tabWidget->setTabConnectionAction(
-            page, TerminalTabWidget::ConnectionAction::Hidden);
         if (!terminalView->session()->disconnectForReconnect())
             updateTerminalTabConnectionAction(terminalView);
     });
-    connect(_tabWidget, &TerminalTabWidget::reconnectRequested,
-            this, [this](QWidget* page) {
-        auto* const terminalView = qobject_cast<TerminalView*>(page);
+    connect(_tabStrip, &TitleBarTabStrip::reconnectRequested, this, [this](QWidget* page) {
+        auto* terminalView = qobject_cast<TerminalView*>(page);
         if (!terminalView || !terminalView->session())
             return;
-        _tabWidget->setTabConnectionAction(
-            page, TerminalTabWidget::ConnectionAction::Hidden);
         if (!terminalView->session()->reconnect())
             updateTerminalTabConnectionAction(terminalView);
     });
-
-    // 窗口标题只在此处经 tr() 设置，构造期不再单独赋值，避免两份文案漂移。
-    retranslateUi();
 }
 
 void TerminalPage::retranslateUi()
 {
     setWindowTitle(tr("Terminal"));
+    if (_emptyTitle)
+        _emptyTitle->setText(tr("No active terminal sessions"));
+    if (_emptyNewButton) {
+        _emptyNewButton->setText(tr("New session"));
+        NovaTerm::Ui::fitButtonToText(_emptyNewButton);
+    }
+    if (_emptyLocalButton) {
+        _emptyLocalButton->setText(tr("Local shell"));
+        NovaTerm::Ui::fitButtonToText(_emptyLocalButton);
+    }
 }
 
 TerminalPage::~TerminalPage()
 {
     _shuttingDown = true;
-    // C++ 成员在 QWidget 析构函数删除子控件之前销毁。下面的 destroyed 处理器
-    // 访问 _terminalViews，因此不能在本析构体返回后、列表生命周期结束时仍保持
-    // 连接。已关闭的标签页已自行移除；剩余条目此刻仍是存活的子控件。
-    //
-    // 必须**逐个显式**断开发送者是 TerminalSession 的连接：注册视图时那三条
-    // 的 context 是 this，但发送者是 session 而不是 TerminalView，所以
-    // `disconnect(terminalView, nullptr, this, nullptr)` 一条都断不掉它们。
-    // 也不能图省事写 `QObject::disconnect(nullptr, nullptr, this, nullptr)` ——
-    // 本 Qt 版本对 functor 连接返回 false（2026-09-30 实测，打印返回值确认），
-    // 症状与完全不写一模一样。
     for (TerminalView* terminalView : std::as_const(_terminalViews)) {
         if (!terminalView)
             continue;
-        // 三个来源都要断：视图本身、它的会话、它的传输层。缺任何一个都会在
-        // 析构链里回到本页。`QObject::` 前缀不可省 —— 成员重载的隐含发送者是
-        // this，语义会与预期不同。
         QObject::disconnect(terminalView, nullptr, this, nullptr);
         if (TerminalSession* const session = terminalView->session()) {
-            QObject::disconnect(session, &TerminalSession::stateChanged,
-                                this, nullptr);
-            QObject::disconnect(session, &TerminalSession::connected,
-                                this, nullptr);
-            QObject::disconnect(session, &TerminalSession::disconnected,
-                                this, nullptr);
+            QObject::disconnect(session, &TerminalSession::stateChanged, this, nullptr);
+            QObject::disconnect(session, &TerminalSession::connected, this, nullptr);
+            QObject::disconnect(session, &TerminalSession::disconnected, this, nullptr);
         }
-        // 传输层是第二个会在视图析构期间发信号的来源：~TerminalView 调
-        // detachTransport() → session->close() → SshTransport::disconnect()
-        // 直接发 ITransport::disconnected（GUI 线程，非队列），命中
-        // &TerminalPage::emitCurrentSessionContext 后 Qt 的 assertObjectType
-        // 发现析构已跑完而 abort。
         if (ITransport* const transport = terminalView->transport())
             QObject::disconnect(transport, nullptr, this, nullptr);
     }
@@ -203,14 +274,18 @@ TerminalPage::~TerminalPage()
 
 TerminalView* TerminalPage::currentTerminal() const
 {
-    QWidget* currentWidget = _tabWidget->currentWidget();
-    // 当前标签通常就是 TerminalView；findChild() 不会返回对象自身，
-    // 因此先直接转换，再兼容未来可能增加的标签容器控件。
+    if (!_stack)
+        return nullptr;
+    QWidget* currentWidget = _stack->currentWidget();
     if (auto* terminalView = qobject_cast<TerminalView*>(currentWidget))
         return terminalView;
-    if (currentWidget)
-        return currentWidget->findChild<TerminalView*>();
-    return _terminalViews.isEmpty() ? nullptr : _terminalViews.first();
+    return nullptr;
+}
+
+void TerminalPage::restoreTerminalFocus()
+{
+    if (TerminalView* tv = currentTerminal(); tv && tv->renderer())
+        tv->renderer()->setFocus();
 }
 
 TerminalView* TerminalPage::currentConnectedSshTerminal() const
@@ -225,6 +300,33 @@ TerminalView* TerminalPage::currentConnectedSshTerminal() const
     return transport && transport->isConnected() ? terminalView : nullptr;
 }
 
+QString TerminalPage::uniqueTabTitle(const QString& baseTitle,
+                                     const QWidget* excludedPage) const
+{
+    if (_tabStrip)
+        return _tabStrip->uniqueTabTitle(baseTitle, excludedPage);
+
+    const QString trimmed = baseTitle.trimmed();
+    if (trimmed.isEmpty())
+        return baseTitle;
+    auto titleInUse = [this, excludedPage](const QString& candidate) {
+        for (const TerminalView* tv : _terminalViews) {
+            if (tv == excludedPage)
+                continue;
+            if (tv && tv->property("novatermSessionLabel").toString() == candidate)
+                return true;
+        }
+        return false;
+    };
+    if (!titleInUse(trimmed))
+        return trimmed;
+    for (int suffix = 2;; ++suffix) {
+        const QString candidate = QStringLiteral("%1:%2").arg(trimmed).arg(suffix);
+        if (!titleInUse(candidate))
+            return candidate;
+    }
+}
+
 void TerminalPage::pastePathToCurrentSshTerminal(const QString& path)
 {
     TerminalView* const terminalView = currentConnectedSshTerminal();
@@ -237,8 +339,6 @@ void TerminalPage::synchronizeCurrentSshTerminalPath(const QString& path)
     TerminalView* const terminalView = currentConnectedSshTerminal();
     if (!terminalView || path.isEmpty())
         return;
-
-    // 按远端终端可直接执行的形式发送，不在路径外额外添加引号。
     terminalView->submitText(QStringLiteral("cd %1").arg(path));
 }
 
@@ -247,10 +347,12 @@ void TerminalPage::requestCurrentSshTerminalPath()
     TerminalView* const terminalView = currentConnectedSshTerminal();
     if (!terminalView) {
         const auto* current = currentTerminal();
-        emit sshTerminalPathLookupFailed(qobject_cast<SshTransport*>(current ? current->transport() : nullptr));
+        emit sshTerminalPathLookupFailed(
+            qobject_cast<SshTransport*>(current ? current->transport() : nullptr));
         return;
     }
-    _workingDirectoryRequests.insert(terminalView, qobject_cast<SshTransport*>(terminalView->transport()));
+    _workingDirectoryRequests.insert(
+        terminalView, qobject_cast<SshTransport*>(terminalView->transport()));
     terminalView->requestWorkingDirectory();
 }
 
@@ -264,24 +366,17 @@ void TerminalPage::emitCurrentSessionContext()
         return;
     }
 
-    // 属性仅承担 UI 上下文桥接，不把具体 Transport 类型暴露给工具面板。
-    // 只有当前标签是 SSH 且传输层已连接时，远端工具才获得可用上下文。
-    const QString label = terminalView
-        ->property("novatermSessionLabel").toString();
-    const bool isSshSession = terminalView
-        ->property("novatermSshSession").toBool();
+    const QString label = terminalView->property("novatermSessionLabel").toString();
+    const bool isSshSession = terminalView->property("novatermSshSession").toBool();
     const ITransport* const transport = terminalView->transport();
     emit currentSessionContextChanged(
         label, isSshSession && transport && transport->isConnected());
     auto* sshTransport = isSshSession
         ? qobject_cast<SshTransport*>(terminalView->transport()) : nullptr;
     emit currentSftpContextChanged(
-        label, sshTransport && sshTransport->isConnected()
-            ? sshTransport : nullptr);
+        label, sshTransport && sshTransport->isConnected() ? sshTransport : nullptr);
 
-    // 串口标签无论是否连接都切到串口传输面板；只有可传输时才交出控制器。
-    const bool isSerialSession = terminalView
-        ->property("novatermSerialSession").toBool();
+    const bool isSerialSession = terminalView->property("novatermSerialSession").toBool();
     TerminalSession* const session = terminalView->session();
     emit currentSerialTransferContextChanged(
         isSerialSession, label,
@@ -296,16 +391,89 @@ void TerminalPage::openSerialFileTransfer(NovaTerm::FileTransfer::Direction dire
         terminalView->openSerialFileTransfer(direction);
 }
 
+void TerminalPage::attachTerminalTab(TerminalView* terminalView,
+                                     const QString& title,
+                                     TransportKind kind)
+{
+    _stack->addWidget(terminalView);
+    if (_tabStrip) {
+        _tabStrip->addTab(terminalView, title, kind);
+    }
+    activateTerminal(terminalView);
+}
+
+void TerminalPage::activateTerminal(TerminalView* terminalView)
+{
+    if (!terminalView) {
+        _stack->setCurrentWidget(_emptyState);
+        return;
+    }
+    _stack->setCurrentWidget(terminalView);
+    if (_tabStrip)
+        _tabStrip->setCurrentPage(terminalView);
+    if (terminalView->renderer())
+        terminalView->renderer()->setFocus();
+}
+
+void TerminalPage::closeTerminalTab(TerminalView* terminalView)
+{
+    if (!terminalView || _shuttingDown)
+        return;
+    if (!_terminalViews.contains(terminalView))
+        return;
+
+    QObject::disconnect(terminalView, nullptr, this, nullptr);
+    if (TerminalSession* const session = terminalView->session()) {
+        QObject::disconnect(session, &TerminalSession::stateChanged, this, nullptr);
+        QObject::disconnect(session, &TerminalSession::connected, this, nullptr);
+        QObject::disconnect(session, &TerminalSession::disconnected, this, nullptr);
+    }
+    if (ITransport* const transport = terminalView->transport())
+        QObject::disconnect(transport, nullptr, this, nullptr);
+
+    _terminalViews.removeAll(terminalView);
+    _sessionEditSnapshots.remove(terminalView);
+    _workingDirectoryRequests.remove(terminalView);
+
+    if (_tabStrip)
+        _tabStrip->removeTab(terminalView);
+    _stack->removeWidget(terminalView);
+    terminalView->hide();
+    terminalView->deleteLater();
+
+    if (QWidget* next = _tabStrip ? _tabStrip->currentPage() : nullptr) {
+        if (_stack->indexOf(next) >= 0)
+            _stack->setCurrentWidget(next);
+    } else if (!_terminalViews.isEmpty()) {
+        _stack->setCurrentWidget(_terminalViews.last());
+    } else {
+        _stack->setCurrentWidget(_emptyState);
+    }
+    emitCurrentSessionContext();
+}
+
+void TerminalPage::closeOtherTerminalTabs(TerminalView* keepView)
+{
+    if (!keepView || _shuttingDown)
+        return;
+    const QList<TerminalView*> snapshot = _terminalViews;
+    for (TerminalView* tv : snapshot) {
+        if (tv && tv != keepView)
+            closeTerminalTab(tv);
+    }
+    activateTerminal(keepView);
+}
+
 TerminalView* TerminalPage::addTerminalTab(const QString& title,
                                            TerminalView::LocalShellType type,
                                            const QString& wslDistribution,
                                            const QString& workingDirectory, SessionId historyId)
 {
-    auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
+    auto* terminalView = new TerminalView(_stack, _historyRuntime);
     registerTerminalView(terminalView, historyId);
     const QString tabTitle = title.isEmpty()
         ? tr("Terminal %1").arg(_terminalViews.size()) : title;
-    _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, tabTitle));
+    attachTerminalTab(terminalView, tabTitle, TransportKind::LocalShell);
     static_cast<void>(replaceTerminalTab(
         terminalView, type, wslDistribution, tabTitle, workingDirectory));
     return terminalView;
@@ -313,32 +481,32 @@ TerminalView* TerminalPage::addTerminalTab(const QString& title,
 
 TerminalView* TerminalPage::addSerialTerminalTab(const SerialConfig& config, SessionId historyId)
 {
-    auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
+    auto* terminalView = new TerminalView(_stack, _historyRuntime);
     registerTerminalView(terminalView, historyId);
     const QString title = config.label.isEmpty() ? config.portName : config.label;
-    _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, title));
+    attachTerminalTab(terminalView, title, TransportKind::Serial);
     static_cast<void>(replaceTerminalTab(terminalView, config));
     return terminalView;
 }
 
 TerminalView* TerminalPage::addTelnetTerminalTab(const TelnetConfig& config, SessionId historyId)
 {
-    auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
+    auto* terminalView = new TerminalView(_stack, _historyRuntime);
     registerTerminalView(terminalView, historyId);
     const QString title = config.label.isEmpty()
         ? QStringLiteral("%1:%2").arg(config.host).arg(config.port)
         : config.label;
-    _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, title));
+    attachTerminalTab(terminalView, title, TransportKind::Telnet);
     static_cast<void>(replaceTerminalTab(terminalView, config));
     return terminalView;
 }
 
 TerminalView* TerminalPage::addSshTerminalTab(const SshConfig& config, SessionId historyId)
 {
-    auto* terminalView = new TerminalView(_tabWidget, _historyRuntime);
+    auto* terminalView = new TerminalView(_stack, _historyRuntime);
     registerTerminalView(terminalView, historyId);
-    const QString title = _tabWidget->uniqueTabTitle(sshBaseTabTitle(config));
-    _tabWidget->setCurrentIndex(_tabWidget->addTab(terminalView, title));
+    const QString title = uniqueTabTitle(sshBaseTabTitle(config));
+    attachTerminalTab(terminalView, title, TransportKind::Ssh);
     static_cast<void>(replaceTerminalTab(terminalView, config));
     return terminalView;
 }
@@ -355,25 +523,31 @@ void TerminalPage::registerTerminalView(TerminalView* terminalView, SessionId hi
     if (auto* service = Application::instance().mcpService())
         service->directory().add(terminalView->session());
 
-    // 关闭标签页时 ElaTabWidget 会 deleteLater() 对应视图；同步清除两份索引，
-    // 避免 currentTerminal() 回退或右键编辑读取悬垂指针。
     connect(terminalView, &QObject::destroyed, this, [this, terminalView]() {
         _terminalViews.removeAll(terminalView);
         _sessionEditSnapshots.remove(terminalView);
         _workingDirectoryRequests.remove(terminalView);
+        if (_tabStrip)
+            _tabStrip->removeTab(terminalView);
+    });
+    connect(terminalView, &TerminalView::activityDetected, this, [this, terminalView]() {
+        if (!_shuttingDown && _tabStrip && terminalView != currentTerminal())
+            _tabStrip->setTabActivity(terminalView, true);
     });
     connect(terminalView, &TerminalView::workingDirectoryReported,
             this, [this, terminalView](const QString& path) {
         const auto request = _workingDirectoryRequests.find(terminalView);
         if (request == _workingDirectoryRequests.end()) return;
-        const auto source = request.value(); _workingDirectoryRequests.erase(request);
+        const auto source = request.value();
+        _workingDirectoryRequests.erase(request);
         emit sshTerminalPathResolved(source.data(), path);
     });
     connect(terminalView, &TerminalView::workingDirectoryRequestFailed,
             this, [this, terminalView]() {
         const auto request = _workingDirectoryRequests.find(terminalView);
         if (request == _workingDirectoryRequests.end()) return;
-        const auto source = request.value(); _workingDirectoryRequests.erase(request);
+        const auto source = request.value();
+        _workingDirectoryRequests.erase(request);
         emit sshTerminalPathLookupFailed(source.data());
     });
     TerminalSession* const session = terminalView->session();
@@ -396,7 +570,7 @@ void TerminalPage::registerTerminalView(TerminalView* terminalView, SessionId hi
 }
 
 namespace {
-/** @brief 录制面板显示的终端名称：优先会话配置标题，未设置时使用标签页显示名。 */
+
 QString recordingTargetTitle(const TerminalView* view, const TerminalSession* session)
 {
     if (!session)
@@ -420,19 +594,32 @@ void refreshHistorySharing(HistoryRecordingPanel* panel)
             && access->accessId() == principal && access->identityVersion(principal) == identity;
     };
     sharing.isCurrent = current;
-    const QPointer<NovaTerm::Resources::ResourceSharingService> guard(Application::instance().resourceSharing().get());
-    const auto unavailable = [] { return QCoreApplication::translate("HistoryRecordingPanel", "MCP access changed or the resource service is unavailable."); };
-    sharing.importFile = [guard, current, unavailable](QString principal, QString path, std::function<void(QString)> finished) {
+    const QPointer<NovaTerm::Resources::ResourceSharingService> guard(
+        Application::instance().resourceSharing().get());
+    const auto unavailable = [] {
+        return QCoreApplication::translate(
+            "HistoryRecordingPanel",
+            "MCP access changed or the resource service is unavailable.");
+    };
+    sharing.importFile = [guard, current, unavailable](
+                             QString principal, QString path, std::function<void(QString)> finished) {
         if (!guard || !current()) { finished(unavailable()); return; }
         guard->importFile(principal, path, [finished = std::move(finished)](const auto& result) {
-            finished(result.error.isEmpty() ? QCoreApplication::translate("HistoryRecordingPanel", "Imported file %1 (%2 bytes, SHA-256 %3). Available this run; offline analyzers are not yet available.")
-                .arg(result.resourceId).arg(result.byteCount).arg(result.contentHash) : result.error);
+            finished(result.error.isEmpty()
+                ? QCoreApplication::translate(
+                      "HistoryRecordingPanel",
+                      "Imported file %1 (%2 bytes, SHA-256 %3). Available this run; offline analyzers are not yet available.")
+                      .arg(result.resourceId).arg(result.byteCount).arg(result.contentHash)
+                : result.error);
         });
     };
-    sharing.clearImports = [guard, current](QString principal) { if (guard && current()) guard->clearImportedFiles(principal); };
+    sharing.clearImports = [guard, current](QString principal) {
+        if (guard && current()) guard->clearImportedFiles(principal);
+    };
     panel->setSharingActions(std::move(sharing));
 }
-}
+
+} // namespace
 
 void TerminalPage::showHistoryRecording()
 {
@@ -442,52 +629,58 @@ void TerminalPage::showHistoryRecording()
     if (!panel) {
         panel = new HistoryRecordingPanel(recording, this);
         if (auto* mcp = Application::instance().mcpService())
-            connect(&mcp->access(), &NovaTerm::Mcp::AccessStore::changed, panel, [panel] { refreshHistorySharing(panel); });
+            connect(&mcp->access(), &NovaTerm::Mcp::AccessStore::changed,
+                    panel, [panel] { refreshHistorySharing(panel); });
         panel->setTargetResolver([this] {
-            const auto* view = currentTerminal(); const auto* session = view ? view->session() : nullptr;
-            if (!session || session->state() != SessionState::Running) return NovaTerm::Recording::RecordingIntent{};
+            const auto* view = currentTerminal();
+            const auto* session = view ? view->session() : nullptr;
+            if (!session || session->state() != SessionState::Running)
+                return NovaTerm::Recording::RecordingIntent{};
             return NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation};
         });
         connect(this, &TerminalPage::currentSessionContextChanged, panel, [this, panel] {
-            const auto* view = currentTerminal(); const auto* session = view ? view->session() : nullptr;
-            panel->setRecordingTarget(session ? NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation} : NovaTerm::Recording::RecordingIntent{},
-                session && session->state() == SessionState::Running, recordingTargetTitle(view, session));
+            const auto* view = currentTerminal();
+            const auto* session = view ? view->session() : nullptr;
+            panel->setRecordingTarget(
+                session ? NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation}
+                        : NovaTerm::Recording::RecordingIntent{},
+                session && session->state() == SessionState::Running,
+                recordingTargetTitle(view, session));
         });
     }
-    const auto* view = currentTerminal(); const auto* session = view ? view->session() : nullptr;
-    panel->setRecordingTarget(session ? NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation} : NovaTerm::Recording::RecordingIntent{},
-        session && session->state() == SessionState::Running, recordingTargetTitle(view, session));
+    const auto* view = currentTerminal();
+    const auto* session = view ? view->session() : nullptr;
+    panel->setRecordingTarget(
+        session ? NovaTerm::Recording::RecordingIntent{session->id(), session->statistics().generation}
+                : NovaTerm::Recording::RecordingIntent{},
+        session && session->state() == SessionState::Running,
+        recordingTargetTitle(view, session));
     refreshHistorySharing(panel);
-    panel->show(); panel->raise(); panel->activateWindow();
+    panel->show();
+    panel->raise();
+    panel->activateWindow();
 }
 
 void TerminalPage::setTerminalTabTitle(TerminalView* terminalView, const QString& title)
 {
-    _tabWidget->setTabText(_tabWidget->indexOf(terminalView), title);
+    if (_tabStrip)
+        _tabStrip->setTabTitle(terminalView, title);
     terminalView->setProperty("novatermSessionLabel", title);
     if (auto* service = Application::instance().mcpService())
         service->directory().setDisplayTitle(terminalView->session(), title);
 }
 
-void TerminalPage::updateTerminalTabConnectionAction(
-    TerminalView* terminalView)
+void TerminalPage::updateTerminalTabConnectionAction(TerminalView* terminalView)
 {
-    // _shuttingDown 是兜底：上面析构时已显式断开发送者为 session 的连接，但
-    // 发送者还有 ITransport 等其它来源，逐个列举必然有遗漏；而任何在控件拆除
-    // 期间回到本页的路径都应当无事发生 —— 此时 _tabWidget 已不可用。
-    if (_shuttingDown || !terminalView || _tabWidget->indexOf(terminalView) < 0)
+    if (_shuttingDown || !terminalView || !_tabStrip)
         return;
     TerminalSession* const session = terminalView->session();
     ITransport* const transport = session ? session->transport() : nullptr;
-    auto action = TerminalTabWidget::ConnectionAction::Hidden;
-    if (session && transport && session->state() == SessionState::Running
-        && transport->isConnected() && session->canReconnect()) {
-        action = TerminalTabWidget::ConnectionAction::Disconnect;
-    } else if (session && transport && session->state() == SessionState::Failed
-               && !transport->isConnected() && session->canReconnect()) {
-        action = TerminalTabWidget::ConnectionAction::Reconnect;
-    }
-    _tabWidget->setTabConnectionAction(terminalView, action);
+    const bool connected = session && transport
+        && session->state() == SessionState::Running
+        && transport->isConnected();
+    const bool canReconnect = session && session->canReconnect();
+    _tabStrip->setTabConnectionState(terminalView, connected, canReconnect);
 }
 
 void TerminalPage::restartTerminalWhenClosed(
@@ -504,11 +697,8 @@ void TerminalPage::restartTerminalWhenClosed(
         return;
     }
 
-    // ConPTY 等后端异步关闭。等会话真正 Closed 后再换绑，避免在 Closing 状态
-    // 调用 start() 被状态机拒绝；标签与 Core 在等待期间继续存活。
     connect(session, &TerminalSession::stateChanged, this,
-            [terminalGuard, restart = std::move(restart)](
-                SessionState state) mutable {
+            [terminalGuard, restart = std::move(restart)](SessionState state) mutable {
         if (state == SessionState::Closed && terminalGuard)
             restart();
     }, Qt::SingleShotConnection);
@@ -520,12 +710,14 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
                                       const QString& label,
                                       const QString& workingDirectory)
 {
-    const int index = _tabWidget->indexOf(terminalView);
+    const int index = _terminalViews.indexOf(terminalView);
     if (index < 0)
         return false;
 
     const QString title = label.trimmed().isEmpty()
         ? tr("Terminal %1").arg(index + 1) : label.trimmed();
+    if (_tabStrip)
+        _tabStrip->setTabTransportKind(terminalView, TransportKind::LocalShell);
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
     terminalView->setProperty("novatermSerialSession", false);
@@ -557,12 +749,13 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
 bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
                                       const SerialConfig& config)
 {
-    const int index = _tabWidget->indexOf(terminalView);
-    if (index < 0)
+    if (!_terminalViews.contains(terminalView))
         return false;
 
     const QString title = config.label.trimmed().isEmpty()
         ? config.portName : config.label.trimmed();
+    if (_tabStrip)
+        _tabStrip->setTabTransportKind(terminalView, TransportKind::Serial);
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
     terminalView->setProperty("novatermSerialSession", true);
@@ -578,7 +771,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
         auto* transport = new SerialTransport(config, terminalGuard);
         const auto runtime = serialRuntime(config);
         if (!terminalGuard->attachTransport(transport, config.lfImpliesCr, &runtime)) {
-            delete transport; // 未被 adopt，父对象归还前先行回收
+            delete transport;
             return;
         }
         terminalGuard->session()->setSerialReconnectInterval(config.reconnectSeconds);
@@ -594,13 +787,14 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
 bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
                                       const TelnetConfig& config)
 {
-    const int index = _tabWidget->indexOf(terminalView);
-    if (index < 0)
+    if (!_terminalViews.contains(terminalView))
         return false;
 
     const QString title = config.label.trimmed().isEmpty()
         ? QStringLiteral("%1:%2").arg(config.host).arg(config.port)
         : config.label.trimmed();
+    if (_tabStrip)
+        _tabStrip->setTabTransportKind(terminalView, TransportKind::Telnet);
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
     terminalView->setProperty("novatermSerialSession", false);
@@ -615,7 +809,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
         auto* transport = new TelnetTransport(config, terminalGuard);
         const auto runtime = telnetRuntime(config);
         if (!terminalGuard->attachTransport(transport, false, &runtime)) {
-            delete transport; // 未被 adopt，父对象归还前先行回收
+            delete transport;
             return;
         }
         connect(transport, &ITransport::connected, this,
@@ -630,14 +824,13 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
 bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
                                       const SshConfig& config)
 {
-    const int index = _tabWidget->indexOf(terminalView);
-    if (index < 0)
+    if (!_terminalViews.contains(terminalView))
         return false;
 
-    const QString title =
-        _tabWidget->uniqueTabTitle(sshBaseTabTitle(config), terminalView);
+    const QString title = uniqueTabTitle(sshBaseTabTitle(config), terminalView);
+    if (_tabStrip)
+        _tabStrip->setTabTransportKind(terminalView, TransportKind::Ssh);
     setTerminalTabTitle(terminalView, title);
-    // 标记 SSH 标签；最终是否可用仍由传输层连接状态决定。
     terminalView->setProperty("novatermSshSession", true);
     terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
@@ -652,10 +845,9 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
         auto* transport = new SshTransport(config, terminalGuard);
         const auto runtime = sshRuntime(config);
         if (!terminalGuard->attachTransport(transport, false, &runtime)) {
-            delete transport; // 未被 adopt，父对象归还前先行回收
+            delete transport;
             return;
         }
-        // 连接建立或断开都需要刷新工具面板，防止保留失效的远端状态。
         connect(transport, &ITransport::connected, this,
                 &TerminalPage::emitCurrentSessionContext);
         connect(transport, &ITransport::disconnected, this,
@@ -671,11 +863,10 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
 
 void TerminalPage::openLocalTerminal()
 {
-    // QTermWidget 内置 KPty 直接启动 shell → 零额外 Transport 依赖
-    // 交互程序 (vim/htop/tmux) 完美工作 — 因为走的是真实的 ConPTY/pty
     TerminalView* terminal = currentTerminal();
-    if (terminal)
-    {
+    if (terminal) {
         terminal->startLocalShell();
+    } else {
+        addTerminalTab();
     }
 }

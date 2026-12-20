@@ -28,22 +28,28 @@ public:
 private:
     HistoryCaptureModel* _model;
     QTableView* _table;
+    ElaText* _bannerText{nullptr};
     ElaText* _status;
     ElaText* _targetLabel;
     ElaPushButton* _start;
     ElaPushButton* _stop;
     ElaPushButton* _remove;
     ElaPushButton* _keep;
+    ElaText* _retentionTitle{nullptr};
+    ElaText* _retentionNote{nullptr};
     ElaSpinBox* _global;
     ElaSpinBox* _capture;
     ElaSpinBox* _days;
     ElaPushButton* _apply;
     QWidget* _sharingPanel;
+    ElaText* _sharingTitle{nullptr};
+    ElaText* _sharingNote{nullptr};
     ElaText* _shareStatus;
     ElaPushButton* _importFile;
     ElaPushButton* _clearImports;
     HistorySharingActions _sharing;
     NovaTerm::Recording::RecordingIntent _target;
+    QString _targetTitle;
     bool _connected{false};
     bool _settingsEdited{false};
     bool _hasCustomShareFeedback{false};
@@ -51,6 +57,7 @@ private:
     std::function<NovaTerm::Recording::RecordingIntent()> _resolveTarget;
     int selectedRow() const;
     bool sharingCurrent() const;
+    void retranslateUi();
     void updateActions();
     void syncSettings();
 };

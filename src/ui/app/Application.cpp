@@ -16,6 +16,7 @@
 #include "resources/ResourceSharingService.h"
 #include <QStandardPaths>
 #include "MainWindow.h"
+#include "UiThemeApplier.h"
 #include "mcp/McpService.h"
 #include "ElaApplication.h"
 #include "ElaTheme.h"
@@ -53,48 +54,7 @@ void Application::shutdown()
 
 QPalette Application::makePalette(bool darkMode)
 {
-    // 两个分支必须设置完全一致的 16 个角色：QPalette 默认构造会拷贝当前
-    // QGuiApplication::palette()，漏设角色在运行期切换主题后会残留对端主题色。
-    QPalette palette;
-    if (darkMode) {
-        // ElaTheme 深色 WindowBase: #202020, BasicBase: #343434
-        palette.setColor(QPalette::Window,          QColor(0x20, 0x20, 0x20));
-        palette.setColor(QPalette::Base,            QColor(0x34, 0x34, 0x34));
-        palette.setColor(QPalette::AlternateBase,   QColor(0x2A, 0x2A, 0x2A));
-        palette.setColor(QPalette::WindowText,      QColor(0xF0, 0xF0, 0xF0));
-        palette.setColor(QPalette::Text,            QColor(0xF0, 0xF0, 0xF0));
-        palette.setColor(QPalette::Button,          QColor(0x34, 0x34, 0x34));
-        palette.setColor(QPalette::ButtonText,      QColor(0xF0, 0xF0, 0xF0));
-        // 派生色 — QScrollBar 等原生控件用这些角色绘制
-        palette.setColor(QPalette::Mid,             QColor(0x40, 0x40, 0x40));
-        palette.setColor(QPalette::Dark,            QColor(0x18, 0x18, 0x18));
-        palette.setColor(QPalette::Shadow,          QColor(0x10, 0x10, 0x10));
-        palette.setColor(QPalette::Light,           QColor(0x48, 0x48, 0x48));
-        palette.setColor(QPalette::Midlight,        QColor(0x3C, 0x3C, 0x3C));
-        palette.setColor(QPalette::Highlight,       ElaThemeColor(ElaThemeType::Dark, PrimaryNormal));
-        palette.setColor(QPalette::HighlightedText, Qt::black);
-        palette.setColor(QPalette::BrightText,      QColor(0xFF, 0x44, 0x44));
-        palette.setColor(QPalette::Link,            QColor(0x4D, 0xA6, 0xFF));
-    } else {
-        // ElaTheme 浅色 WindowBase: #ECECEC, BasicBase: #FDFDFD
-        palette.setColor(QPalette::Window,          QColor(0xEC, 0xEC, 0xEC));
-        palette.setColor(QPalette::Base,            QColor(0xFF, 0xFF, 0xFF));
-        palette.setColor(QPalette::AlternateBase,   QColor(0xF7, 0xF7, 0xF7));
-        palette.setColor(QPalette::WindowText,      QColor(0x00, 0x00, 0x00));
-        palette.setColor(QPalette::Text,            QColor(0x00, 0x00, 0x00));
-        palette.setColor(QPalette::Button,          QColor(0xFD, 0xFD, 0xFD));
-        palette.setColor(QPalette::ButtonText,      QColor(0x00, 0x00, 0x00));
-        palette.setColor(QPalette::Mid,             QColor(0xC8, 0xC8, 0xC8));
-        palette.setColor(QPalette::Dark,            QColor(0x9A, 0x9A, 0x9A));
-        palette.setColor(QPalette::Shadow,          QColor(0x76, 0x76, 0x76));
-        palette.setColor(QPalette::Light,           QColor(0xFF, 0xFF, 0xFF));
-        palette.setColor(QPalette::Midlight,        QColor(0xF3, 0xF3, 0xF3));
-        palette.setColor(QPalette::Highlight,       ElaThemeColor(ElaThemeType::Light, PrimaryNormal));
-        palette.setColor(QPalette::HighlightedText, QColor(0xFF, 0xFF, 0xFF));
-        palette.setColor(QPalette::BrightText,      QColor(0xC0, 0x00, 0x00));
-        palette.setColor(QPalette::Link,            QColor(0x00, 0x67, 0xC0));
-    }
-    return palette;
+    return NovaTerm::Ui::UiThemeApplier::makePaletteForMode(darkMode);
 }
 
 void Application::init()
@@ -114,44 +74,13 @@ void Application::init()
     // Windows 10 的 style 替换比这里更早，在 main() 里 QApplication 构造之前
     // 通过 QT_STYLE_OVERRIDE 完成（见 main.cpp）。
 
-    // 第一步：加载（或创建）持久化配置，以便尽早确定主题
+    // 第一步：加载（或创建）持久化配置，以便尽早确定 UI 主题与预设
     ConfigManager::instance().load();
 
-    // 标志绿用于深色界面；浅色界面加深底色以保证白字可读。
-    eTheme->setThemeColor(ElaThemeType::Dark, ElaThemeType::PrimaryNormal, QColor(0x3D, 0xDC, 0x97));
-    eTheme->setThemeColor(ElaThemeType::Dark, ElaThemeType::PrimaryHover, QColor(0x37, 0xCB, 0x8A));
-    eTheme->setThemeColor(ElaThemeType::Dark, ElaThemeType::PrimaryPress, QColor(0x30, 0xB8, 0x7C));
-    eTheme->setThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryNormal, QColor(0x00, 0x72, 0x4A));
-    eTheme->setThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryHover, QColor(0x00, 0x66, 0x43));
-    eTheme->setThemeColor(ElaThemeType::Light, ElaThemeType::PrimaryPress, QColor(0x00, 0x59, 0x39));
-
-    // 第二步：在 eApp->init() 之前设置主题，防止默认亮色主题闪烁
-    QString savedTheme = ConfigManager::get<QString>("ui.theme");
-    if (savedTheme == "auto") {
-        eTheme->setThemeMode(SettingsPage::isSystemDarkTheme()
-                                 ? ElaThemeType::Dark
-                                 : ElaThemeType::Light);
-    } else if (savedTheme == "dark") {
-        eTheme->setThemeMode(ElaThemeType::Dark);
-    } else {
-        eTheme->setThemeMode(ElaThemeType::Light);
-    }
-
-    // 第三步：按主题设置应用调色板。
-    // ElaWindow 的 stylesheet 将背景设为 transparent，因此原生窗口的默认
-    // 背景色会透出。在深色主题下将 QPalette::Window 设为深色，避免 show()
-    // 时原生窗口短暂显示白色背景。
-    //
-    // 两个分支都必须显式设置：windows11 style 的 standardPalette() 跟随
-    // **系统**配色而非本程序的主题设置（实测系统深色时给出 Window
-    // #1e1e1e）。若亮色分支不设，"程序亮色 + 系统深色" 组合下原生 Qt 控件
-    // 会反过来变深，与 Ela 控件的亮色不一致。
-    // 启动期与 MainWindow 运行期主题切换共用 makePalette()，确保深/浅分支
-    // 始终覆盖完全一致的 16 个角色（理由见 makePalette() 与 MainWindow 注释）。
-    {
-        auto* app = static_cast<QApplication*>(QCoreApplication::instance());
-        app->setPalette(makePalette(eTheme->getThemeMode() == ElaThemeType::Dark));
-    }
+    // 第二步：在 eApp->init() 之前应用 UiThemeStore 预设到 ElaTheme 与 QPalette，
+    // 防止默认亮色主题闪烁；同时安装 Qt 6 系统深浅色监听。
+    NovaTerm::Ui::UiThemeApplier::instance().applyFromConfig(true);
+    NovaTerm::Ui::UiThemeApplier::instance().installSystemThemeWatcher();
 
     // 第四步：初始化 ElaWidgetTools 运行时
     eApp->init();
@@ -195,9 +124,7 @@ void Application::init()
         auto* const window = _mainWindow.get();
         const auto applyWindowBackground =
             [window, baseStyleSheet](ElaThemeType::ThemeMode mode) {
-            const QColor bg = mode == ElaThemeType::Dark
-                                  ? QColor(0x20, 0x20, 0x20)
-                                  : QColor(0xEC, 0xEC, 0xEC);
+            const QColor bg = ElaThemeColor(mode, WindowBase);
             QPalette palette = window->palette();
             palette.setColor(QPalette::Window, bg);
             window->setPalette(palette);
@@ -215,6 +142,12 @@ void Application::init()
         // 背景的自绘面板会呈现深底 + 浅色控件的割裂外观。
         QObject::connect(eTheme, &ElaTheme::themeModeChanged, window,
                          applyWindowBackground);
+        QObject::connect(&NovaTerm::Ui::UiThemeApplier::instance(),
+                         &NovaTerm::Ui::UiThemeApplier::themeChanged,
+                         window, [applyWindowBackground](const NovaTerm::Ui::ResolvedUiTheme& t) {
+                             applyWindowBackground(t.isDark ? ElaThemeType::Dark
+                                                            : ElaThemeType::Light);
+                         });
     }
 
 #ifdef Q_OS_WIN

@@ -644,7 +644,19 @@ void SessionPage::initSshUi()
     auto* passphraseLabel = addFormLabel(authGrid, 4, tr("Key Passphrase"), authCard);
     _sshKeyPassphrase = new ElaLineEdit(authCard);
     _sshKeyPassphrase->setPlaceholderText(tr("Optional passphrase"));
-    _sshKeyPassphrase->setEchoMode(QLineEdit::Password);
+    auto* passphraseToggle = _sshKeyPassphrase->addAction(QIcon(), QLineEdit::TrailingPosition);
+    passphraseToggle->setCheckable(true);
+    const auto updatePassphraseVisibility = [this, passphraseToggle]() {
+        const bool visible = passphraseToggle->isChecked();
+        _sshKeyPassphrase->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+        passphraseToggle->setText(visible ? tr("Hide passphrase") : tr("Show passphrase"));
+        passphraseToggle->setIcon(ElaIcon::getInstance()->getElaIcon(
+            visible ? ElaIconType::EyeSlash : ElaIconType::Eye, 16,
+            ElaThemeColor(eTheme->getThemeMode(), BasicText)));
+    };
+    connect(passphraseToggle, &QAction::toggled, this, updatePassphraseVisibility);
+    connect(eTheme, &ElaTheme::themeModeChanged, passphraseToggle, updatePassphraseVisibility);
+    updatePassphraseVisibility();
     addFormField(authGrid, 4, _sshKeyPassphrase);
 
     // 卡片 3：终端与会话
@@ -670,12 +682,14 @@ void SessionPage::initSshUi()
     _sshLabel->setPlaceholderText(tr("Optional session name"));
     addFormField(termGrid, 2, _sshLabel);
 
-    const auto updateAuthenticationFields = [this, browseKeyButton, passwordToggle,
+    const auto updateAuthenticationFields = [this, browseKeyButton, passwordToggle, passphraseToggle,
                                              passwordLabel, privateKeyLabel, passphraseLabel](int index) {
         // 只显示当前认证方式需要的字段；隐藏行在网格中不占空间也不留间距。
         const bool usePrivateKey = index == 1;
         if (usePrivateKey)
             passwordToggle->setChecked(false);
+        else
+            passphraseToggle->setChecked(false);
         passwordLabel->setVisible(!usePrivateKey);
         _sshPassword->setVisible(!usePrivateKey);
         privateKeyLabel->setVisible(usePrivateKey);

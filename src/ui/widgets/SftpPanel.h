@@ -229,6 +229,7 @@ private:
     bool _deleteBatchActive{false};
     bool _downloadBatchActive{false};
     bool _dropActive{false};
+    int _sortColumn{0};
     Qt::SortOrder _nameSortOrder{Qt::AscendingOrder};
 
     static constexpr int TransferProgressDelayMs = 400;

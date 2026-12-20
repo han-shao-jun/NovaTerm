@@ -1,61 +1,113 @@
 /**
  * @file   SettingsPage.h
- * @brief  设置视图（ElaScrollPage）。
+ * @brief  双栏设置视图（对齐 QML SettingsDialog 布局，保留 QWidget 20 色终端配色编辑器与窗口特效）。
  *
- * 管理语言、主题（含"自动 = 跟随系统"），以及宿主 ElaWindow 的外观
- *（绘制模式、窗口特效、页面切换动画）。窗口相关控件作用于
- * 作为父对象传入的 ElaWindow，因此本页面在对话框内显示时仍然可用。
- * 通过 Q_INVOKABLE 构造，可被反射式创建。
+ * 左侧分类导航（含关键词搜索与 AI MCP / 关于快捷入口），右侧分主题展示：
+ * 常规 / 外观与主题（124 套 Netcatty UI 预设 + 18 套/自定义强调色）/
+ * 终端配色与字体（字体配置 + 独立 20 色编辑器）/ 历史与录制；底部吸底操作栏。
  */
 #pragma once
 
-#include "ElaScrollPage.h"
 #include "ElaTheme.h"
-#include <ElaComboBox.h>
-#include <ElaRadioButton.h>
-class ElaToggleSwitch;
 
-// 设置视图（ElaScrollPage）。管理语言、主题（含"自动 = 跟随系统"），
-// 以及宿主 ElaWindow 的外观（绘制模式、窗口特效、页面切换动画）。
-// 窗口相关控件作用于作为父对象传入的 ElaWindow，因此本页面在对话框内显示时
-// 仍然可用。通过 Q_INVOKABLE 构造，可被反射式创建。
-class SettingsPage : public ElaScrollPage
+#include <QPointer>
+#include <QVector>
+#include <QWidget>
+
+class ElaComboBox;
+class ElaDrawerArea;
+class ElaLineEdit;
+class ElaPushButton;
+class ElaRadioButton;
+class ElaSpinBox;
+class ElaText;
+class ElaToggleSwitch;
+class ElaWindow;
+class QGridLayout;
+class QScrollArea;
+class QStackedWidget;
+class TerminalSchemeSettings;
+
+class SettingsPage : public QWidget
 {
     Q_OBJECT
 public:
     Q_INVOKABLE explicit SettingsPage(QWidget* parent = nullptr);
     ~SettingsPage() override;
 
-    /**
-     * @brief 应用"跟随系统"主题（在全局启动时使用）。
-     */
+    /** @brief 兼容旧 ElaScrollPage 调用接口（弹窗标题由 ElaDialog AppBar 提供）。 */
+    void setTitleVisible(bool) {}
+
+    /** @brief 应用"跟随系统"主题。 */
     void applyAutoTheme();
 
-    /**
-     * @brief 检测当前系统是否为深色主题。
-     * @return true 表示系统当前为深色模式。
-     */
+    /** @brief 检测当前系统是否为深色主题。 */
     static bool isSystemDarkTheme();
 
-    // 由程序化主题变更（自动/跟随系统）设置，置 true 后
-    // themeModeChanged 处理函数将跳过，防止覆盖用户显式选择。
+    /** @brief 由程序化主题变更置位，防止覆盖配置里的 "auto"。 */
     static bool s_themeProgrammaticChange;
 
+signals:
+    void closeRequested();
+    void openMcpSettingsRequested();
+    void openAboutRequested();
+
 private:
+    enum Category {
+        General = 0,
+        Appearance = 1,
+        Terminal = 2,
+        History = 3
+    };
+
+    void buildUi(ElaWindow* hostWindow);
+    QWidget* buildGeneralPane(ElaWindow* hostWindow);
+    QWidget* buildAppearancePane();
+    QWidget* buildTerminalPane();
+    QWidget* buildHistoryPane();
+    void selectCategory(int index);
+    void applySearchFilter(const QString& query);
+    void rebuildThemeSwatches();
+    void syncAppearanceControls();
+    void applyUiThemeChoice(const QString& mode,
+                            const QString& lightId,
+                            const QString& darkId,
+                            const QString& accentMode,
+                            const QString& customAccent);
+    void restoreCurrentCategoryDefaults();
+    void refreshDynamicThemeStyles();
     void retranslateUi();
 
-    void onThemeComboChanged(int index);
+    QPointer<ElaWindow> _hostWindow;
+    int _activeCategory{Appearance};
 
-    ElaComboBox* _themeComboBox{nullptr};
-    int _themeAutoComboIndex = 2; // 下拉框中 "Auto (System)" 的索引
-    bool _themeAutoMode = true;
+    // ── 左侧导航栏 ──
+    QWidget* _navRail{nullptr};
+    ElaLineEdit* _searchEdit{nullptr};
+    QVector<QWidget*> _navButtons;
+    ElaPushButton* _mcpLinkButton{nullptr};
+    ElaPushButton* _aboutLinkButton{nullptr};
 
-    // 窗口绘制模式
+    // ── 右侧内容区 ──
+    ElaText* _categoryTitle{nullptr};
+    ElaText* _categorySubtitle{nullptr};
+    QScrollArea* _scrollArea{nullptr};
+    QStackedWidget* _categoryStack{nullptr};
+
+    // 常规
+    ElaText* _langLabel{nullptr};
+    ElaComboBox* _languageComboBox{nullptr};
+    ElaText* _confirmExitTitle{nullptr};
+    ElaText* _confirmExitDesc{nullptr};
+    ElaToggleSwitch* _confirmExitSwitch{nullptr};
+    ElaDrawerArea* _windowAppearanceDrawer{nullptr};
+    ElaText* _windowDrawerTitle{nullptr};
+    ElaText* _windowDrawerSubtitle{nullptr};
+    ElaText* _windowPaintText{nullptr};
     ElaRadioButton* _windowNormalButton{nullptr};
     ElaRadioButton* _windowPixmapButton{nullptr};
     ElaRadioButton* _windowMovieButton{nullptr};
-
-    // 窗口特效
+    ElaText* _micaText{nullptr};
     ElaRadioButton* _normalButton{nullptr};
     ElaRadioButton* _elaMicaButton{nullptr};
 #ifdef Q_OS_WIN
@@ -64,33 +116,53 @@ private:
     ElaRadioButton* _acrylicButton{nullptr};
     ElaRadioButton* _dwmBlurButton{nullptr};
 #endif
-
-    // 页面切换模式
+    ElaText* _stackText{nullptr};
     ElaRadioButton* _noneButton{nullptr};
     ElaRadioButton* _popupButton{nullptr};
     ElaRadioButton* _scaleButton{nullptr};
     ElaRadioButton* _flipButton{nullptr};
     ElaRadioButton* _blurButton{nullptr};
 
-    // 语言
-    ElaComboBox* _languageComboBox{nullptr};
+    // 外观与主题
+    ElaText* _themeModeTitle{nullptr};
+    QVector<QWidget*> _modeSegmentButtons;
+    ElaText* _coreThemesTitle{nullptr};
+    ElaText* _activeThemeBadge{nullptr};
+    QWidget* _coreGridHost{nullptr};
+    QGridLayout* _coreGridLayout{nullptr};
+    ElaPushButton* _extendedToggleButton{nullptr};
+    QWidget* _extendedGridHost{nullptr};
+    QGridLayout* _extendedGridLayout{nullptr};
+    bool _extendedExpanded{false};
+    ElaText* _accentTitle{nullptr};
+    ElaText* _customAccentLabel{nullptr};
+    ElaToggleSwitch* _customAccentSwitch{nullptr};
+    QWidget* _accentRowHost{nullptr};
+    QGridLayout* _accentGridLayout{nullptr};
+    ElaPushButton* _customColorButton{nullptr};
+    ElaText* _customColorValue{nullptr};
 
-    // ── 可翻译的标签控件 ──────────────────────────
-    ElaText* _langSectionText{nullptr};
-    ElaText* _langLabel{nullptr};
-    ElaText* _themeSectionText{nullptr};
-    ElaText* _themeSwitchText{nullptr};
+    // 终端与字体
+    ElaText* _fontSectionTitle{nullptr};
+    ElaText* _fontFamilyLabel{nullptr};
+    ElaComboBox* _fontFamilyCombo{nullptr};
+    ElaText* _fontSizeLabel{nullptr};
+    ElaSpinBox* _fontSizeSpin{nullptr};
+    TerminalSchemeSettings* _schemeSettings{nullptr};
+
+    // 历史与录制
+    ElaText* _historyCompressionTitle{nullptr};
+    ElaText* _historyCompressionDesc{nullptr};
     ElaToggleSwitch* _historyCompression{nullptr};
-    ElaText* _historyCompressionLabel{nullptr};
-    ElaText* _appSectionText{nullptr};
-    ElaText* _windowPaintText{nullptr};
-    ElaText* _micaText{nullptr};
-    ElaText* _stackText{nullptr};
-    QWidget* _centralWidget{nullptr};
+
+    // 底部吸底栏
+    QWidget* _footerBar{nullptr};
+    ElaText* _footerHint{nullptr};
+    ElaPushButton* _restoreDefaultsButton{nullptr};
+    ElaPushButton* _doneButton{nullptr};
 };
 
-// Windows 原生事件过滤器 — 监听 WM_SETTINGCHANGE（InmmersiveColorSet）
-// 以检测系统明暗主题切换，全局有效，不依赖 SettingsPage 实例。
+// Windows 原生事件过滤器 — 监听 WM_SETTINGCHANGE（ImmersiveColorSet）
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
 class ThemeChangeWatcher : public QAbstractNativeEventFilter

@@ -1,10 +1,9 @@
 /**
  * @file   MainWindow.h
- * @brief  无边框主窗口（ElaWindow）。
+ * @brief  无边框主窗口（ElaWindow），采用 Netcatty 风格一体化 36px 标题栏与 3 栏工作区。
  *
- * 左侧导航栏已禁用；标题栏显示应用 Logo、平铺功能图标和新建连接入口。
- * 设置和关于以对话框形式打开，而非导航页面。
- * 持有终端页面并连接实时语言切换。
+ * 顶部 36px 标题栏集成应用 Logo、底部对齐圆角终端标签条、“+”新建下拉与右侧工具按钮；
+ * 历史会话以右侧浮层面板展开，主工作区保留左（SFTP/串口）、中（终端）、右（资源监视）三栏停靠结构。
  */
 #pragma once
 #include "ElaWindow.h"
@@ -15,12 +14,15 @@
 #include <ElaToolTip.h>
 #include <QByteArray>
 #include <QList>
+#include <QPointer>
+#include <QSize>
 #include <optional>
 #include "session/SessionTypes.h"
 
 class ElaDialog;
 class ElaCheckBox;
 class ElaText;
+class QAbstractButton;
 class QCloseEvent;
 class QDockWidget;
 class QHBoxLayout;
@@ -31,20 +33,17 @@ class SessionPanel;
 class SerialTransferPanel;
 class SftpPanel;
 class SystemMonitorPanel;
+class TitleBarTabStrip;
 template<class Panel> class SshPanelStack;
 class McpSettingsDialog;
 class QWidget;
 
-/**
- * @brief 无边框主窗口。
- *
- * 标题栏平铺面板开关与功能入口；会话/设置/关于均以对话框形式打开。
- */
 class MainWindow : public ElaWindow
 {
     Q_OBJECT
 public:
-    explicit MainWindow(QWidget* parent = nullptr, std::shared_ptr<NovaTerm::HistoryCompressionService> history = {});
+    explicit MainWindow(QWidget* parent = nullptr,
+                        std::shared_ptr<NovaTerm::HistoryCompressionService> history = {});
     ~MainWindow() override;
 
 protected:
@@ -64,39 +63,34 @@ private:
     void initWindow();
     void initTitleBar();
     void setupDocks();
+    void setupSessionPopover();
     void connectSessionAndPanelSignals();
     void restoreInitialDockLayout();
     void retranslateUi();
-    /** @brief 将 SFTP 会话文案合并到停靠面板标题。 */
+    void applyTitleBarTheme();
+    void toggleSessionPopover();
+    void setSessionPopoverOpen(bool open);
+    void updateSessionPopoverGeometry();
     void updateSftpDockTitle();
-    /** @brief 将资源监控的连接信息合并到停靠面板标题。 */
     void updateSystemMonitorDockTitle();
     void updateMonitorPresentation();
     void showMcpSettingsDialog();
     void saveWindowLayout();
     void updateDockResizeHighlight(const QPoint& position);
-    /**
-     * @brief 按需重新评估 dock 分隔条高亮（取全局指针位置）。
-     * @note  只在鼠标移动/离开/几何变化/窗口状态变化时被调度，空闲时没有
-     *        任何定时器唤醒（旧实现是常驻 40 ms 轮询）。
-     */
     void refreshDockResizeHighlight();
-    /**
-     * @brief 合并同一批事件，最多每 DockResizeHoverIntervalMs 评估一次。
-     * @note  仅当已有请求时才启动单次定时器；拖动分隔条期间由刷新函数续订。
-     */
     void scheduleDockResizeHoverCheck();
-    /// 安装应用级事件过滤器（面板/分隔条会消费鼠标事件，MainWindow 收不到）。
     void installDockResizeHoverTracking();
-    // 运行时语言切换需要重设关闭确认框文案；对话框在构造期创建并复用，
-    // 其标题/按钮/正文不能在每次语言切换时重新翻译，故集中在此刷新。
     void applyCloseDialogTexts();
 
-    // ── 标题栏平铺动作与新建连接菜单 ──
-    QList<ElaIconButton*> _titleBarButtons;
-    ElaIconButton* _newSessionButton{nullptr};
-    ElaToolTip* _newSessionTip{nullptr};
+    // ── 一体化 36px 顶部标题栏：Logo + 标签条(“+”紧随末尾) + 右侧平铺工具 + 满高窗口按钮 ──
+    TitleBarTabStrip* _tabStrip{nullptr};
+    QList<QAbstractButton*> _titleBarButtons;
+    QList<QAbstractButton*> _windowControlButtons;
+    QAbstractButton* _minimizeButton{nullptr};
+    QAbstractButton* _maximizeButton{nullptr};
+    QAbstractButton* _closeWindowButton{nullptr};
     ElaMenu* _newSessionMenu{nullptr};
+    QAction* _toggleSessionsAction{nullptr};
     QAction* _toggleSftpPanelAction{nullptr};
     QAction* _toggleSystemMonitorAction{nullptr};
     QAction* _actSettings{nullptr};
@@ -112,30 +106,24 @@ private:
     void buildTitleBarActions(QHBoxLayout* layout);
     void buildNewSessionMenu();
 
-    // 主页面与四区布局：终端固定中央，会话固定左侧，SFTP/监视可停靠。
+    // ── 3 栏主工作区 + 历史会话浮层 ──
     TerminalPage* _terminalPage{nullptr};
+    QWidget* _sessionPopover{nullptr};
     SessionPanel* _sessionPanel{nullptr};
     SshPanelStack<SftpPanel>* _sftpPanels{nullptr};
-    // SFTP 停靠区按当前标签在 SFTP 面板与串口文件传输面板之间切换。
     QStackedWidget* _fileTransferStack{nullptr};
     SerialTransferPanel* _serialTransferPanel{nullptr};
     SshPanelStack<SystemMonitorPanel>* _systemMonitorPanels{nullptr};
-    QDockWidget* _sessionDock{nullptr};
     QDockWidget* _sftpDock{nullptr};
     QDockWidget* _systemMonitorDock{nullptr};
-    // 原生分隔条较窄，仅悬停在实际相邻区域的调整锚点时显示主题强调色。
     QWidget* _dockResizeHighlight{nullptr};
-    // 左键拖动分隔条时锁定调整方向，避免布局变化导致提示短暂消失。
     DockResizeKind _activeDockResizeKind{DockResizeKind::None};
-    // 单次触发的悬停检查定时器：只在有事件请求或拖动期间活动，空闲不唤醒。
     QTimer* _dockResizeHoverTimer{nullptr};
     bool _windowLayoutSaved{false};
-    // ElaWindow 在首次显示时还会完成一次内部布局，保留状态用于显示后复原。
+    QSize _normalWindowSize{1280, 800};
     QByteArray _dockStateForFirstShow;
     bool _dockStateRestoredAfterShow{false};
 
-    // ── 会话选择器（ElaDialog）──
-    // 仅保持当前活跃的选择器；每次接受/拒绝后重建。
     struct LocalSessionParameters
     {
         TerminalView::LocalShellType type{TerminalView::LocalShellType::Cmd};
@@ -145,15 +133,13 @@ private:
     };
 
     // ── 关闭确认对话框 ──
-    // 构造期创建一次并复用（与 _aboutDialog 相同模式）；切换语言时由
-    // applyCloseDialogTexts() 重设文案，避免构造时 tr() 的一次性文本残留旧语言。
     ElaContentDialog* _closeDialog{nullptr};
     ElaText* _closeLabel{nullptr};
     ElaCheckBox* _closeDontAskAgainCheck{nullptr};
 
     ElaDialog* _sessionDialog{nullptr};
     std::optional<LocalSessionParameters> _pendingLocalSession;
-    QList<SerialConfig> _pendingSerialSessions; ///< 一次确认的串口会话创建快照
+    QList<SerialConfig> _pendingSerialSessions;
     std::optional<SshConfig> _pendingSshSession;
     std::optional<TelnetConfig> _pendingTelnetSession;
     void showSessionDialog();
@@ -171,17 +157,17 @@ private:
     void applySessionDialogResult(const std::optional<SessionId>& editingSessionId,
                                   TerminalView* editingTerminal);
 
-    // ── 设置（模态 ElaDialog，内嵌现有 SettingsPage）──
+    // ── 设置（模态 ElaDialog，内嵌双栏 SettingsPage）──
     void showSettingsDialog();
 
-    // ── 关于（模态对话框，行为保持原有逻辑）──
+    // ── 关于（模态对话框）──
     ElaContentDialog* _aboutDialog{nullptr};
     void showAboutDialog();
 
 public:
     /**
-     * @brief 处理标题栏命中测试（Q_INVOKABLE，供导航命中测试回调）。
-     * @return true 表示命中可拖拽区域。
+     * @brief 处理标题栏命中测试（Q_INVOKABLE，供 ElaAppBar 命中测试回调）。
+     * @return true 表示命中可拖拽空白区域。
      */
     Q_INVOKABLE bool processHitTest();
 };

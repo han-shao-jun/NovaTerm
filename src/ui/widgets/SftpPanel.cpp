@@ -557,12 +557,12 @@ void SftpPanel::connectToolbarActions()
             this, &SftpPanel::showFileContextMenu);
     connect(_fileTree->header(), &QHeaderView::sectionClicked,
             this, [this](int logicalIndex) {
-        if (logicalIndex != 0)
+        if (logicalIndex != 0 && logicalIndex != 1)
             return;
-        const Qt::SortOrder nextOrder =
-            _nameSortOrder == Qt::AscendingOrder
-            ? Qt::DescendingOrder
+        const Qt::SortOrder nextOrder = (_sortColumn == logicalIndex)
+            ? (_nameSortOrder == Qt::AscendingOrder ? Qt::DescendingOrder : Qt::AscendingOrder)
             : Qt::AscendingOrder;
+        _sortColumn = logicalIndex;
         sortFileTree(nextOrder);
     });
 }
@@ -941,12 +941,35 @@ bool SftpPanel::eventFilter(QObject* watched, QEvent* event)
         const bool editing = focus && focus != _fileTree
             && _fileTree->isAncestorOf(focus);
         auto* keyEvent = static_cast<QKeyEvent*>(event);
-        if (!editing && keyEvent->key() == Qt::Key_Delete
-            && keyEvent->modifiers() == Qt::NoModifier) {
-            // 吞掉按键：QTreeWidget 本身虽不处理 Delete，但让它继续传播会让
-            // 外层的 dock / 主窗口快捷键对同一按键产生歧义。
-            deleteSelectedEntries();
-            return true;
+        if (!editing) {
+            const auto mods = keyEvent->modifiers();
+            if (keyEvent->key() == Qt::Key_Delete && mods == Qt::NoModifier) {
+                deleteSelectedEntries();
+                return true;
+            }
+            if ((keyEvent->key() == Qt::Key_Backspace && mods == Qt::NoModifier)
+                || (keyEvent->key() == Qt::Key_Up && mods == Qt::AltModifier)) {
+                if (_parentDirectoryButton && _parentDirectoryButton->isEnabled())
+                    _parentDirectoryButton->click();
+                return true;
+            }
+            if (keyEvent->key() == Qt::Key_R && mods == Qt::ControlModifier) {
+                if (_refreshButton && _refreshButton->isEnabled())
+                    _refreshButton->click();
+                return true;
+            }
+            if ((keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter)
+                && mods == Qt::NoModifier) {
+                const auto selected = _fileTree->selectedItems();
+                if (selected.size() == 1 && !_busy) {
+                    QTreeWidgetItem* item = selected.first();
+                    if (item->data(0, DirectoryRole).toBool())
+                        requestDirectory(item->data(0, RemotePathRole).toString());
+                    else
+                        downloadEntry(item);
+                }
+                return true;
+            }
         }
     }
     return QWidget::eventFilter(watched, event);
@@ -1113,6 +1136,10 @@ void SftpPanel::retranslateUi()
     _fileTree->setHeaderLabels({tr("Name"), tr("Size")});
     _fileTree->setToolTip(
         tr("Drop local files here to upload them to the current directory"));
+    if (_sshTransport && _backendConnected && _directoryCurrent
+        && _fileTree->topLevelItemCount() == 0) {
+        setFileTreeHint(tr("This folder is empty"));
+    }
     refreshAvailability();
 }
 
@@ -1261,15 +1288,23 @@ void SftpPanel::sortFileTree(Qt::SortOrder order)
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     collator.setNumericMode(true);
+    const int sortColumn = _sortColumn;
     std::stable_sort(items.begin(), items.end(),
-                     [&collator, order](const QTreeWidgetItem* left,
-                                        const QTreeWidgetItem* right) {
+                     [&collator, order, sortColumn](const QTreeWidgetItem* left,
+                                                    const QTreeWidgetItem* right) {
         const bool leftDirectory =
             left->data(0, DirectoryRole).toBool();
         const bool rightDirectory =
             right->data(0, DirectoryRole).toBool();
         if (leftDirectory != rightDirectory)
             return leftDirectory;
+
+        if (sortColumn == 1 && !leftDirectory && !rightDirectory) {
+            const quint64 leftSize = left->data(0, SizeRole).toULongLong();
+            const quint64 rightSize = right->data(0, SizeRole).toULongLong();
+            if (leftSize != rightSize)
+                return order == Qt::AscendingOrder ? leftSize < rightSize : leftSize > rightSize;
+        }
 
         const int comparison = collator.compare(
             left->text(0), right->text(0));
@@ -1288,7 +1323,7 @@ void SftpPanel::sortFileTree(Qt::SortOrder order)
         }
     }
     _nameSortOrder = order;
-    _fileTree->header()->setSortIndicator(0, order);
+    _fileTree->header()->setSortIndicator(_sortColumn, order);
     updateSelectionActions();
 }
 

@@ -25,6 +25,7 @@ public:
     ~McpSettingsDialog() override;
 private:
     void refresh();
+    void retranslateUi();
     void updateTakeOverState();
     /** @brief 按当前主题为阻止实际提权的状态单元格设置警示色图标。 */
     void updateElevationWarningIcons();
@@ -50,6 +51,9 @@ private:
     ElaComboBox* _listenAddress{nullptr};
     ElaPushButton* _copy{nullptr};
     ElaPushButton* _copyForCcSwitch{nullptr};
+    ElaPushButton* _rotate{nullptr};
+    ElaPushButton* _forgetUploads{nullptr};
+    ElaText* _sessionsTitle{nullptr};
     ElaPushButton* _takeOver{nullptr};
     ElaText* _status{nullptr};
     ElaTreeWidget* _sessions{nullptr};

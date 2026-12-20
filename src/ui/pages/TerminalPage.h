@@ -1,10 +1,10 @@
 /**
  * @file   TerminalPage.h
- * @brief  承载终端的导航页面。
+ * @brief  承载终端的中央工作区页面。
  *
- * 中心直接是一个铺满的 TerminalTabWidget（不经过 ElaScrollPage 的滚动包装），
- * 用于管理多个终端标签页和标签上下文菜单，每个标签页内含一个 TerminalView；
- * 构造时自动启动第一个本地终端。
+ * 终端标签条集成在主窗口一体化 36px 顶部标题栏（TitleBarTabStrip）中；
+ * 本页面内部使用 QStackedWidget 切换当前活动 TerminalView 与空工作区欢迎页，
+ * 四周零边距铺满中央视口。
  */
 #pragma once
 
@@ -15,36 +15,34 @@
 #include <QWidget>
 #include <functional>
 
+class ElaPushButton;
+class ElaText;
+class QStackedWidget;
 class SerialFileTransferController;
 class SshTransport;
-class TerminalTabWidget;
+class TitleBarTabStrip;
 
-// 承载终端的导航页面。中心直接就是一个铺满的 TerminalTabWidget（不经过
-// ElaScrollPage 的滚动包装），用于管理多个终端标签页，每个标签页内含
-// 一个 TerminalView；构造时自动启动第一个本地终端。
 class TerminalPage : public QWidget
 {
     Q_OBJECT
 public:
-    explicit TerminalPage(QWidget* parent = nullptr, std::shared_ptr<NovaTerm::HistoryCompressionService> history = {});
+    explicit TerminalPage(QWidget* parent = nullptr,
+                          std::shared_ptr<NovaTerm::HistoryCompressionService> history = {});
     ~TerminalPage() override;
 
-    /**
-     * @brief 在内嵌的 TerminalView 中启动（或重启）本地终端。
-     */
+    /** @brief 绑定位于主窗口一体化标题栏内的标签条控件。 */
+    void setTabStrip(TitleBarTabStrip* tabStrip);
+
+    /** @brief 在当前终端中启动（或重启）本地终端。 */
     void openLocalTerminal();
 
-    /** @brief 当前标签页的终端视图。 */
+    /** @brief 当前标签页的终端视图；无活动标签时返回 nullptr。 */
     TerminalView* currentTerminal() const;
     void showHistoryRecording();
 
-    /**
-     * @brief 添加一个新的终端标签页。
-     * @param title 标签页标题。
-     * @param type  本地 Shell 类型（cmd 关联 Clink / PowerShell / WSL）。
-     * @param wslDistribution WSL 发行版名称；其他类型忽略。
-     * @return 新建的 TerminalView。
-     */
+    /** @brief 将键盘焦点还给当前活动终端渲染器。 */
+    void restoreTerminalFocus();
+
     TerminalView* addTerminalTab(
         const QString& title = QString(),
         TerminalView::LocalShellType type = TerminalView::LocalShellType::Cmd,
@@ -67,6 +65,11 @@ public:
     bool replaceTerminalTab(TerminalView* terminalView,
                             const TelnetConfig& config);
 
+    /** @brief 关闭指定终端标签页。 */
+    void closeTerminalTab(TerminalView* terminalView);
+    /** @brief 关闭除 keepView 外的全部终端标签页。 */
+    void closeOtherTerminalTabs(TerminalView* keepView);
+
     /** 将 SFTP 当前目录粘贴到已连接的当前 SSH 终端。 */
     void pastePathToCurrentSshTerminal(const QString& path);
     /** 将已连接的当前 SSH 终端切换到 SFTP 当前目录。 */
@@ -82,6 +85,9 @@ signals:
     void serialSessionConnected(const SerialConfig& config);
     void sshSessionConnected(const SshConfig& config);
     void telnetSessionConnected(const TelnetConfig& config);
+    /** 空工作区按钮请求打开新建会话对话框或直接新建本地终端。 */
+    void newSessionRequested();
+    void newLocalShellRequested();
     /** 当前标签或 SSH 连接状态变化，供远端工具面板更新可用性。 */
     void currentSessionContextChanged(const QString& label,
                                       bool connectedSshSession);
@@ -111,26 +117,30 @@ private:
         QByteArray secret;
     };
 
+    QWidget* buildEmptyState();
     void retranslateUi();
     void emitCurrentSessionContext();
-    /** 按会话状态刷新指定终端标签的断开/重连动作。 */
     void updateTerminalTabConnectionAction(TerminalView* terminalView);
     [[nodiscard]] TerminalView* currentConnectedSshTerminal() const;
+    [[nodiscard]] QString uniqueTabTitle(const QString& baseTitle,
+                                         const QWidget* excludedPage = nullptr) const;
+    void attachTerminalTab(TerminalView* terminalView,
+                           const QString& title,
+                           TransportKind kind);
+    void activateTerminal(TerminalView* terminalView);
     std::shared_ptr<NovaTerm::HistoryCompressionService> _historyRuntime;
     void registerTerminalView(TerminalView* terminalView, SessionId historyId);
-    /** @brief 将标签名称同步到工具面板上下文与 MCP 会话目录。 */
     void setTerminalTabTitle(TerminalView* terminalView, const QString& title);
     void restartTerminalWhenClosed(TerminalView* terminalView,
                                    std::function<void()> restart);
 
-    TerminalTabWidget* _tabWidget{nullptr};
+    QStackedWidget* _stack{nullptr};
+    QWidget* _emptyState{nullptr};
+    ElaText* _emptyTitle{nullptr};
+    ElaPushButton* _emptyNewButton{nullptr};
+    ElaPushButton* _emptyLocalButton{nullptr};
+    QPointer<TitleBarTabStrip> _tabStrip;
     QList<TerminalView*> _terminalViews;
     QHash<TerminalView*, SessionEditSnapshot> _sessionEditSnapshots;
-    /**
-     * @brief 析构已开始，期间不得再触碰 _tabWidget。
-     * @note  控件销毁顺序是 _tabWidget 先拆（连带 deleteLater 的
-     *        TerminalView），而视图析构里的 session 关闭还会发信号回到本页；
-     *        那时 _tabWidget 已不可用，`indexOf()` 直接段错误。
-     */
     bool _shuttingDown{false};
 };

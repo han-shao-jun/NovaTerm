@@ -5,6 +5,7 @@
 #include "HistoryRecordingPanel.h"
 #include "DialogThemeHelper.h"
 #include "MessagePrompts.h"
+#include "service/LanguageManager.h"
 #include "ui/models/HistoryCaptureModel.h"
 #include <ElaPushButton.h>
 #include <ElaScrollPageArea.h>
@@ -58,10 +59,7 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
 
     // ── 顶部隐私与共享提示卡片（原装 ElaScrollPageArea + ElaText）──
     layout->addWidget(NovaTerm::Ui::createInfoBannerCard(
-        ElaIconType::CircleInfo,
-        tr("Recording starts only when you choose Start. Enabling MCP access makes existing recordings readable and searchable by all AI connections. "
-           "Remote output may contain passwords or other secrets; automatic masking is unavailable. File transfers are omitted and marked as gaps."),
-        this));
+        ElaIconType::CircleInfo, QString{}, this, &_bannerText));
 
     // ── 当前终端目标与录制操作栏 ────────────────────────────
     auto* toolbar = new QHBoxLayout;
@@ -75,20 +73,18 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     _targetLabel->setWordWrap(false);
     toolbar->addWidget(_targetLabel, 1);
 
-    _start = new ElaPushButton(tr("Start for current terminal"), this);
+    _start = new ElaPushButton(this);
     _start->setProperty("historyCaptureRole", "historyStart");
     NovaTerm::Ui::stylePrimaryButton(_start);
 
-    _stop = new ElaPushButton(tr("Stop selected"), this);
+    _stop = new ElaPushButton(this);
     _stop->setProperty("historyCaptureRole", "historyStop");
     NovaTerm::Ui::styleSecondaryButton(_stop);
 
-    _keep = new ElaPushButton(tr("Keep / release selected"), this);
+    _keep = new ElaPushButton(this);
     NovaTerm::Ui::styleSecondaryButton(_keep);
-    // 文案随选中项在“保留 / 取消保留”间切换，按最长文案固定最小宽度，避免工具栏横向跳动。
-    NovaTerm::Ui::fitButtonToText(_keep, {tr("Release selected"), tr("Keep selected")});
 
-    _remove = new ElaPushButton(tr("Delete selected"), this);
+    _remove = new ElaPushButton(this);
     _remove->setProperty("historyCaptureRole", "historyDelete");
     NovaTerm::Ui::styleDangerButton(_remove);
 
@@ -123,27 +119,21 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     retentionLayout->setSpacing(10);
 
     retentionLayout->addLayout(NovaTerm::Ui::createSectionHeader(
-        ElaIconType::Database, tr("Retention limits"), retentionCard));
+        ElaIconType::Database, QString{}, retentionCard, &_retentionTitle));
 
     auto* limits = new QHBoxLayout;
     limits->setSpacing(10);
 
     _global = new ElaSpinBox(retentionCard);
     _global->setRange(1, 65536);
-    _global->setSuffix(tr(" MiB total"));
-    fitSpinBoxToText(_global);
 
     _capture = new ElaSpinBox(retentionCard);
     _capture->setRange(1, 16384);
-    _capture->setSuffix(tr(" MiB / capture"));
-    fitSpinBoxToText(_capture);
 
     _days = new ElaSpinBox(retentionCard);
     _days->setRange(1, 365);
-    _days->setSuffix(tr(" days"));
-    fitSpinBoxToText(_days);
 
-    _apply = new ElaPushButton(tr("Apply retention limits"), retentionCard);
+    _apply = new ElaPushButton(retentionCard);
     NovaTerm::Ui::styleSecondaryButton(_apply);
 
     for (auto* spin : {_global, _capture, _days})
@@ -152,11 +142,8 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     limits->addWidget(_apply);
     retentionLayout->addLayout(limits);
 
-    auto* retentionNote = NovaTerm::Ui::createCaptionText(
-        tr("Kept captures are excluded from automatic cleanup and still count toward the total limit. "
-           "If space cannot be reclaimed, recording stops with an unknown tail."),
-        retentionCard, 12);
-    retentionLayout->addWidget(retentionNote);
+    _retentionNote = NovaTerm::Ui::createCaptionText(QString{}, retentionCard, 12);
+    retentionLayout->addWidget(_retentionNote);
     layout->addWidget(retentionCard);
 
     // ── AI 共享与本地日志导入卡片 ──────────────────────────
@@ -166,24 +153,21 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     sharing->setSpacing(8);
 
     sharing->addLayout(NovaTerm::Ui::createSectionHeader(
-        ElaIconType::Robot, tr("AI access & local log import"), _sharingPanel));
+        ElaIconType::Robot, QString{}, _sharingPanel, &_sharingTitle));
 
-    auto* sharingNote = NovaTerm::Ui::createCaptionText(
-        // MCP 可读取既有录制的说明已在顶部横幅给出，此处只说明导入用途，避免同一段话重复出现。
-        tr("Import a local log file to create an independent resource for this run. Recordings stay readable after their terminal closes."),
-        _sharingPanel, 12);
-    sharing->addWidget(sharingNote);
+    _sharingNote = NovaTerm::Ui::createCaptionText(QString{}, _sharingPanel, 12);
+    sharing->addWidget(_sharingNote);
 
     _shareStatus = NovaTerm::Ui::createCaptionText(QString{}, _sharingPanel, 12);
     sharing->addWidget(_shareStatus);
 
     auto* imports = new QHBoxLayout;
     imports->setSpacing(8);
-    _importFile = new ElaPushButton(tr("Import local log file…"), _sharingPanel);
+    _importFile = new ElaPushButton(_sharingPanel);
     _importFile->setProperty("historyCaptureRole", "historyImportFile");
     NovaTerm::Ui::styleSecondaryButton(_importFile);
 
-    _clearImports = new ElaPushButton(tr("Clear imported files"), _sharingPanel);
+    _clearImports = new ElaPushButton(_sharingPanel);
     _clearImports->setProperty("historyCaptureRole", "historyClearImports");
     NovaTerm::Ui::styleSecondaryButton(_clearImports);
 
@@ -294,6 +278,10 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
         });
     });
 
+    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
+            this, [this](const QString&) { retranslateUi(); });
+
+    retranslateUi();
     syncSettings();
     updateActions();
 }
@@ -319,8 +307,80 @@ void HistoryRecordingPanel::setRecordingTarget(RecordingIntent intent, bool conn
 {
     _target = intent;
     _connected = connected;
-    const QString display = title.trimmed().isEmpty() ? tr("None") : title.trimmed();
+    _targetTitle = title.trimmed();
+    const QString display = _targetTitle.isEmpty() ? tr("None") : _targetTitle;
     _targetLabel->setText(tr("Current terminal: %1").arg(display));
+    updateActions();
+}
+
+void HistoryRecordingPanel::retranslateUi()
+{
+    setWindowTitle(tr("History recording"));
+    if (_bannerText) {
+        _bannerText->setText(
+            tr("Recording starts only when you choose Start. Enabling MCP access makes existing recordings readable and searchable by all AI connections. "
+               "Remote output may contain passwords or other secrets; automatic masking is unavailable. File transfers are omitted and marked as gaps."));
+    }
+    const QString display = _targetTitle.isEmpty() ? tr("None") : _targetTitle;
+    if (_targetLabel)
+        _targetLabel->setText(tr("Current terminal: %1").arg(display));
+    if (_start) {
+        _start->setText(tr("Start for current terminal"));
+        NovaTerm::Ui::fitButtonToText(_start);
+    }
+    if (_stop) {
+        _stop->setText(tr("Stop selected"));
+        NovaTerm::Ui::fitButtonToText(_stop);
+    }
+    if (_keep) {
+        _keep->setText(tr("Keep / release selected"));
+        // 文案随选中项在“保留 / 取消保留”间切换，按最长文案固定最小宽度，避免工具栏横向跳动。
+        NovaTerm::Ui::fitButtonToText(_keep, {tr("Release selected"), tr("Keep selected")});
+    }
+    if (_remove) {
+        _remove->setText(tr("Delete selected"));
+        NovaTerm::Ui::fitButtonToText(_remove);
+    }
+    if (_retentionTitle)
+        _retentionTitle->setText(tr("Retention limits"));
+    if (_global) {
+        _global->setSuffix(tr(" MiB total"));
+        fitSpinBoxToText(_global);
+    }
+    if (_capture) {
+        _capture->setSuffix(tr(" MiB / capture"));
+        fitSpinBoxToText(_capture);
+    }
+    if (_days) {
+        _days->setSuffix(tr(" days"));
+        fitSpinBoxToText(_days);
+    }
+    if (_apply) {
+        _apply->setText(tr("Apply retention limits"));
+        NovaTerm::Ui::fitButtonToText(_apply);
+    }
+    if (_retentionNote) {
+        _retentionNote->setText(
+            tr("Kept captures are excluded from automatic cleanup and still count toward the total limit. "
+               "If space cannot be reclaimed, recording stops with an unknown tail."));
+    }
+    if (_sharingTitle)
+        _sharingTitle->setText(tr("AI access & local log import"));
+    if (_sharingNote) {
+        // MCP 可读取既有录制的说明已在顶部横幅给出，此处只说明导入用途，避免同一段话重复出现。
+        _sharingNote->setText(
+            tr("Import a local log file to create an independent resource for this run. Recordings stay readable after their terminal closes."));
+    }
+    if (_importFile) {
+        _importFile->setText(tr("Import local log file…"));
+        NovaTerm::Ui::fitButtonToText(_importFile);
+    }
+    if (_clearImports) {
+        _clearImports->setText(tr("Clear imported files"));
+        NovaTerm::Ui::fitButtonToText(_clearImports);
+    }
+    if (_model)
+        _model->retranslate();
     updateActions();
 }
 

@@ -25,6 +25,7 @@
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>
+#include "ElaIconButton.h"
 #include "ElaLineEdit.h"
 #include "ElaMenu.h"
 #include "ElaScrollBar.h"
@@ -40,6 +41,8 @@
 #include <QKeySequence>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QResizeEvent>
 #include <QTimer>
 #include <QContextMenuEvent>
 #include <QWheelEvent>
@@ -52,6 +55,48 @@
 #endif
 
 namespace {
+
+/** @brief 终端内浮动浮层卡片（圆角 8px + 细边框），用于右上角查找条与底部错误横幅。 */
+class TerminalOverlayCard final : public QWidget
+{
+public:
+    explicit TerminalOverlayCard(bool dangerStyle, QWidget* parent)
+        : QWidget(parent), _dangerStyle(dangerStyle)
+    {
+        setAttribute(Qt::WA_StyledBackground, false);
+        setAutoFillBackground(false);
+        connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode) {
+            update();
+        });
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const auto mode = eTheme->getThemeMode();
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        if (_dangerStyle) {
+            const QColor base = ElaThemeColor(mode, PopupBase);
+            const QColor danger = ElaThemeColor(mode, StatusDanger);
+            painter.setPen(QPen(NovaTerm::Ui::withAlpha(danger, 0.65), 1.0));
+            painter.setBrush(base);
+            painter.drawRoundedRect(r, 8, 8);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(NovaTerm::Ui::withAlpha(danger, mode == ElaThemeType::Dark ? 0.16 : 0.10));
+            painter.drawRoundedRect(r, 8, 8);
+        } else {
+            painter.setPen(QPen(ElaThemeColor(mode, PopupBorder), 1.0));
+            painter.setBrush(ElaThemeColor(mode, PopupBase));
+            painter.drawRoundedRect(r, 8, 8);
+        }
+    }
+
+private:
+    bool _dangerStyle{false};
+};
 
 TransportKind transportKindOf(ITransport* transport)
 {
@@ -118,6 +163,7 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     _session = session ? session : new TerminalSession(_core, this);
 
     applyColorScheme();
+    applyFontFromConfig();
     applyHistoryPolicy();
 
     buildLayout();
@@ -144,36 +190,6 @@ void TerminalView::buildLayout()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    _searchBar = new QWidget(this);
-    // 搜索栏只占内容所需的一行高度，窗口增高时空间全部分配给终端。
-    _searchBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    _searchBar->setAutoFillBackground(true);
-    auto* searchLayout = new QHBoxLayout(_searchBar);
-    searchLayout->setContentsMargins(8, 5, 8, 5);
-    searchLayout->setSpacing(6);
-    _searchLine = new ElaLineEdit(_searchBar);
-    _searchLine->setObjectName(QStringLiteral("terminalSearchText"));
-    _searchLine->setClearButtonEnabled(true);
-    _searchLine->setFixedHeight(32);
-    searchLayout->addWidget(_searchLine, 1);
-    _searchStatus = new ElaText(_searchBar);
-    _searchStatus->setObjectName(QStringLiteral("terminalSearchStatus"));
-    _searchStatus->setTextStyle(ElaTextType::Body);
-    _searchStatus->setTextPixelSize(12);
-    _searchStatus->setWordWrap(false);
-    searchLayout->addWidget(_searchStatus);
-    _searchPrevious = new ElaPushButton(_searchBar);
-    _searchNext = new ElaPushButton(_searchBar);
-    _searchClose = new ElaPushButton(_searchBar);
-    for (auto* button : {_searchPrevious, _searchNext, _searchClose}) {
-        button->setFocusPolicy(Qt::NoFocus);
-        button->setBorderRadius(5);
-        button->setFixedHeight(32);
-        searchLayout->addWidget(button);
-    }
-    _searchBar->hide();
-    layout->addWidget(_searchBar);
-
     // 终端与右侧滚动条并排。滚动条常驻布局，避免首次产生历史时列宽跳动。
     auto* terminalRow = new QHBoxLayout;
     constexpr int gutter = NovaTerm::Ui::Metrics::Gutter;
@@ -197,20 +213,99 @@ void TerminalView::buildLayout()
     _historyStatus->hide();
     layout->addWidget(_historyStatus);
 
-    // 搜索栏与历史状态栏属于应用 UI 壳层，底色须跟随应用深浅主题，避免与相反明暗的
-    // 终端背景叠加造成黑底黑字或白底白字。
+    // ── 右上角浮动内联查找条（对齐 QML TerminalPane.qml，不挤压终端视口高度）──
+    _searchBar = new TerminalOverlayCard(false, this);
+    _searchBar->setFixedHeight(40);
+    auto* searchLayout = new QHBoxLayout(_searchBar);
+    searchLayout->setContentsMargins(8, 4, 6, 4);
+    searchLayout->setSpacing(4);
+    _searchLine = new ElaLineEdit(_searchBar);
+    _searchLine->setObjectName(QStringLiteral("terminalSearchText"));
+    _searchLine->setClearButtonEnabled(true);
+    _searchLine->setFixedHeight(28);
+    searchLayout->addWidget(_searchLine, 1);
+
+    _searchStatus = new ElaText(_searchBar);
+    _searchStatus->setObjectName(QStringLiteral("terminalSearchStatus"));
+    _searchStatus->setTextStyle(ElaTextType::Caption);
+    _searchStatus->setTextPixelSize(11);
+    _searchStatus->setWordWrap(false);
+    searchLayout->addWidget(_searchStatus);
+
+    // Aa 区分大小写开关
+    _searchCaseButton = new ElaPushButton(QStringLiteral("Aa"), _searchBar);
+    _searchCaseButton->setCheckable(true);
+    _searchCaseButton->setFocusPolicy(Qt::NoFocus);
+    _searchCaseButton->setBorderRadius(4);
+    _searchCaseButton->setFixedSize(28, 26);
+    QFont caseFont = _searchCaseButton->font();
+    caseFont.setPixelSize(11);
+    caseFont.setBold(true);
+    _searchCaseButton->setFont(caseFont);
+    searchLayout->addWidget(_searchCaseButton);
+
+    _searchPrevious = new ElaIconButton(ElaIconType::ChevronUp, 11, 26, 26, _searchBar);
+    _searchNext = new ElaIconButton(ElaIconType::ChevronDown, 11, 26, 26, _searchBar);
+    _searchClose = new ElaIconButton(ElaIconType::Xmark, 11, 26, 26, _searchBar);
+    for (auto* button : {_searchPrevious, _searchNext, _searchClose}) {
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setBorderRadius(4);
+        searchLayout->addWidget(button);
+    }
+    _searchBar->hide();
+
+    // ── 底部浮动连接错误横幅（对齐 QML TerminalPane.qml）──
+    _errorBanner = new TerminalOverlayCard(true, this);
+    auto* errLayout = new QHBoxLayout(_errorBanner);
+    errLayout->setContentsMargins(12, 8, 8, 8);
+    errLayout->setSpacing(8);
+    auto* errIcon = new ElaIconButton(ElaIconType::CircleExclamation, 14, 18, 18, _errorBanner);
+    errIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    errIcon->setFocusPolicy(Qt::NoFocus);
+    NovaTerm::Ui::setStatusIcon(errIcon, NovaTerm::Ui::Status::Error);
+    errLayout->addWidget(errIcon, 0, Qt::AlignVCenter);
+
+    _errorBannerText = new ElaText(_errorBanner);
+    _errorBannerText->setTextStyle(ElaTextType::Body);
+    _errorBannerText->setTextPixelSize(12);
+    _errorBannerText->setWordWrap(true);
+    errLayout->addWidget(_errorBannerText, 1, Qt::AlignVCenter);
+
+    _errorReconnectButton = new ElaPushButton(_errorBanner);
+    NovaTerm::Ui::stylePrimaryButton(_errorReconnectButton, 26);
+    _errorReconnectButton->setFocusPolicy(Qt::NoFocus);
+    connect(_errorReconnectButton, &ElaPushButton::clicked, this, [this]() {
+        hideErrorBanner();
+        if (_session)
+            static_cast<void>(_session->reconnect());
+    });
+    errLayout->addWidget(_errorReconnectButton, 0, Qt::AlignVCenter);
+
+    _errorDismissButton = new ElaIconButton(ElaIconType::Xmark, 11, 24, 24, _errorBanner);
+    _errorDismissButton->setFocusPolicy(Qt::NoFocus);
+    _errorDismissButton->setBorderRadius(4);
+    connect(_errorDismissButton, &ElaIconButton::clicked, this, &TerminalView::hideErrorBanner);
+    errLayout->addWidget(_errorDismissButton, 0, Qt::AlignVCenter);
+    _errorBanner->hide();
+
     const auto syncChromeSurface = [this](ElaThemeType::ThemeMode mode) {
         const QColor surface = ElaThemeColor(mode, WindowBase);
-        if (_searchBar) {
-            QPalette pal = _searchBar->palette();
-            pal.setColor(QPalette::Window, surface);
-            _searchBar->setPalette(pal);
-        }
         if (_historyStatus) {
             QPalette pal = _historyStatus->palette();
             pal.setColor(QPalette::Window, surface);
             _historyStatus->setPalette(pal);
         }
+        if (_errorReconnectButton)
+            NovaTerm::Ui::stylePrimaryButton(_errorReconnectButton, 26);
+        if (_searchCaseButton) {
+            if (_searchCaseSensitive)
+                NovaTerm::Ui::stylePrimaryButton(_searchCaseButton, 26);
+            else
+                NovaTerm::Ui::styleSecondaryButton(_searchCaseButton, 26);
+            _searchCaseButton->setFixedSize(28, 26);
+        }
+        if (_searchBar) _searchBar->update();
+        if (_errorBanner) _errorBanner->update();
     };
     syncChromeSurface(eTheme->getThemeMode());
     connect(eTheme, &ElaTheme::themeModeChanged, this, syncChromeSurface);
@@ -220,9 +315,48 @@ void TerminalView::buildLayout()
     connect(this, &QWidget::customContextMenuRequested,
             this, &TerminalView::setupContextMenu);
 
-    // 监听 renderer 与搜索框事件。
     _renderer->installEventFilter(this);
     _searchLine->installEventFilter(this);
+}
+
+void TerminalView::updateOverlayGeometry()
+{
+    if (_searchBar && _searchBar->isVisible()) {
+        const int sbW = std::clamp(width() - 36, 240, 380);
+        const int sbX = std::max(8, width() - sbW - 22);
+        _searchBar->setGeometry(sbX, 8, sbW, 40);
+        _searchBar->raise();
+    }
+    if (_errorBanner && _errorBanner->isVisible()) {
+        const int maxW = std::max(240, width() - 44);
+        const int h = std::max(40, _errorBanner->sizeHint().height());
+        const int y = std::max(8, height() - h - 12 - (_historyStatus && _historyStatus->isVisible() ? _historyStatus->height() : 0));
+        _errorBanner->setGeometry(16, y, maxW, h);
+        _errorBanner->raise();
+    }
+}
+
+void TerminalView::showErrorBanner(const QString& message)
+{
+    if (!_errorBanner || message.trimmed().isEmpty())
+        return;
+    _errorBannerText->setText(message);
+    const bool canRec = _session && _session->canReconnect();
+    _errorReconnectButton->setVisible(canRec);
+    _errorBanner->show();
+    updateOverlayGeometry();
+}
+
+void TerminalView::hideErrorBanner()
+{
+    if (_errorBanner)
+        _errorBanner->hide();
+}
+
+void TerminalView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    updateOverlayGeometry();
 }
 
 void TerminalView::connectSearchSignals()
@@ -232,6 +366,15 @@ void TerminalView::connectSearchSignals()
     _searchDebounce->setInterval(120);
     connect(_searchDebounce, &QTimer::timeout, this, &TerminalView::submitSearch);
     connect(_searchLine, &QLineEdit::textChanged, this, [this] { startSearch(true); });
+    connect(_searchCaseButton, &QPushButton::toggled, this, [this](bool checked) {
+        _searchCaseSensitive = checked;
+        if (checked)
+            NovaTerm::Ui::stylePrimaryButton(_searchCaseButton, 26);
+        else
+            NovaTerm::Ui::styleSecondaryButton(_searchCaseButton, 26);
+        _searchCaseButton->setFixedSize(28, 26);
+        startSearch(false);
+    });
     connect(_searchPrevious, &QPushButton::clicked, this, [this] { navigateSearch(true); });
     connect(_searchNext, &QPushButton::clicked, this, [this] { navigateSearch(false); });
     connect(_searchClose, &QPushButton::clicked, this, &TerminalView::hideSearch);
@@ -306,6 +449,7 @@ void TerminalView::connectSessionSignals()
         // 重连后恢复对同一 transport 的跟踪，否则第二次断连不再显示重连提示。
         _displayTransport = transport;
         _serialReconnectPromptActive = false;
+        hideErrorBanner();
         if (_session->runtimeConfig().transportKind == TransportKind::LocalShell) {
             _localTransport = transport;
             _isLocalShell = true;
@@ -342,6 +486,7 @@ void TerminalView::connectSessionSignals()
             _core->writeInput(
                 QStringLiteral("\r\n\x1b[0;31m%1\x1b[0m\r\n")
                     .arg(tr("[Transport error] %1").arg(error)).toUtf8());
+            showErrorBanner(error);
         }
     });
     connect(_session, &TerminalSession::warningOccurred, this,
@@ -405,6 +550,11 @@ void TerminalView::connectResizeAndScrollSignals()
             [this](const QString& path) {
         if (path == QStringLiteral("terminal.historyCompression.enabled")) {
             applyHistoryPolicy();
+            return;
+        }
+        if (path == QStringLiteral("terminal.fontFamily")
+            || path == QStringLiteral("terminal.fontSize")) {
+            applyFontFromConfig();
             return;
         }
         if (path != QStringLiteral("schemes")
@@ -809,6 +959,21 @@ void TerminalView::applyColorScheme()
     setPalette(p);
 }
 
+void TerminalView::applyFontFromConfig()
+{
+    if (!_renderer)
+        return;
+    const QString family = ConfigManager::get<QString>(
+        QStringLiteral("terminal.fontFamily"), QStringLiteral("Cascadia Code")).trimmed();
+    const int pointSize = std::clamp(
+        ConfigManager::get<int>(QStringLiteral("terminal.fontSize"), 12), 6, 96);
+    QFont font = _renderer->font();
+    if (!family.isEmpty())
+        font.setFamily(family);
+    font.setPointSize(pointSize);
+    _renderer->setFont(font);
+}
+
 // ═══════════════════════════════════════════════════════════════════
 //  右键菜单
 // ═══════════════════════════════════════════════════════════════════
@@ -876,10 +1041,10 @@ void TerminalView::setupContextMenu(const QPoint& pos)
         }
     }
 
-    connect(menu->addElaIconAction(ElaIconType::Copy, tr("Copy")),
+    connect(menu->addElaIconAction(ElaIconType::Copy, tr("Copy\tCtrl+Shift+C")),
             &QAction::triggered, _renderer, &TerminalRenderer::copySelection);
 
-    auto* paste = menu->addElaIconAction(ElaIconType::Paste, tr("Paste"));
+    auto* paste = menu->addElaIconAction(ElaIconType::Paste, tr("Paste\tCtrl+Shift+V"));
     paste->setEnabled(!fileTransferActive());
     connect(paste, &QAction::triggered, this, &TerminalView::pasteFromClipboard);
 
@@ -891,16 +1056,19 @@ void TerminalView::setupContextMenu(const QPoint& pos)
 
     menu->addSeparator();
 
-    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlass, tr("Find")),
+    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlass, tr("Find\tCtrl+F")),
             &QAction::triggered, this, &TerminalView::showSearch);
 
     menu->addSeparator();
 
-    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlassPlus, tr("Zoom In")),
+    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlassPlus, tr("Zoom In\tCtrl++")),
             &QAction::triggered, _renderer, &TerminalRenderer::zoomIn);
 
-    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlassMinus, tr("Zoom Out")),
+    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlassMinus, tr("Zoom Out\tCtrl+-")),
             &QAction::triggered, _renderer, &TerminalRenderer::zoomOut);
+
+    connect(menu->addElaIconAction(ElaIconType::ArrowRotateRight, tr("Reset Zoom\tCtrl+0")),
+            &QAction::triggered, this, &TerminalView::applyFontFromConfig);
 
     menu->addSeparator();
 
@@ -1052,6 +1220,10 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
             showSearch();
             return true;
         }
+        if (key->modifiers() == Qt::ControlModifier && key->key() == Qt::Key_0) {
+            applyFontFromConfig();
+            return true;
+        }
     }
     if (obj == _renderer && event->type() == QEvent::Resize) {
         // 去抖：重启定时器，只在尺寸稳定（80ms 内无新 resize 事件）后
@@ -1067,17 +1239,27 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
 void TerminalView::retranslateUi()
 {
     if (_historyStatus) updateHistoryStatus();
-    // 搜索栏控件复用，文本需在语言切换后重新应用 tr() 结果；右键菜单每次
-    // 弹出时重建，其文本无需在此刷新。
     if (_searchLine)
         _searchLine->setPlaceholderText(tr("Find in scrollback"));
-    _searchPrevious->setText(tr("Previous"));
+    if (_searchCaseButton) {
+        _searchCaseButton->setToolTip(tr("Match case"));
+        _searchCaseButton->setAccessibleName(tr("Match case"));
+    }
     _searchPrevious->setToolTip(tr("Previous match (Shift+Enter / Shift+F3)"));
-    _searchNext->setText(tr("Next"));
+    _searchPrevious->setAccessibleName(tr("Previous"));
     _searchNext->setToolTip(tr("Next match (Enter / F3)"));
-    _searchClose->setText(tr("Close"));
+    _searchNext->setAccessibleName(tr("Next"));
     _searchClose->setToolTip(tr("Close search (Esc)"));
+    _searchClose->setAccessibleName(tr("Close"));
     _searchLine->setAccessibleName(tr("Find in scrollback"));
+    if (_errorReconnectButton) {
+        _errorReconnectButton->setText(tr("Reconnect"));
+        NovaTerm::Ui::fitButtonToText(_errorReconnectButton);
+    }
+    if (_errorDismissButton) {
+        _errorDismissButton->setToolTip(tr("Dismiss"));
+        _errorDismissButton->setAccessibleName(tr("Dismiss"));
+    }
     updateSearchStatus();
 }
 
@@ -1085,6 +1267,7 @@ void TerminalView::showSearch()
 {
     const bool reopening = _searchBar->isHidden();
     _searchBar->show();
+    updateOverlayGeometry();
     _searchLine->setFocus(Qt::ShortcutFocusReason);
     _searchLine->selectAll();
     if (reopening)
@@ -1133,6 +1316,7 @@ void TerminalView::submitSearch()
     _searchDebounce->stop();
     NovaTerm::SearchRequest request;
     request.query = _searchLine->text().toStdString();
+    request.caseSensitive = _searchCaseSensitive;
     request.generation = _searchGeneration;
     request.resultBatchSize = 128;
     request.maximumResults = 100'000;

@@ -7,6 +7,7 @@
 #include "ElaIconButton.h"
 #include "ElaText.h"
 #include "ElaTheme.h"
+#include "service/LanguageManager.h"
 
 #include <QApplication>
 #include <QCursor>
@@ -49,10 +50,12 @@ DockDropOverlay::DockDropOverlay(QWidget* parent)
     hide();
 }
 
-void DockDropOverlay::begin(Qt::DockWidgetAreas allowedAreas)
+void DockDropOverlay::begin(Qt::DockWidgetAreas allowedAreas, const QString& panelTitle)
 {
     _allowedAreas = allowedAreas;
     _activeArea = Qt::NoDockWidgetArea;
+    _panelTitle = panelTitle;
+    _pointerPos = QPoint(-1, -1);
     syncGeometry();
     show();
     raise();
@@ -68,6 +71,8 @@ void DockDropOverlay::updateTarget(const QPoint& globalPosition)
     // 窗口角落时同时命中横向和纵向区域而产生抖动。
     Qt::DockWidgetArea area = Qt::NoDockWidgetArea;
     const QPoint position = mapFromGlobal(globalPosition);
+    const bool pointerMoved = (_pointerPos != position);
+    _pointerPos = position;
     if (rect().contains(position)) {
         if (_allowedAreas.testFlag(Qt::LeftDockWidgetArea)
             && leftTargetRect().contains(position)) {
@@ -84,7 +89,7 @@ void DockDropOverlay::updateTarget(const QPoint& globalPosition)
         }
     }
 
-    if (_activeArea == area)
+    if (_activeArea == area && !pointerMoved)
         return;
 
     _activeArea = area;
@@ -94,6 +99,8 @@ void DockDropOverlay::updateTarget(const QPoint& globalPosition)
 void DockDropOverlay::finish()
 {
     _activeArea = Qt::NoDockWidgetArea;
+    _panelTitle.clear();
+    _pointerPos = QPoint(-1, -1);
     hide();
 }
 
@@ -105,7 +112,7 @@ void DockDropOverlay::paintEvent(QPaintEvent* event)
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), QColor(0, 0, 0, 42));
 
-    QColor accent = palette().color(QPalette::Highlight);
+    QColor accent = ElaThemeColor(eTheme->getThemeMode(), PrimaryNormal);
     if (!accent.isValid())
         accent = QColor(0, 120, 212);
 
@@ -117,6 +124,9 @@ void DockDropOverlay::paintEvent(QPaintEvent* event)
         paintTarget(painter, topTargetRect(), Qt::TopDockWidgetArea, accent);
     if (_allowedAreas.testFlag(Qt::BottomDockWidgetArea))
         paintTarget(painter, bottomTargetRect(), Qt::BottomDockWidgetArea, accent);
+
+    if (!_panelTitle.isEmpty() && _pointerPos.x() >= 0 && _pointerPos.y() >= 0)
+        paintDragGhost(painter, accent);
 }
 
 int DockDropOverlay::targetWidth() const noexcept
@@ -168,40 +178,76 @@ void DockDropOverlay::paintTarget(QPainter& painter, const QRect& target,
                                   const QColor& accent)
 {
     const bool active = _activeArea == area;
+    const QRect card = target.adjusted(8, 8, -8, -8);
+
     QColor fill = accent;
-    fill.setAlpha(active ? 92 : 34);
-    painter.fillRect(target, fill);
-
+    fill.setAlpha(active ? 86 : 30);
     QColor outline = accent;
-    outline.setAlpha(active ? 230 : 105);
-    painter.setPen(QPen(outline, active ? 2.0 : 1.0));
-    painter.setBrush(Qt::NoBrush);
-    painter.drawRect(target.adjusted(1, 1, -1, -1));
+    outline.setAlpha(active ? 235 : 115);
 
-    const QPoint center = target.center();
-    constexpr int arrowHalfHeight = 12;
-    constexpr int arrowWidth = 8;
+    painter.setPen(QPen(outline, active ? 2.0 : 1.0));
+    painter.setBrush(fill);
+    painter.drawRoundedRect(card, 8, 8);
+
+    const QPoint center = card.center();
+    const QPoint iconCenter(center.x(), center.y() - 10);
+    constexpr int arrowHalfHeight = 10;
+    constexpr int arrowWidth = 7;
     QPolygon chevron;
+    QString label;
     if (area == Qt::LeftDockWidgetArea || area == Qt::RightDockWidgetArea) {
         const int direction = area == Qt::LeftDockWidgetArea ? -1 : 1;
+        label = area == Qt::LeftDockWidgetArea ? tr("Left") : tr("Right");
         chevron = QPolygon({
-            QPoint(center.x() - direction * arrowWidth,
-                   center.y() - arrowHalfHeight),
-            center,
-            QPoint(center.x() - direction * arrowWidth,
-                   center.y() + arrowHalfHeight)});
+            QPoint(iconCenter.x() - direction * arrowWidth,
+                   iconCenter.y() - arrowHalfHeight),
+            iconCenter,
+            QPoint(iconCenter.x() - direction * arrowWidth,
+                   iconCenter.y() + arrowHalfHeight)});
     } else {
         const int direction = area == Qt::TopDockWidgetArea ? -1 : 1;
+        label = area == Qt::TopDockWidgetArea ? tr("Top") : tr("Bottom");
         chevron = QPolygon({
-            QPoint(center.x() - arrowHalfHeight,
-                   center.y() - direction * arrowWidth),
-            center,
-            QPoint(center.x() + arrowHalfHeight,
-                   center.y() - direction * arrowWidth)});
+            QPoint(iconCenter.x() - arrowHalfHeight,
+                   iconCenter.y() - direction * arrowWidth),
+            iconCenter,
+            QPoint(iconCenter.x() + arrowHalfHeight,
+                   iconCenter.y() - direction * arrowWidth)});
     }
-    painter.setPen(QPen(outline, active ? 3.0 : 2.0,
+    painter.setPen(QPen(outline, active ? 2.6 : 2.0,
                         Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.drawPolyline(chevron);
+
+    QFont labelFont = font();
+    labelFont.setPixelSize(12);
+    labelFont.setWeight(active ? QFont::DemiBold : QFont::Medium);
+    painter.setFont(labelFont);
+    painter.setPen(active ? ElaThemeColor(eTheme->getThemeMode(), BasicText) : outline);
+    const QRect textRect(card.left() + 8, iconCenter.y() + 14, card.width() - 16, 20);
+    painter.drawText(textRect, Qt::AlignHCenter | Qt::AlignTop, label);
+}
+
+void DockDropOverlay::paintDragGhost(QPainter& painter, const QColor& accent)
+{
+    const auto mode = eTheme->getThemeMode();
+    QFont ghostFont = font();
+    ghostFont.setPixelSize(12);
+    ghostFont.setWeight(QFont::DemiBold);
+    const QFontMetrics fm(ghostFont);
+    const QString text = fm.elidedText(_panelTitle, Qt::ElideRight, 220);
+    const int pillW = std::min(256, fm.horizontalAdvance(text) + 28);
+    constexpr int pillH = 30;
+    const int x = std::clamp(_pointerPos.x() + 14, 8, std::max(8, width() - pillW - 8));
+    const int y = std::clamp(_pointerPos.y() + 14, 8, std::max(8, height() - pillH - 8));
+    const QRectF pill(x, y, pillW, pillH);
+
+    painter.setPen(QPen(accent, 1.5));
+    painter.setBrush(ElaThemeColor(mode, PopupBase));
+    painter.drawRoundedRect(pill, 8, 8);
+
+    painter.setFont(ghostFont);
+    painter.setPen(ElaThemeColor(mode, BasicText));
+    painter.drawText(pill.adjusted(12, 0, -12, 0), Qt::AlignLeft | Qt::AlignVCenter, text);
 }
 
 DraggableDockWidget::DraggableDockWidget(const QString& title, QWidget* parent)
@@ -213,8 +259,7 @@ DraggableDockWidget::DraggableDockWidget(const QString& title, QWidget* parent)
     _titleBar->setCursor(Qt::SizeAllCursor);
     _titleBar->setFocusPolicy(Qt::NoFocus);
     _titleBar->setMouseTracking(true);
-    _titleBar->setMinimumHeight(
-        style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, this));
+    _titleBar->setFixedHeight(32);
     _titleBar->installEventFilter(this);
 
     auto* titleLayout = new QHBoxLayout(_titleBar);
@@ -284,7 +329,9 @@ DraggableDockWidget::DraggableDockWidget(const QString& title, QWidget* parent)
         _titleLabel->setText(windowTitle);
         updateTitleBarControls();
     });
-    updateTitleBarControls();
+    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
+            this, [this](const QString&) { retranslateUi(); });
+    retranslateUi();
     setMouseTracking(true);
 }
 
@@ -460,6 +507,15 @@ ElaIconType::IconName DraggableDockWidget::collapseIcon() const
     }
 }
 
+void DraggableDockWidget::retranslateUi()
+{
+    if (_titleCloseButton) {
+        _titleCloseButton->setAccessibleName(tr("Close panel"));
+        _titleCloseButton->setToolTip(tr("Close panel"));
+    }
+    updateTitleBarControls();
+}
+
 void DraggableDockWidget::updateTitleBarControls()
 {
     const bool narrow = _collapsed && resizeOrientation() == Qt::Horizontal;
@@ -558,7 +614,7 @@ void DraggableDockWidget::beginDockDrag()
     // QDockWidget for the final layout, but suspend native drop targets
     // while dragging so the custom overlay is the single source of truth.
     setAllowedAreas(Qt::NoDockWidgetArea);
-    _dropOverlay->begin(_managedDockAreas);
+    _dropOverlay->begin(_managedDockAreas, windowTitle());
     _dropOverlay->updateTarget(QCursor::pos());
     _dragTimerId = startTimer(16, Qt::PreciseTimer);
 }

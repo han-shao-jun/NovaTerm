@@ -19,6 +19,7 @@
 #include "service/LanguageManager.h"
 #include "session/SessionStore.h"
 #include "ui/widgets/DialogThemeHelper.h"
+#include "ui/widgets/EmptyStateWidget.h"
 #include "ui/widgets/MessagePrompts.h"
 
 #include <QDir>
@@ -29,6 +30,7 @@
 #include <QKeyEvent>
 #include <QResizeEvent>
 #include <QPainter>
+#include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QStandardPaths>
 #include <QFileInfo>
@@ -113,19 +115,20 @@ public:
             const int iconSize = leaf ? SessionIconSize : GroupIconSize;
             const QRect iconRect(textRect.left(), row.center().y() - iconSize / 2,
                                  iconSize, iconSize);
+            const int kindIdx = index.data(KindRole).toInt();
+            const QColor protoColor = NovaTerm::Ui::protocolColor(kindIdx);
             if (leaf) {
                 painter->setPen(Qt::NoPen);
-                painter->setBrush(ElaThemeColor(mode, BasicHoverAlpha));
-                painter->drawRoundedRect(iconRect, 4, 4);
+                painter->setBrush(NovaTerm::Ui::withAlpha(protoColor, 0.14));
+                painter->drawRoundedRect(iconRect, 6, 6);
             }
             QFont iconFont(QStringLiteral("ElaAwesome"));
-            iconFont.setPixelSize(14);
+            iconFont.setPixelSize(leaf ? 13 : 12);
             painter->setFont(iconFont);
-            painter->setPen(secondary);
-            const auto icon = group ? ElaIconType::Folder
-                : static_cast<TransportKind>(index.data(KindRole).toInt())
-                        == TransportKind::LocalShell
-                    ? ElaIconType::Laptop : ElaIconType::Server;
+            painter->setPen(leaf ? protoColor : secondary);
+            const auto icon = group
+                ? ElaIconType::Folder
+                : NovaTerm::Ui::protocolIcon(kindIdx, false);
             painter->drawText(iconRect, Qt::AlignCenter, QChar(icon));
             textRect.setLeft(iconRect.right() + 9);
         }
@@ -315,6 +318,24 @@ SessionPanel::SessionPanel(QWidget* parent, const QString& historyPath)
     _rootLayout->setContentsMargins(8, 12, 8, 12);
     _rootLayout->setSpacing(8);
 
+    // 浮层模式标题栏（对齐 QML SessionSidebar.qml：左侧“历史会话”标题 + 右侧关闭按钮）
+    _popoverHeader = new QWidget(this);
+    _popoverHeader->setFixedHeight(28);
+    auto* popRow = new QHBoxLayout(_popoverHeader);
+    popRow->setContentsMargins(2, 0, 0, 0);
+    popRow->setSpacing(6);
+    _popoverTitle = new ElaText(_popoverHeader);
+    _popoverTitle->setTextStyle(ElaTextType::BodyStrong);
+    _popoverTitle->setTextPixelSize(13);
+    popRow->addWidget(_popoverTitle, 1, Qt::AlignVCenter);
+    _popoverCloseButton = new ElaIconButton(ElaIconType::Xmark, 12, 24, 24, _popoverHeader);
+    _popoverCloseButton->setBorderRadius(5);
+    _popoverCloseButton->setFocusPolicy(Qt::NoFocus);
+    connect(_popoverCloseButton, &ElaIconButton::clicked, this, &SessionPanel::closeRequested);
+    popRow->addWidget(_popoverCloseButton, 0, Qt::AlignVCenter);
+    _popoverHeader->setVisible(false);
+    _rootLayout->addWidget(_popoverHeader, 0, Qt::AlignTop);
+
     // 使用固定高度的操作容器，避免折叠后仅剩顶部布局时被纵向拉伸，
     // 从而保证展开图标始终停留在面板顶部。
     auto* headerWidget = new QWidget(this);
@@ -348,7 +369,10 @@ SessionPanel::SessionPanel(QWidget* parent, const QString& historyPath)
     _searchEdit->setIsClearButtonEnable(true);
     _rootLayout->addWidget(_searchEdit);
 
-    _tree = new ElaTreeWidget(this);
+    _contentStack = new QStackedWidget(this);
+    _contentStack->setContentsMargins(0, 0, 0, 0);
+
+    _tree = new ElaTreeWidget(_contentStack);
     // Qt 扩展选择：Ctrl 切换单项，Shift 选择锚点与点击项之间的整个范围。
     _tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     _tree->installEventFilter(this);
@@ -371,12 +395,30 @@ SessionPanel::SessionPanel(QWidget* parent, const QString& historyPath)
     _tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     _tree->header()->setStretchLastSection(false);
     _tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    _rootLayout->addWidget(_tree, 1);
+    _contentStack->addWidget(_tree);
+
+    _emptyState = new NovaTerm::Ui::EmptyStateWidget(
+        ElaIconType::List, {}, {}, _contentStack);
+    connect(_emptyState->actionButton(), &QPushButton::clicked, this, [this]() {
+        if (_searchEdit && !_searchEdit->text().trimmed().isEmpty()) {
+            _searchEdit->clear();
+            _searchEdit->setFocus();
+        } else {
+            emit newSessionRequested();
+        }
+    });
+    _contentStack->addWidget(_emptyState);
+    _contentStack->setCurrentWidget(_tree);
+    _rootLayout->addWidget(_contentStack, 1);
 
     connect(_searchEdit, &QLineEdit::textChanged, this,
             [this]() { rebuildTree(); });
-    connect(eTheme, &ElaTheme::themeModeChanged, _tree,
-            [this]() { _tree->viewport()->update(); });
+    connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode) {
+        if (_newSessionButton)
+            NovaTerm::Ui::stylePrimaryButton(_newSessionButton);
+        if (_tree && _tree->viewport())
+            _tree->viewport()->update();
+    });
 
     connect(_collapseButton, &QPushButton::clicked, this,
             [this]() { setCollapsed(!_collapsed); });
@@ -473,6 +515,28 @@ void SessionPanel::setExpandedWidth(int width)
         emit panelWidthChangeRequested(_expandedWidth);
 }
 
+void SessionPanel::setPopoverMode(bool enabled)
+{
+    _popoverMode = enabled;
+    if (_popoverMode && _collapsed) {
+        _collapsed = false;
+        _autoCollapsed = false;
+    }
+    if (_popoverHeader)
+        _popoverHeader->setVisible(_popoverMode);
+    if (_collapseButton)
+        _collapseButton->setVisible(!_popoverMode);
+    updateCollapsedUi();
+}
+
+void SessionPanel::focusSearch()
+{
+    if (_searchEdit && _searchEdit->isVisible()) {
+        _searchEdit->setFocus();
+        _searchEdit->selectAll();
+    }
+}
+
 void SessionPanel::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
@@ -482,24 +546,31 @@ void SessionPanel::resizeEvent(QResizeEvent* event)
 
 void SessionPanel::updateCollapsedUi()
 {
+    const bool collapsed = !_popoverMode && _collapsed;
     // 折叠状态只保留一枚展开按钮，形成持续可见的窄侧栏；无需依赖顶栏菜单。
-    _newSessionButton->setVisible(!_collapsed);
-    _tree->setVisible(!_collapsed);
-    _searchEdit->setVisible(!_collapsed);
+    _newSessionButton->setVisible(!collapsed);
+    if (_contentStack)
+        _contentStack->setVisible(!collapsed);
+    _searchEdit->setVisible(!collapsed);
+    _collapseButton->setVisible(!_popoverMode);
     _collapseButton->setAwesome(
-        _collapsed ? ElaIconType::AngleRight : ElaIconType::AngleLeft);
+        collapsed ? ElaIconType::AngleRight : ElaIconType::AngleLeft);
     _collapseButton->setAccessibleName(
-        _collapsed ? tr("Expand quick connections")
-                   : tr("Collapse quick connections"));
+        collapsed ? tr("Expand quick connections")
+                  : tr("Collapse quick connections"));
     _collapseButton->setToolTip(
-        _collapsed ? tr("Expand quick connections")
-                   : tr("Collapse quick connections"));
+        collapsed ? tr("Expand quick connections")
+                  : tr("Collapse quick connections"));
 
-    if (_collapsed) {
+    if (collapsed) {
         // 28px 按钮配合左右各 6px 边距，将折叠侧栏收窄到 40px。
         _rootLayout->setContentsMargins(6, 6, 6, 6);
         setMinimumWidth(CollapsedWidth);
         setMaximumWidth(CollapsedWidth);
+    } else if (_popoverMode) {
+        _rootLayout->setContentsMargins(12, 10, 12, 12);
+        setMaximumWidth(QWIDGETSIZE_MAX);
+        setMinimumWidth(240);
     } else {
         _rootLayout->setContentsMargins(8, 12, 8, 12);
         setMaximumWidth(QWIDGETSIZE_MAX);
@@ -762,7 +833,9 @@ void SessionPanel::rebuildTree()
             continue;
 
         // 分组节点只负责展开/折叠，不代表具体会话，也不能触发右键操作。
-        auto* group = new QTreeWidgetItem(_tree, {transportGroupName(kind)});
+        auto* group = new QTreeWidgetItem(
+            _tree,
+            {QStringLiteral("%1 (%2)").arg(transportGroupName(kind)).arg(groupEntries.size())});
         group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
         QFont groupFont = group->font(0);
         groupFont.setBold(true);
@@ -803,10 +876,22 @@ void SessionPanel::rebuildTree()
     }
 
     if (_tree->topLevelItemCount() == 0) {
-        auto* emptyItem = new QTreeWidgetItem(
-            _tree, {query.isEmpty() ? tr("No saved sessions yet")
-                                    : tr("No matching sessions")});
-        emptyItem->setFlags(emptyItem->flags() & ~Qt::ItemIsSelectable);
+        if (_emptyState && _contentStack) {
+            if (query.isEmpty()) {
+                _emptyState->setIcon(ElaIconType::List);
+                _emptyState->setTitle(tr("No saved sessions yet"));
+                _emptyState->setDescription(tr("Create a new connection to save it here for quick reconnect."));
+                _emptyState->setActionText(tr("New session"));
+            } else {
+                _emptyState->setIcon(ElaIconType::MagnifyingGlass);
+                _emptyState->setTitle(tr("No matching sessions"));
+                _emptyState->setDescription(tr("Try a different name, host, or port."));
+                _emptyState->setActionText(tr("Clear search"));
+            }
+            _contentStack->setCurrentWidget(_emptyState);
+        }
+    } else if (_contentStack) {
+        _contentStack->setCurrentWidget(_tree);
     }
 }
 
@@ -952,6 +1037,12 @@ void SessionPanel::reconnectSession(const SessionId& id)
 
 void SessionPanel::retranslateUi()
 {
+    if (_popoverTitle)
+        _popoverTitle->setText(tr("Session history"));
+    if (_popoverCloseButton) {
+        _popoverCloseButton->setToolTip(tr("Close"));
+        _popoverCloseButton->setAccessibleName(tr("Close"));
+    }
     if (_newSessionButton) {
         _newSessionButton->setText(tr("+  New session"));
         _newSessionButton->setAccessibleName(tr("New session"));

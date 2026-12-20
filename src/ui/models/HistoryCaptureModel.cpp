@@ -83,4 +83,9 @@ void HistoryCaptureModel::configure(RetentionSettings settings) {
         const bool success = result.success; complete(std::move(result)); if (guard) emit guard->settingsApplied(success);
     })) { _busy = false; emit statusChanged(tr("Invalid limits or request queue is full")); }
 }
+void HistoryCaptureModel::retranslate() {
+    emit headerDataChanged(Qt::Horizontal, 0, columnCount() - 1);
+    if (!_rows.empty())
+        emit dataChanged(index(0, 0), index(int(_rows.size()) - 1, columnCount() - 1), {Qt::DisplayRole});
+}
 RetentionSettings HistoryCaptureModel::settings() const { return _service ? _service->settings() : RetentionSettings{}; }

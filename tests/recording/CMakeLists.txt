@@ -10,6 +10,8 @@ foreach(_suite Recorder Store Service)
 endforeach()
 target_link_libraries(novaterm_history_store_tests PRIVATE Qt6::Sql)
 qt_add_executable(novaterm_history_recording_ui_tests HistoryRecordingUiTests.cpp
+    ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
+    ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
     ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.h
     ${PROJECT_SOURCE_DIR}/src/ui/widgets/HistoryRecordingPanel.cpp

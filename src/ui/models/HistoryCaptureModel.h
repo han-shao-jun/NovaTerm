@@ -17,6 +17,7 @@ public:
     void remove(int row);
     void retain(int row, bool);
     void configure(NovaTerm::Recording::RetentionSettings);
+    void retranslate();
     NovaTerm::Recording::RetentionSettings settings() const;
     bool busy() const { return _busy; }
     bool settingsReady() const { return _service && _service->ready(); }

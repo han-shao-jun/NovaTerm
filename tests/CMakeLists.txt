@@ -160,6 +160,8 @@ add_subdirectory(resources)
         ${PROJECT_SOURCE_DIR}/src/ui/models/SettingsController.h
         ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
         ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
         ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
         ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
         ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
@@ -847,6 +849,66 @@ add_subdirectory(resources)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     )
     add_dependencies(check novaterm_ui_dialog_layout_tests)
+
+    # QML 重构 UI 迁移至 QWidget 版本的专项回归：UI 主题、一体化标题栏标签条、双栏设置页与浮层。
+    qt_add_executable(novaterm_qwidget_ui_refactor_tests
+        ${CMAKE_CURRENT_SOURCE_DIR}/ui/QWidgetUiRefactorTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/app/UiThemeApplier.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/app/UiThemeApplier.h
+        ${PROJECT_SOURCE_DIR}/src/ui/pages/SettingsPage.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/pages/SettingsPage.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/DraggableDockWidget.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/DraggableDockWidget.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/SessionPanel.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/SessionPanel.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/TerminalSchemeSettings.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/TerminalSchemeSettings.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/TitleBarTabStrip.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/TitleBarTabStrip.h
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.h
+    )
+    novaterm_add_scheme_resources(novaterm_qwidget_ui_refactor_tests)
+    novaterm_add_ui_theme_resources(novaterm_qwidget_ui_refactor_tests)
+    target_include_directories(novaterm_qwidget_ui_refactor_tests
+        PRIVATE ${PROJECT_SOURCE_DIR}/src
+    )
+    target_link_libraries(novaterm_qwidget_ui_refactor_tests
+        PRIVATE
+            ElaWidgetTools
+            Qt${QT_VERSION_MAJOR}::Core
+            Qt${QT_VERSION_MAJOR}::Gui
+            Qt${QT_VERSION_MAJOR}::SerialPort
+            Qt${QT_VERSION_MAJOR}::Test
+            Qt${QT_VERSION_MAJOR}::Widgets
+            ${NOVATERM_SECRET_SERVICE_LIBS}
+    )
+    set_target_properties(novaterm_qwidget_ui_refactor_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_qwidget_ui_refactor_tests
+             COMMAND novaterm_qwidget_ui_refactor_tests)
+    set_tests_properties(novaterm_qwidget_ui_refactor_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "ui"
+        TIMEOUT 30
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    )
+    add_dependencies(check novaterm_qwidget_ui_refactor_tests)
 
     # SFTP 面板会话路径回归；无真实 SSH 连接。
     qt_add_executable(novaterm_sftp_panel_tests

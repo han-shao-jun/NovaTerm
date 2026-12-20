@@ -21,11 +21,14 @@ class CredentialStore;
 class ElaIconButton;
 class ElaLineEdit;
 class ElaPushButton;
+class ElaText;
 class ElaTreeWidget;
 class QResizeEvent;
+class QStackedWidget;
 class QTreeWidgetItem;
 class QVBoxLayout;
 class SessionStore;
+namespace NovaTerm::Ui { class EmptyStateWidget; }
 
 /**
  * @brief 会话面板控件：历史会话树 + 重连/编辑。
@@ -69,12 +72,19 @@ public:
     void setExpandedWidth(int width);
     [[nodiscard]] int expandedWidth() const noexcept { return _expandedWidth; }
 
+    /** @brief 切换为标题栏触发的浮层模式（显示“历史会话”顶栏与关闭按钮，隐藏侧栏折叠按钮）。 */
+    void setPopoverMode(bool enabled);
+    [[nodiscard]] bool isPopoverMode() const noexcept { return _popoverMode; }
+    /** @brief 将输入焦点移至搜索框。 */
+    void focusSearch();
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
 
 signals:
     void newSessionRequested();
+    void closeRequested();
     void collapsedChanged(bool collapsed);
     void panelWidthChangeRequested(int width);
     void localReconnectRequested(TerminalView::LocalShellType type,
@@ -118,10 +128,16 @@ private:
     [[nodiscard]] QString runtimeKey(const RuntimeConfig& runtime) const;
 
     QVBoxLayout* _rootLayout{nullptr};
+    QWidget* _popoverHeader{nullptr};
+    ElaText* _popoverTitle{nullptr};
+    ElaIconButton* _popoverCloseButton{nullptr};
     ElaIconButton* _collapseButton{nullptr};
     ElaPushButton* _newSessionButton{nullptr};
     ElaLineEdit* _searchEdit{nullptr};
+    QStackedWidget* _contentStack{nullptr};
     ElaTreeWidget* _tree{nullptr};
+    NovaTerm::Ui::EmptyStateWidget* _emptyState{nullptr};
+    bool _popoverMode{false};
     bool _collapsed{false};
     bool _autoCollapsed{false};
     bool _compact{false};

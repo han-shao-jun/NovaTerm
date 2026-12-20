@@ -4,7 +4,7 @@
 <context>
     <name>AboutDialog</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/AboutDialog.qml" line="+94"/>
+        <location filename="../../src/ui/qml/dialogs/AboutDialog.qml" line="+73"/>
         <source>NovaTerm</source>
         <translation>NovaTerm</translation>
     </message>
@@ -83,116 +83,111 @@ Built with:
 <context>
     <name>AppShell</name>
     <message>
-        <location filename="../../src/ui/qml/AppShell.qml" line="491"/>
+        <location filename="../../src/ui/qml/AppShell.qml" line="+521"/>
         <location line="+2"/>
         <source>Session history</source>
         <translation>Session history</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/AppShell.qml" line="692"/>
+        <location line="+200"/>
         <source>Minimize</source>
         <translation>Minimize</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/AppShell.qml" line="710"/>
+        <location line="+18"/>
         <source>Restore</source>
         <translation>Restore</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/AppShell.qml" line="710"/>
+        <location line="+0"/>
         <source>Maximize</source>
         <translation>Maximize</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/AppShell.qml" line="+57"/>
+        <location line="-647"/>
         <source>NovaTerm</source>
         <translation>NovaTerm</translation>
     </message>
     <message>
-        <location line="+368"/>
-        <location line="+7"/>
-        <location line="+678"/>
+        <location line="+1083"/>
         <source>New Session</source>
         <translation>New Session</translation>
     </message>
     <message>
-        <location line="-665"/>
+        <location line="-630"/>
         <location line="+8"/>
-        <location line="+158"/>
+        <location line="+327"/>
         <location line="+1"/>
         <source>SFTP transfer</source>
         <translation>SFTP transfer</translation>
     </message>
     <message>
-        <location line="-146"/>
+        <location line="-304"/>
         <location line="+10"/>
-        <location line="+186"/>
+        <location line="+344"/>
         <location line="+1"/>
         <source>System resources</source>
         <translation>System resources</translation>
     </message>
     <message>
-        <location line="-174"/>
+        <location line="-281"/>
         <location line="+2"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="-46"/>
         <location line="+2"/>
         <source>AI MCP access</source>
         <translation>AI MCP access</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+20"/>
         <location line="+2"/>
         <source>History recording</source>
         <translation>History recording</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+42"/>
         <location line="+2"/>
         <source>About</source>
         <translation>About</translation>
     </message>
     <message>
-        <location line="+97"/>
+        <location line="+227"/>
         <location line="+1"/>
         <source>Serial file transfer</source>
         <translation>Serial file transfer</translation>
     </message>
     <message>
-        <location line="+311"/>
-        <location line="+10"/>
+        <location line="+452"/>
         <source>Disconnect</source>
         <translation>Disconnect</translation>
     </message>
     <message>
-        <location line="-10"/>
-        <location line="+10"/>
-        <location line="+113"/>
+        <location line="-223"/>
+        <location line="+226"/>
         <source>Reconnect</source>
         <translation>Reconnect</translation>
     </message>
     <message>
-        <location line="-99"/>
-        <location line="+7"/>
-        <location line="+290"/>
+        <location line="-600"/>
+        <location line="+603"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-167"/>
+        <location line="-198"/>
         <source>No active terminal sessions</source>
         <translation>No active terminal sessions</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <source>Local Shell</source>
         <translation>Local Shell</translation>
     </message>
     <message>
-        <location line="+134"/>
+        <location line="+155"/>
         <source>Local</source>
         <translation>Local</translation>
     </message>
@@ -212,12 +207,12 @@ Built with:
         <translation>Telnet</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+25"/>
         <source>Close Others</source>
         <translation>Close Others</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+26"/>
         <source>Open Link</source>
         <translation>Open Link</translation>
     </message>
@@ -275,22 +270,22 @@ Built with:
 <context>
     <name>ConnectionDialog</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/ConnectionDialog.qml" line="340"/>
+        <location filename="../../src/ui/qml/dialogs/ConnectionDialog.qml" line="+341"/>
         <source>Cancel (Esc)</source>
         <translation>Cancel (Esc)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/ConnectionDialog.qml" line="349"/>
+        <location line="+9"/>
         <source>Confirm (Enter)</source>
         <translation>Confirm (Enter)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/ConnectionDialog.qml" line="+52"/>
+        <location line="-263"/>
         <source>Enter the SSH password or key passphrase to reconnect.</source>
         <translation>Enter the SSH password or key passphrase to reconnect.</translation>
     </message>
     <message>
-        <location line="+88"/>
+        <location line="+67"/>
         <source>Reconnect</source>
         <translation>Reconnect</translation>
     </message>
@@ -331,12 +326,12 @@ Built with:
         <translation>Telnet</translation>
     </message>
     <message>
-        <location line="+128"/>
+        <location line="+142"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+9"/>
         <source>Confirm</source>
         <translation>Confirm</translation>
     </message>
@@ -344,22 +339,26 @@ Built with:
 <context>
     <name>DockDropOverlay</name>
     <message>
-        <location filename="../../src/ui/qml/panels/DockDropOverlay.qml" line="+100"/>
+        <location filename="../../src/ui/qml/panels/DockDropOverlay.qml" line="+102"/>
+        <location filename="../../src/ui/widgets/DraggableDockWidget.cpp" line="+200"/>
         <source>Left</source>
         <translation>Left</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+35"/>
+        <location filename="../../src/ui/widgets/DraggableDockWidget.cpp" line="+0"/>
         <source>Right</source>
         <translation>Right</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
+        <location filename="../../src/ui/widgets/DraggableDockWidget.cpp" line="+9"/>
         <source>Top</source>
         <translation>Top</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+33"/>
+        <location filename="../../src/ui/widgets/DraggableDockWidget.cpp" line="+0"/>
         <source>Bottom</source>
         <translation>Bottom</translation>
     </message>
@@ -367,7 +366,7 @@ Built with:
 <context>
     <name>DockPanelHeader</name>
     <message>
-        <location filename="../../src/ui/qml/panels/DockPanelHeader.qml" line="+149"/>
+        <location filename="../../src/ui/qml/panels/DockPanelHeader.qml" line="+150"/>
         <location line="+4"/>
         <source>Expand</source>
         <translation>Expand</translation>
@@ -388,13 +387,15 @@ Built with:
 <context>
     <name>DraggableDockWidget</name>
     <message>
-        <location filename="../../src/ui/widgets/DraggableDockWidget.cpp" line="+253"/>
+        <location filename="../../src/ui/widgets/DraggableDockWidget.cpp" line="+89"/>
+        <location line="+1"/>
+        <location line="+214"/>
         <location line="+1"/>
         <source>Close panel</source>
         <translation>Close panel</translation>
     </message>
     <message>
-        <location line="+218"/>
+        <location line="+14"/>
         <source>Expand panel</source>
         <translation>Expand panel</translation>
     </message>
@@ -440,6 +441,68 @@ Built with:
         <location line="+4"/>
         <source>六</source>
         <translation>Sat</translation>
+    </message>
+</context>
+<context>
+    <name>ElaColorDialog</name>
+    <message>
+        <location filename="../../third_party/ElaWidgetTools/ElaWidgetTools/ElaColorDialog.cpp" line="+30"/>
+        <location line="+15"/>
+        <source>编辑颜色</source>
+        <translation>Edit Color</translation>
+    </message>
+    <message>
+        <location line="+64"/>
+        <location filename="../../third_party/ElaWidgetTools/ElaWidgetTools/private/ElaColorDialogPrivate.cpp" line="+49"/>
+        <source>红色</source>
+        <translation>Red</translation>
+    </message>
+    <message>
+        <location line="+16"/>
+        <location filename="../../third_party/ElaWidgetTools/ElaWidgetTools/private/ElaColorDialogPrivate.cpp" line="+1"/>
+        <source>绿色</source>
+        <translation>Green</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <location filename="../../third_party/ElaWidgetTools/ElaWidgetTools/private/ElaColorDialogPrivate.cpp" line="+1"/>
+        <source>蓝色</source>
+        <translation>Blue</translation>
+    </message>
+    <message>
+        <location line="+46"/>
+        <source>基本颜色</source>
+        <translation>Basic colors</translation>
+    </message>
+    <message>
+        <location line="+34"/>
+        <source>自定义颜色</source>
+        <translation>Custom colors</translation>
+    </message>
+    <message>
+        <location line="+24"/>
+        <source>确定</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>取消</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <location filename="../../third_party/ElaWidgetTools/ElaWidgetTools/private/ElaColorDialogPrivate.cpp" line="+5"/>
+        <source>色调</source>
+        <translation>Hue</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>饱和度</source>
+        <translation>Saturation</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>值</source>
+        <translation>Value</translation>
     </message>
 </context>
 <context>
@@ -653,13 +716,13 @@ Built with:
 <context>
     <name>ExitConfirmDialog</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/ExitConfirmDialog.qml" line="+71"/>
-        <location line="+35"/>
+        <location filename="../../src/ui/qml/dialogs/ExitConfirmDialog.qml" line="+84"/>
+        <location line="+41"/>
         <source>Exit</source>
         <translation>Exit</translation>
     </message>
     <message>
-        <location line="-27"/>
+        <location line="-33"/>
         <source>Are you sure you want to exit NovaTerm?</source>
         <translation>Are you sure you want to exit NovaTerm?</translation>
     </message>
@@ -669,12 +732,12 @@ Built with:
         <translation>Do not ask again</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="+11"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="+6"/>
         <source>Minimize</source>
         <translation>Minimize</translation>
     </message>
@@ -772,7 +835,7 @@ Built with:
 <context>
     <name>HistoryRecordingDialog</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/HistoryRecordingDialog.qml" line="+87"/>
+        <location filename="../../src/ui/qml/dialogs/HistoryRecordingDialog.qml" line="+68"/>
         <source>History recording</source>
         <translation>History recording</translation>
     </message>
@@ -838,12 +901,12 @@ Built with:
         <translation>Kept</translation>
     </message>
     <message>
-        <location line="+84"/>
+        <location line="+86"/>
         <source>No recordings yet</source>
         <translation>No recordings yet</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="+31"/>
         <source>Retention limits</source>
         <translation>Retention limits</translation>
     </message>
@@ -873,12 +936,12 @@ Built with:
         <translation>AI access &amp; local log import</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+7"/>
         <source>Import local log file…</source>
         <translation>Import local log file…</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+4"/>
         <source>Clear imported files</source>
         <translation>Clear imported files</translation>
     </message>
@@ -888,6 +951,7 @@ Built with:
         <translation>Import a local log (up to 16 MiB)</translation>
     </message>
     <message>
+        <location line="-109"/>
         <source>Choose &quot;Start for current terminal&quot; to record its output for later search.</source>
         <translation>Choose &quot;Start for current terminal&quot; to record its output for later search.</translation>
     </message>
@@ -895,12 +959,13 @@ Built with:
 <context>
     <name>HistoryRecordingPanel</name>
     <message>
-        <location filename="../../src/ui/widgets/HistoryRecordingPanel.cpp" line="+44"/>
+        <location filename="../../src/ui/widgets/HistoryRecordingPanel.cpp" line="+45"/>
+        <location line="+273"/>
         <source>History recording</source>
         <translation>History recording</translation>
     </message>
     <message>
-        <location line="+34"/>
+        <location line="+10"/>
         <source>Start for current terminal</source>
         <translation>Start for current terminal</translation>
     </message>
@@ -911,47 +976,47 @@ Built with:
     </message>
     <message>
         <location line="+4"/>
-        <location line="+258"/>
+        <location line="+68"/>
         <source>Keep / release selected</source>
         <translation>Keep / release selected</translation>
     </message>
     <message>
-        <location line="-253"/>
+        <location line="-63"/>
         <source>Delete selected</source>
         <translation>Delete selected</translation>
     </message>
     <message>
-        <location line="+35"/>
+        <location line="+4"/>
         <source>Retention limits</source>
         <translation>Retention limits</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+2"/>
         <source> MiB total</source>
         <translation> MiB total</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source> MiB / capture</source>
         <translation> MiB / capture</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+4"/>
         <source> days</source>
         <translation> days</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="+4"/>
         <source>Apply retention limits</source>
         <translation>Apply retention limits</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+5"/>
         <source>Kept captures are excluded from automatic cleanup and still count toward the total limit. If space cannot be reclaimed, recording stops with an unknown tail.</source>
         <translation>Kept captures are excluded from automatic cleanup and still count toward the total limit. If space cannot be reclaimed, recording stops with an unknown tail.</translation>
     </message>
     <message>
-        <location line="+13"/>
+        <location line="+4"/>
         <source>AI access &amp; local log import</source>
         <translation>AI access &amp; local log import</translation>
     </message>
@@ -961,7 +1026,7 @@ Built with:
         <translation>Import a local log file to create an independent resource for this run. Recordings stay readable after their terminal closes.</translation>
     </message>
     <message>
-        <location line="+30"/>
+        <location line="-185"/>
         <source>Import a local log (up to 16 MiB)</source>
         <translation>Import a local log (up to 16 MiB)</translation>
     </message>
@@ -983,24 +1048,26 @@ Built with:
 %1</translation>
     </message>
     <message>
-        <location line="+44"/>
+        <location line="+49"/>
+        <location line="+13"/>
         <source>None</source>
         <translation>None</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-12"/>
+        <location line="+14"/>
         <source>Current terminal: %1</source>
         <translation>Current terminal: %1</translation>
     </message>
     <message>
-        <location line="-234"/>
-        <location line="+253"/>
+        <location line="+12"/>
+        <location line="+64"/>
         <source>Release selected</source>
         <translation>Release selected</translation>
     </message>
     <message>
-        <location line="-253"/>
-        <location line="+253"/>
+        <location line="-64"/>
+        <location line="+64"/>
         <source>Keep selected</source>
         <translation>Keep selected</translation>
     </message>
@@ -1010,17 +1077,17 @@ Built with:
         <translation>Enable MCP access to read existing recordings or import files.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/pages/TerminalPage.cpp" line="+424"/>
+        <location filename="../../src/ui/pages/TerminalPage.cpp" line="+600"/>
         <source>MCP access changed or the resource service is unavailable.</source>
         <translation>MCP access changed or the resource service is unavailable.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/HistoryRecordingPanel.cpp" line="-293"/>
+        <location filename="../../src/ui/widgets/HistoryRecordingPanel.cpp" line="-94"/>
         <source>Recording starts only when you choose Start. Enabling MCP access makes existing recordings readable and searchable by all AI connections. Remote output may contain passwords or other secrets; automatic masking is unavailable. File transfers are omitted and marked as gaps.</source>
         <translation>Recording starts only when you choose Start. Enabling MCP access makes existing recordings readable and searchable by all AI connections. Remote output may contain passwords or other secrets; automatic masking is unavailable. File transfers are omitted and marked as gaps.</translation>
     </message>
     <message>
-        <location line="+120"/>
+        <location line="+54"/>
         <source>Import local log file…</source>
         <translation>Import local log file…</translation>
     </message>
@@ -1030,12 +1097,12 @@ Built with:
         <translation>Clear imported files</translation>
     </message>
     <message>
-        <location line="+45"/>
+        <location line="-164"/>
         <source>Imported resources have been cleared.</source>
         <translation>Imported resources have been cleared.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/pages/TerminalPage.cpp" line="+4"/>
+        <location filename="../../src/ui/pages/TerminalPage.cpp" line="+9"/>
         <source>Imported file %1 (%2 bytes, SHA-256 %3). Available this run; offline analyzers are not yet available.</source>
         <translation>Imported file %1 (%2 bytes, SHA-256 %3). Available this run; offline analyzers are not yet available.</translation>
     </message>
@@ -1043,7 +1110,7 @@ Built with:
 <context>
     <name>HostKeyConfirmation</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/HostKeyConfirmation.qml" line="+118"/>
+        <location filename="../../src/ui/qml/dialogs/HostKeyConfirmation.qml" line="+141"/>
         <source>Host: %1:%2
 Key Type: %3
 Fingerprint: %4</source>
@@ -1052,12 +1119,12 @@ Key Type: %3
 Fingerprint: %4</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+25"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+8"/>
         <source>Confirm</source>
         <translation>Confirm</translation>
     </message>
@@ -1098,7 +1165,7 @@ Fingerprint: %4</translation>
 <context>
     <name>LocalShellForm</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/LocalShellForm.qml" line="+22"/>
+        <location filename="../../src/ui/qml/dialogs/LocalShellForm.qml" line="+27"/>
         <source>Could not save the session.</source>
         <translation>Could not save the session.</translation>
     </message>
@@ -1141,7 +1208,7 @@ Fingerprint: %4</translation>
 <context>
     <name>MainWindow</name>
     <message>
-        <location filename="../../src/ui/app/MainWindow.cpp" line="+534"/>
+        <location filename="../../src/ui/app/MainWindow.cpp" line="+742"/>
         <location line="+3"/>
         <source>Exit</source>
         <translation>Exit</translation>
@@ -1153,11 +1220,13 @@ Fingerprint: %4</translation>
     </message>
     <message>
         <location line="+1"/>
+        <location line="+20"/>
+        <location line="+202"/>
         <source>Minimize</source>
         <translation>Minimize</translation>
     </message>
     <message>
-        <location line="+4"/>
+        <location line="-218"/>
         <source>Are you sure you want to exit NovaTerm?</source>
         <translation>Are you sure you want to exit NovaTerm?</translation>
     </message>
@@ -1168,132 +1237,143 @@ Fingerprint: %4</translation>
     </message>
     <message>
         <location line="+5"/>
-        <location line="+74"/>
+        <location line="+95"/>
         <source>NovaTerm</source>
         <translation>NovaTerm</translation>
     </message>
     <message>
-        <location line="-72"/>
-        <location line="+2"/>
-        <location line="+122"/>
-        <location line="+2"/>
+        <location line="+716"/>
         <source>New session</source>
         <translation>New session</translation>
     </message>
     <message>
-        <location line="+574"/>
-        <source>Session</source>
-        <translation>Session</translation>
-    </message>
-    <message>
-        <location line="-694"/>
-        <location line="+600"/>
-        <location line="+247"/>
+        <location line="-804"/>
+        <location line="+708"/>
+        <location line="+240"/>
         <location line="+9"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="-855"/>
-        <location line="+601"/>
+        <location line="-959"/>
+        <location line="+705"/>
         <source>AI MCP access</source>
         <translation>AI MCP access</translation>
     </message>
     <message>
-        <location line="-599"/>
-        <location line="+604"/>
-        <location line="+282"/>
-        <location line="+20"/>
+        <location line="-854"/>
+        <location line="+154"/>
+        <location line="+207"/>
+        <source>Restore</source>
+        <translation>Restore</translation>
+    </message>
+    <message>
+        <location line="-361"/>
+        <location line="+154"/>
+        <location line="+207"/>
+        <source>Maximize</source>
+        <translation>Maximize</translation>
+    </message>
+    <message>
+        <location line="-215"/>
+        <location line="+700"/>
+        <source>Session history</source>
+        <translation>Session history</translation>
+    </message>
+    <message>
+        <location line="-694"/>
+        <location line="+710"/>
+        <location line="+284"/>
+        <location line="+16"/>
         <source>About</source>
         <translation>About</translation>
     </message>
     <message>
-        <location line="-905"/>
-        <location line="+621"/>
+        <location line="-1007"/>
+        <location line="+213"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="-212"/>
+        <location line="+725"/>
         <source>Local</source>
         <translation>Local</translation>
     </message>
     <message>
-        <location line="-620"/>
-        <location line="+622"/>
+        <location line="-724"/>
+        <location line="+726"/>
         <source>SSH</source>
         <translation>SSH</translation>
     </message>
     <message>
-        <location line="-621"/>
-        <location line="+623"/>
+        <location line="-725"/>
+        <location line="+727"/>
         <source>Serial</source>
         <translation>Serial</translation>
     </message>
     <message>
-        <location line="-622"/>
-        <location line="+624"/>
+        <location line="-726"/>
+        <location line="+728"/>
         <source>Telnet</source>
         <translation>Telnet</translation>
     </message>
     <message>
-        <location line="-623"/>
-        <location line="+136"/>
-        <source>Sessions</source>
-        <translation>Sessions</translation>
-    </message>
-    <message>
-        <location line="-107"/>
+        <location line="-677"/>
         <location line="+1"/>
         <source>Serial file transfer</source>
         <translation>Serial file transfer</translation>
     </message>
     <message>
         <location line="+3"/>
-        <location line="+149"/>
+        <location line="+259"/>
         <source>SFTP transfer</source>
         <translation>SFTP transfer</translation>
     </message>
     <message>
-        <location line="-141"/>
-        <location line="+176"/>
+        <location line="-250"/>
+        <location line="+287"/>
         <source>System resources</source>
         <translation>System resources</translation>
     </message>
     <message>
-        <location line="-209"/>
-        <location line="+1"/>
-        <source>Close panel</source>
-        <translation>Close panel</translation>
-    </message>
-    <message>
-        <location line="+4"/>
-        <location line="+574"/>
+        <location line="-363"/>
+        <location line="+704"/>
         <source>SFTP panel</source>
         <translation>SFTP panel</translation>
     </message>
     <message>
-        <location line="-572"/>
-        <location line="+574"/>
+        <location line="-703"/>
+        <location line="+704"/>
         <source>System resources panel</source>
         <translation>System resources panel</translation>
     </message>
     <message>
-        <location line="-329"/>
-        <location line="+46"/>
-        <location line="+474"/>
+        <location line="-296"/>
+        <location line="+43"/>
+        <location line="+440"/>
         <source>Terminal</source>
         <translation>Terminal</translation>
     </message>
     <message>
-        <location line="-503"/>
+        <location line="-463"/>
         <source>Reconnect session</source>
         <translation>Reconnect session</translation>
     </message>
     <message>
-        <location line="+605"/>
-        <location line="+20"/>
+        <location line="+379"/>
+        <source>Edit session</source>
+        <translation>Edit session</translation>
+    </message>
+    <message>
+        <location line="+192"/>
+        <location line="+16"/>
         <source>OK</source>
         <translation>OK</translation>
     </message>
     <message>
-        <location line="-908"/>
-        <location line="+602"/>
+        <location line="-1013"/>
+        <location line="+707"/>
         <source>History recording</source>
         <translation>History recording</translation>
     </message>
@@ -1301,7 +1381,7 @@ Fingerprint: %4</translation>
 <context>
     <name>McpSettingsDialog</name>
     <message>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+727"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+773"/>
         <source>可以保存提权授权，但目标身份尚未验证，不能绑定凭据或实际提权。</source>
         <translation>You can save elevation permission, but the target identity is unverified. Credentials cannot be bound and elevation cannot run.</translation>
     </message>
@@ -1371,63 +1451,74 @@ Fingerprint: %4</translation>
         <translation>Unverified</translation>
     </message>
     <message>
-        <location line="-511"/>
+        <location line="-556"/>
+        <location line="+187"/>
         <source>接管选中会话</source>
         <translation>Take over selected session</translation>
     </message>
     <message>
-        <location line="-40"/>
+        <location line="-227"/>
+        <location line="+204"/>
         <source>允许局域网访问</source>
         <translation>Allow LAN access</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-198"/>
+        <location line="+1"/>
+        <location line="+199"/>
         <location line="+1"/>
         <source>监听地址</source>
         <translation>Listening address</translation>
     </message>
     <message>
-        <location line="+32"/>
+        <location line="-168"/>
+        <location line="+186"/>
         <source>会话授权</source>
         <translation>Session permissions</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-177"/>
+        <location line="+184"/>
         <source>允许执行命令</source>
         <translation>Allow commands</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-184"/>
+        <location line="+184"/>
         <source>允许托管提权</source>
         <translation>Allow managed elevation</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-184"/>
+        <location line="+184"/>
         <source>提权凭据</source>
         <translation>Elevation credentials</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-184"/>
+        <location line="+184"/>
         <source>当前操作</source>
         <translation>Current operation</translation>
     </message>
     <message>
-        <location line="+0"/>
+        <location line="-184"/>
+        <location line="+184"/>
         <source>允许文件传输</source>
         <translation>Allow file transfer</translation>
     </message>
     <message>
-        <location line="+3"/>
+        <location line="-181"/>
+        <location line="+184"/>
         <source>独立允许 SFTP 上传/下载与串口文件发送；不要求共享终端读取。新建或重连后的连接默认允许，可在此取消授权。</source>
         <translation>Independently allow SFTP upload/download and serial file sending; does not require shared terminal read. New or reconnected connections are allowed by default and can be revoked here.</translation>
     </message>
     <message>
-        <location line="+40"/>
+        <location line="-144"/>
         <source>未找到可用的局域网地址。</source>
         <translation>No available LAN address found.</translation>
     </message>
     <message>
-        <location line="+125"/>
+        <location line="+170"/>
         <source>提权凭据 — %1</source>
         <translation>Elevation credentials — %1</translation>
     </message>
@@ -1577,48 +1668,55 @@ Fingerprint: %4</translation>
         <translation>User takeover</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/McpSettingsDialog.qml" line="+108"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-620"/>
+        <location filename="../../src/ui/qml/dialogs/McpSettingsDialog.qml" line="+111"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-665"/>
+        <location line="+224"/>
         <source>AI MCP access</source>
         <translation>AI MCP access</translation>
     </message>
     <message>
-        <location line="+64"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+16"/>
+        <location line="+65"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-208"/>
+        <location line="+209"/>
         <source>Enable local MCP access</source>
         <translation>Enable local MCP access</translation>
     </message>
     <message>
         <location line="+70"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+25"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-184"/>
+        <location line="+191"/>
         <source>Copy MCP configuration</source>
         <translation>Copy MCP configuration</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+2"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-189"/>
+        <location line="+193"/>
         <source>Copy for CC Switch</source>
         <translation>Copy for CC Switch</translation>
     </message>
     <message>
         <location line="+63"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+26"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-167"/>
+        <location line="+184"/>
         <source>Session</source>
         <translation>Session</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+0"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-184"/>
+        <location line="+184"/>
         <source>State</source>
         <translation>State</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+0"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-184"/>
+        <location line="+184"/>
         <source>Read output</source>
         <translation>Read output</translation>
     </message>
     <message>
-        <location line="+65"/>
+        <location line="-119"/>
         <source>Configuration copied. It contains an access token; keep it private.</source>
         <translation>Configuration copied. It contains an access token; keep it private.</translation>
     </message>
@@ -1628,7 +1726,7 @@ Fingerprint: %4</translation>
         <translation>CC Switch configuration copied. It contains an access token; keep it private.</translation>
     </message>
     <message>
-        <location line="+259"/>
+        <location line="+304"/>
         <source>Cannot update MCP access settings: another NovaTerm instance is holding the shared access file. Close that instance and try again.</source>
         <translation>Cannot update MCP access settings: another NovaTerm instance is holding the shared access file. Close that instance and try again.</translation>
     </message>
@@ -1659,22 +1757,24 @@ Fingerprint: %4</translation>
     </message>
     <message>
         <location filename="../../src/ui/qml/dialogs/McpSettingsDialog.qml" line="-56"/>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-456"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-501"/>
+        <location line="+195"/>
         <source>Reset access token</source>
         <translation>Reset access token</translation>
     </message>
     <message>
-        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="+25"/>
+        <location filename="../../src/ui/widgets/McpSettingsDialog.cpp" line="-170"/>
+        <location line="+184"/>
         <source>允许清空终端</source>
         <translation>Allow clearing the terminal</translation>
     </message>
     <message>
-        <location line="+57"/>
+        <location line="-127"/>
         <source>Access token reset. Copy the updated configuration for all AI connections.</source>
         <translation>Access token reset. Copy the updated configuration for all AI connections.</translation>
     </message>
     <message>
-        <location line="+288"/>
+        <location line="+333"/>
         <source>Operation failed. Check access settings, storage permissions, and active commands.</source>
         <translation>Operation failed. Check access settings, storage permissions, and active commands.</translation>
     </message>
@@ -1689,27 +1789,30 @@ Fingerprint: %4</translation>
         <translation>Requires read permission and a connected session. Allows clearing the local screen or scrollback, affecting the local display. Sends no bytes to the device, stops no remote program, and deletes no independent recording. Enabled by default for new or reconnected sessions; uncheck here to revoke.</translation>
     </message>
     <message>
-        <location line="-484"/>
+        <location line="-529"/>
+        <location line="+184"/>
         <source>宽松权限</source>
         <translation>Relaxed permissions</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="-178"/>
+        <location line="+184"/>
         <source>普通命令已授权，AI 无需逐条询问；客户端强制审批仍由客户端控制。</source>
         <translation>Ordinary commands are preauthorized; the AI need not ask each time. Mandatory client approvals remain under client control.</translation>
     </message>
     <message>
-        <location line="-28"/>
+        <location line="-212"/>
+        <location line="+196"/>
         <source>清除上传确认记忆</source>
         <translation>Clear upload confirmation memory</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="-143"/>
         <source>已清除上传确认记忆，下次上传时会在 AI 对话中确认一次。</source>
         <translation>Upload confirmation memory cleared. The AI will ask once before the next upload.</translation>
     </message>
     <message>
-        <location line="+510"/>
+        <location line="+555"/>
         <source>Created</source>
         <translation>Created</translation>
     </message>
@@ -1799,15 +1902,15 @@ Fingerprint: %4</translation>
         <translation>Cannot read the access token: the system credential store is unavailable or the token is invalid. Reset the access token and try again.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/McpSettingsDialog.qml" line="-135"/>
+        <location filename="../../src/ui/qml/dialogs/McpSettingsDialog.qml" line="-136"/>
         <location line="+4"/>
-        <location line="+401"/>
+        <location line="+403"/>
         <location line="+4"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="-346"/>
+        <location line="-347"/>
         <source>Allow LAN access</source>
         <translation>Allow LAN access</translation>
     </message>
@@ -1867,12 +1970,12 @@ Fingerprint: %4</translation>
         <translation>Operation</translation>
     </message>
     <message>
-        <location line="+169"/>
+        <location line="+171"/>
         <source>No active terminal sessions</source>
         <translation>No active terminal sessions</translation>
     </message>
     <message>
-        <location line="+28"/>
+        <location line="+27"/>
         <source>Elevation credentials — %1</source>
         <translation>Elevation credentials — %1</translation>
     </message>
@@ -1905,6 +2008,7 @@ Fingerprint: %4</translation>
         <translation>su root password</translation>
     </message>
     <message>
+        <location line="-81"/>
         <source>Open a terminal session to grant AI MCP access to it.</source>
         <translation>Open a terminal session to grant AI MCP access to it.</translation>
     </message>
@@ -1912,18 +2016,22 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::AppController</name>
     <message>
+        <location filename="../../src/ui/controllers/AppController.cpp" line="+493"/>
         <source>Delete color scheme</source>
         <translation>Delete color scheme</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Delete the color scheme &quot;%1&quot;? This cannot be undone.</source>
         <translation>Delete the color scheme &quot;%1&quot;? This cannot be undone.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Delete</source>
         <translation>Delete</translation>
     </message>
     <message>
+        <location line="+0"/>
         <source>Cancel</source>
         <translation>Cancel</translation>
     </message>
@@ -1931,11 +2039,12 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::HistoryRecordingController</name>
     <message>
+        <location filename="../../src/ui/controllers/HistoryRecordingController.cpp" line="+286"/>
         <source>MCP access changed. Select the file again.</source>
         <translation>MCP access changed. Select the file again.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/controllers/HistoryRecordingController.cpp" line="+132"/>
+        <location line="-150"/>
         <source>Current terminal: none</source>
         <translation>Current terminal: none</translation>
     </message>
@@ -1950,7 +2059,7 @@ Fingerprint: %4</translation>
         <translation>Terminal</translation>
     </message>
     <message>
-        <location line="+102"/>
+        <location line="+111"/>
         <source>Delete recording</source>
         <translation>Delete recording</translation>
     </message>
@@ -1972,12 +2081,12 @@ Fingerprint: %4</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+50"/>
         <source>Imported local log: %1</source>
         <translation>Imported local log: %1</translation>
     </message>
     <message>
-        <location line="+20"/>
+        <location line="+14"/>
         <source>Imported resources have been cleared.</source>
         <translation>Imported resources have been cleared.</translation>
     </message>
@@ -2036,7 +2145,7 @@ Fingerprint: %4</translation>
         <translation>Upload confirmation memory cleared.</translation>
     </message>
     <message>
-        <location line="+89"/>
+        <location line="+93"/>
         <source>Elevation credential updated. Managed elevation grant has been revoked.</source>
         <translation>Elevation credential updated. Managed elevation grant has been revoked.</translation>
     </message>
@@ -2054,7 +2163,7 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::McpSessionsListModel</name>
     <message>
-        <location line="-329"/>
+        <location line="-333"/>
         <source>Not set</source>
         <translation>Not set</translation>
     </message>
@@ -2129,7 +2238,7 @@ Fingerprint: %4</translation>
         <translation>%1 files selected</translation>
     </message>
     <message>
-        <location line="+133"/>
+        <location line="+135"/>
         <source>No active serial session.</source>
         <translation>No active serial session.</translation>
     </message>
@@ -2162,7 +2271,7 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::SessionHistoryModel</name>
     <message>
-        <location filename="../../src/ui/models/SessionHistoryModel.cpp" line="+259"/>
+        <location filename="../../src/ui/models/SessionHistoryModel.cpp" line="+261"/>
         <source>Local terminals</source>
         <translation>Local terminals</translation>
     </message>
@@ -2190,31 +2299,31 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::SftpPanelController</name>
     <message>
-        <location filename="../../src/ui/controllers/SftpPanelController.cpp" line="+215"/>
+        <location filename="../../src/ui/controllers/SftpPanelController.cpp" line="+244"/>
         <source>Select an SSH session to browse files.</source>
         <translation>Select an SSH session to browse files.</translation>
     </message>
     <message>
         <location line="+4"/>
-        <location line="+134"/>
+        <location line="+138"/>
         <source>SSH session disconnected.</source>
         <translation>SSH session disconnected.</translation>
     </message>
     <message>
-        <location line="-132"/>
+        <location line="-136"/>
         <location line="+12"/>
-        <location line="+242"/>
+        <location line="+259"/>
         <source>Connecting SFTP…</source>
         <translation>Connecting SFTP…</translation>
     </message>
     <message>
-        <location line="-253"/>
-        <location line="+185"/>
+        <location line="-270"/>
+        <location line="+191"/>
         <source>%1 items</source>
         <translation>%1 items</translation>
     </message>
     <message>
-        <location line="-178"/>
+        <location line="-184"/>
         <source>SFTP is available for connected SSH sessions.</source>
         <translation>SFTP is available for connected SSH sessions.</translation>
     </message>
@@ -2234,23 +2343,23 @@ Fingerprint: %4</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+104"/>
-        <location line="+169"/>
+        <location line="+108"/>
+        <location line="+182"/>
         <source>Loading %1…</source>
         <translation>Loading %1…</translation>
     </message>
     <message>
-        <location line="-105"/>
+        <location line="-110"/>
         <source>%1 completed: %2</source>
         <translation>%1 completed: %2</translation>
     </message>
     <message>
-        <location line="+138"/>
+        <location line="+143"/>
         <source>Another SFTP operation is in progress.</source>
         <translation>Another SFTP operation is in progress.</translation>
     </message>
     <message>
-        <location line="+39"/>
+        <location line="+33"/>
         <source>No local files or folders were available to upload.</source>
         <translation>No local files or folders were available to upload.</translation>
     </message>
@@ -2270,7 +2379,7 @@ Fingerprint: %4</translation>
         <translation>Skipped %1 item(s) that cannot be uploaded.</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+11"/>
         <source>Replace remote files</source>
         <translation>Replace remote files</translation>
     </message>
@@ -2285,7 +2394,7 @@ Fingerprint: %4</translation>
         <translation>Replace</translation>
     </message>
     <message>
-        <location line="+43"/>
+        <location line="+53"/>
         <source>Downloading %1…</source>
         <translation>Downloading %1…</translation>
     </message>
@@ -2337,18 +2446,18 @@ Overwrite it?</translation>
 <context>
     <name>NovaTerm::Ui::SystemMonitorController</name>
     <message>
-        <location filename="../../src/ui/controllers/SystemMonitorController.cpp" line="+217"/>
+        <location filename="../../src/ui/controllers/SystemMonitorController.cpp" line="+229"/>
         <source>Select an SSH session to monitor system resources.</source>
         <translation>Select an SSH session to monitor system resources.</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+211"/>
+        <location line="+213"/>
         <source>SSH session disconnected.</source>
         <translation>SSH session disconnected.</translation>
     </message>
     <message>
-        <location line="-208"/>
+        <location line="-210"/>
         <source>Live Linux metrics</source>
         <translation>Live Linux metrics</translation>
     </message>
@@ -2358,7 +2467,7 @@ Overwrite it?</translation>
         <translation>Collecting metrics…</translation>
     </message>
     <message>
-        <location line="+280"/>
+        <location line="+298"/>
         <source>Remote Linux metrics unavailable.</source>
         <translation>Remote Linux metrics unavailable.</translation>
     </message>
@@ -2366,15 +2475,18 @@ Overwrite it?</translation>
 <context>
     <name>NovaTerm::Ui::WorkspaceController</name>
     <message>
+        <location filename="../../src/ui/controllers/WorkspaceController.cpp" line="+668"/>
+        <location line="+242"/>
         <source>The saved session changed. Open it again.</source>
         <translation>The saved session changed. Open it again.</translation>
     </message>
     <message>
+        <location line="-495"/>
         <source>Could not save the SSH session or credential.</source>
         <translation>Could not save the SSH session or credential.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/controllers/WorkspaceController.cpp" line="+26"/>
+        <location line="-366"/>
         <source>Provide a valid MCP prompt regular expression, or leave it empty to disable commands.</source>
         <translation>Provide a valid MCP prompt regular expression, or leave it empty to disable commands.</translation>
     </message>
@@ -2384,30 +2496,32 @@ Overwrite it?</translation>
         <translation>Select a serial port and provide a valid baud rate.</translation>
     </message>
     <message>
-        <location line="+300"/>
-        <location line="+152"/>
+        <location line="+349"/>
+        <location line="+158"/>
         <source>Provide a host, user name and the credentials for the selected authentication method.</source>
         <translation>Provide a host, user name and the credentials for the selected authentication method.</translation>
     </message>
     <message>
-        <location line="-109"/>
-        <location line="+140"/>
+        <location line="-111"/>
+        <location line="+142"/>
+        <location line="+70"/>
         <source>Provide a host address and a valid port.</source>
         <translation>Provide a host address and a valid port.</translation>
     </message>
     <message>
-        <location line="+51"/>
-        <location line="+61"/>
+        <location line="-246"/>
+        <location line="+227"/>
+        <location line="+72"/>
         <source>Open Session</source>
         <translation>Open Session</translation>
     </message>
     <message>
-        <location line="-61"/>
+        <location line="-72"/>
         <source>The saved session no longer exists.</source>
         <translation>The saved session no longer exists.</translation>
     </message>
     <message>
-        <location line="+53"/>
+        <location line="+64"/>
         <source>This session type cannot be opened here.</source>
         <translation>This session type cannot be opened here.</translation>
     </message>
@@ -2417,18 +2531,18 @@ Overwrite it?</translation>
         <translation>The saved session could not be opened.</translation>
     </message>
     <message>
-        <location line="+23"/>
-        <location line="+11"/>
+        <location line="+41"/>
+        <location line="+21"/>
         <source>Delete session</source>
         <translation>Delete session</translation>
     </message>
     <message>
-        <location line="-10"/>
+        <location line="-25"/>
         <source>Delete the saved session &apos;%1&apos;?</source>
         <translation>Delete the saved session &apos;%1&apos;?</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+6"/>
         <source>Delete</source>
         <translation>Delete</translation>
     </message>
@@ -2438,24 +2552,24 @@ Overwrite it?</translation>
         <translation>Cancel</translation>
     </message>
     <message>
-        <location line="+10"/>
+        <location line="+21"/>
         <source>Could not delete the saved session.</source>
         <translation>Could not delete the saved session.</translation>
     </message>
     <message>
-        <location filename="../../src/ui/controllers/WorkspaceController.cpp" line="681"/>
+        <location line="-26"/>
         <source>Delete these %1 saved sessions?
 %2</source>
         <translation>Delete these %1 saved sessions?
 %2</translation>
     </message>
     <message>
-        <location filename="../../src/ui/controllers/WorkspaceController.cpp" line="706"/>
+        <location line="+27"/>
         <source>Could not delete %1 saved sessions.</source>
         <translation>Could not delete %1 saved sessions.</translation>
     </message>
     <message>
-        <location line="+151"/>
+        <location line="+192"/>
         <source>Relaxed permissions</source>
         <translation>Relaxed permissions</translation>
     </message>
@@ -3043,7 +3157,7 @@ Overwrite it?</translation>
 <context>
     <name>SerialForm</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/SerialForm.qml" line="+36"/>
+        <location filename="../../src/ui/qml/dialogs/SerialForm.qml" line="+51"/>
         <source>Please enter or select a serial port.</source>
         <translation>Please enter or select a serial port.</translation>
     </message>
@@ -3088,7 +3202,7 @@ Overwrite it?</translation>
         <translation>Baud Rate</translation>
     </message>
     <message>
-        <location line="+16"/>
+        <location line="+17"/>
         <source>Parity</source>
         <translation>Parity</translation>
     </message>
@@ -3212,7 +3326,7 @@ Overwrite it?</translation>
 <context>
     <name>SerialTransferPane</name>
     <message>
-        <location filename="../../src/ui/qml/panels/SerialTransferPane.qml" line="+39"/>
+        <location filename="../../src/ui/qml/panels/SerialTransferPane.qml" line="+40"/>
         <location line="+1"/>
         <source>Serial file transfer</source>
         <translation>Serial file transfer</translation>
@@ -3369,7 +3483,7 @@ Overwrite it?</translation>
 <context>
     <name>SessionPage</name>
     <message>
-        <location filename="../../src/ui/pages/SessionPage.cpp" line="+853"/>
+        <location filename="../../src/ui/pages/SessionPage.cpp" line="+867"/>
         <source>MCP command prompt (regex)</source>
         <translation>MCP command prompt (regex)</translation>
     </message>
@@ -3384,7 +3498,7 @@ Overwrite it?</translation>
         <translation>Device echoes command input</translation>
     </message>
     <message>
-        <location line="-616"/>
+        <location line="-630"/>
         <source>Provide a valid MCP prompt regular expression, or leave it empty to disable commands.</source>
         <translation>Provide a valid MCP prompt regular expression, or leave it empty to disable commands.</translation>
     </message>
@@ -3452,34 +3566,34 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+8"/>
-        <location line="+105"/>
-        <location line="+161"/>
+        <location line="+117"/>
+        <location line="+163"/>
         <location line="+112"/>
         <source>Label</source>
         <translation>Label</translation>
     </message>
     <message>
-        <location line="-376"/>
-        <location line="+105"/>
-        <location line="+161"/>
+        <location line="-390"/>
+        <location line="+117"/>
+        <location line="+163"/>
         <location line="+112"/>
         <source>Optional session name</source>
         <translation>Optional session name</translation>
     </message>
     <message>
-        <location line="-404"/>
+        <location line="-418"/>
         <source>Startup Directory</source>
         <translation>Startup Directory</translation>
     </message>
     <message>
         <location line="+53"/>
-        <location line="+159"/>
+        <location line="+173"/>
         <location line="+155"/>
         <source>Port</source>
         <translation>Port</translation>
     </message>
     <message>
-        <location line="-305"/>
+        <location line="-313"/>
         <source>User Name</source>
         <translation>User Name</translation>
     </message>
@@ -3489,21 +3603,21 @@ Overwrite it?</translation>
         <translation>User name</translation>
     </message>
     <message>
-        <location line="-5"/>
-        <location line="+9"/>
+        <location line="-11"/>
+        <location line="+3"/>
         <source>Authentication</source>
         <translation>Authentication</translation>
     </message>
     <message>
         <location line="+2"/>
-        <location line="+4"/>
+        <location line="+10"/>
         <location line="+2"/>
         <source>Password</source>
         <translation>Password</translation>
     </message>
     <message>
-        <location line="-5"/>
-        <location line="+21"/>
+        <location line="-11"/>
+        <location line="+27"/>
         <source>Private Key</source>
         <translation>Private Key</translation>
     </message>
@@ -3539,27 +3653,27 @@ Overwrite it?</translation>
         <translation>Hide password</translation>
     </message>
     <message>
-        <location line="+33"/>
-        <location line="+261"/>
+        <location line="+45"/>
+        <location line="+263"/>
         <source>Terminal Type</source>
         <translation>Terminal Type</translation>
     </message>
     <message>
-        <location line="-256"/>
-        <location line="+273"/>
+        <location line="-258"/>
+        <location line="+275"/>
         <source>Keep Alive</source>
         <translation>Keep Alive</translation>
     </message>
     <message>
-        <location line="-268"/>
-        <location line="+159"/>
+        <location line="-270"/>
+        <location line="+161"/>
         <location line="+114"/>
         <source> s</source>
         <translation> s</translation>
     </message>
     <message>
-        <location line="-272"/>
-        <location line="+159"/>
+        <location line="-274"/>
+        <location line="+161"/>
         <location line="+114"/>
         <source>Disabled</source>
         <translation>Disabled</translation>
@@ -3627,30 +3741,40 @@ Overwrite it?</translation>
         <translation>Baud Rate</translation>
     </message>
     <message>
-        <location line="-181"/>
-        <location line="+314"/>
+        <location line="-195"/>
+        <location line="+328"/>
         <source>Connection</source>
         <translation>Connection</translation>
     </message>
     <message>
-        <location line="-311"/>
-        <location line="+314"/>
+        <location line="-325"/>
+        <location line="+328"/>
         <source>Host</source>
         <translation>Host</translation>
     </message>
     <message>
-        <location line="-312"/>
-        <location line="+314"/>
+        <location line="-326"/>
+        <location line="+328"/>
         <source>Hostname or IP address, e.g. 192.168.0.1</source>
         <translation>Hostname or IP address, e.g. 192.168.0.1</translation>
     </message>
     <message>
-        <location line="-250"/>
+        <location line="-263"/>
+        <source>Hide passphrase</source>
+        <translation>Hide passphrase</translation>
+    </message>
+    <message>
+        <location line="+0"/>
+        <source>Show passphrase</source>
+        <translation>Show passphrase</translation>
+    </message>
+    <message>
+        <location line="+11"/>
         <source>Terminal &amp; Session</source>
         <translation>Terminal &amp; Session</translation>
     </message>
     <message>
-        <location line="+49"/>
+        <location line="+51"/>
         <source>SSH</source>
         <translation>SSH</translation>
     </message>
@@ -3760,7 +3884,7 @@ Overwrite it?</translation>
         <translation>Binary mode</translation>
     </message>
     <message>
-        <location line="-404"/>
+        <location line="-418"/>
         <source>WSL is unavailable on this Windows system.</source>
         <translation>WSL is unavailable on this Windows system.</translation>
     </message>
@@ -3773,7 +3897,7 @@ Overwrite it?</translation>
 <context>
     <name>SessionPanel</name>
     <message>
-        <location filename="../../src/ui/widgets/SessionPanel.cpp" line="+207"/>
+        <location filename="../../src/ui/widgets/SessionPanel.cpp" line="+210"/>
         <source>Custom</source>
         <translation>Custom</translation>
     </message>
@@ -3803,7 +3927,7 @@ Overwrite it?</translation>
         <translation>Other sessions</translation>
     </message>
     <message>
-        <location line="+467"/>
+        <location line="+535"/>
         <source>宽松权限</source>
         <translation>Relaxed permissions</translation>
     </message>
@@ -3813,12 +3937,27 @@ Overwrite it?</translation>
         <translation>Could not save relaxed permissions for the saved session. The previous setting may still be used after restart.</translation>
     </message>
     <message>
-        <location line="+116"/>
+        <location line="+120"/>
+        <source>Create a new connection to save it here for quick reconnect.</source>
+        <translation>Create a new connection to save it here for quick reconnect.</translation>
+    </message>
+    <message>
+        <location line="+4"/>
         <source>No matching sessions</source>
         <translation>No matching sessions</translation>
     </message>
     <message>
-        <location line="+69"/>
+        <location line="+1"/>
+        <source>Try a different name, host, or port.</source>
+        <translation>Try a different name, host, or port.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Clear search</source>
+        <translation>Clear search</translation>
+    </message>
+    <message>
+        <location line="+73"/>
         <source>Delete these %1 saved sessions?
 %2</source>
         <translation>Delete these %1 saved sessions?
@@ -3831,11 +3970,23 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+17"/>
+        <source>Session history</source>
+        <translation>Session history</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <location line="+1"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>+  New session</source>
         <translation>+  New session</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-163"/>
+        <location line="+164"/>
         <source>New session</source>
         <translation>New session</translation>
     </message>
@@ -3850,7 +4001,7 @@ Overwrite it?</translation>
         <translation>Search sessions</translation>
     </message>
     <message>
-        <location line="-468"/>
+        <location line="-492"/>
         <location line="+3"/>
         <source>Expand quick connections</source>
         <translation>Expand quick connections</translation>
@@ -3862,17 +4013,17 @@ Overwrite it?</translation>
         <translation>Collapse quick connections</translation>
     </message>
     <message>
-        <location line="+305"/>
+        <location line="+311"/>
         <source>Double-click to reconnect</source>
         <translation>Double-click to reconnect</translation>
     </message>
     <message>
-        <location line="+6"/>
+        <location line="+8"/>
         <source>No saved sessions yet</source>
         <translation>No saved sessions yet</translation>
     </message>
     <message>
-        <location line="+25"/>
+        <location line="+35"/>
         <source>Edit</source>
         <translation>Edit</translation>
     </message>
@@ -3900,32 +4051,32 @@ Overwrite it?</translation>
 <context>
     <name>SessionSidebar</name>
     <message>
-        <location filename="../../src/ui/qml/workspace/SessionSidebar.qml" line="62"/>
+        <location filename="../../src/ui/qml/workspace/SessionSidebar.qml" line="+260"/>
         <source>Session history</source>
         <translation>Session history</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/SessionSidebar.qml" line="81"/>
+        <location line="+19"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/SessionSidebar.qml" line="+50"/>
+        <location line="+12"/>
         <source>New Session</source>
         <translation>New Session</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+11"/>
         <source>Search sessions…</source>
         <translation>Search sessions…</translation>
     </message>
     <message>
-        <location line="+153"/>
+        <location line="+314"/>
         <source>No matching sessions</source>
         <translation>No matching sessions</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+0"/>
         <source>No saved sessions yet</source>
         <translation>No saved sessions yet</translation>
     </message>
@@ -3945,10 +4096,12 @@ Overwrite it?</translation>
         <translation>Delete (Del)</translation>
     </message>
     <message>
+        <location line="-17"/>
         <source>Connected sessions are saved here for quick reconnect.</source>
         <translation>Connected sessions are saved here for quick reconnect.</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Clear search</source>
         <translation>Clear search</translation>
     </message>
@@ -3956,59 +4109,39 @@ Overwrite it?</translation>
 <context>
     <name>SettingsDialog</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/SettingsDialog.qml" line="+109"/>
+        <location filename="../../src/ui/qml/dialogs/SettingsDialog.qml" line="+186"/>
+        <location line="+96"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+243"/>
         <location line="+4"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+26"/>
-        <location line="+17"/>
+        <location line="+61"/>
         <source>Language</source>
         <translation>Language</translation>
     </message>
     <message>
-        <location line="+26"/>
-        <source>Theme</source>
-        <translation>Theme</translation>
-    </message>
-    <message>
-        <location line="+17"/>
+        <location line="+94"/>
         <source>Theme Mode</source>
         <translation>Theme Mode</translation>
     </message>
     <message>
-        <location line="+7"/>
+        <location line="+28"/>
         <source>Light</source>
         <translation>Light</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+2"/>
         <source>Dark</source>
         <translation>Dark</translation>
     </message>
     <message>
-        <location line="+1"/>
-        <source>Auto (System)</source>
-        <translation>Auto (System)</translation>
-    </message>
-    <message>
-        <location line="+28"/>
-        <source>Terminal Color Scheme</source>
-        <translation>Terminal Color Scheme</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Terminal colors are independent of the application theme and apply immediately to open terminals without reconnecting.</source>
-        <translation>Terminal colors are independent of the application theme and apply immediately to open terminals without reconnecting.</translation>
-    </message>
-    <message>
-        <location line="+27"/>
+        <location line="+598"/>
         <source>Scheme</source>
         <translation>Scheme</translation>
     </message>
@@ -4023,7 +4156,7 @@ Overwrite it?</translation>
         <translation>Size</translation>
     </message>
     <message>
-        <location line="+124"/>
+        <location line="+119"/>
         <source>Duplicate</source>
         <translation>Duplicate</translation>
     </message>
@@ -4033,109 +4166,129 @@ Overwrite it?</translation>
         <translation>Delete</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+119"/>
         <source>Applied</source>
         <translation>Applied</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+16"/>
         <source>Save &amp; Apply</source>
         <translation>Save &amp; Apply</translation>
     </message>
     <message>
-        <location line="+36"/>
+        <location line="-91"/>
         <source>Compress terminal history (all terminal types, experimental)</source>
         <translation>Compress terminal history (all terminal types, experimental)</translation>
     </message>
     <message>
+        <location line="-1449"/>
         <source>General</source>
         <translation>General</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>Appearance &amp; Theme</source>
         <translation>Appearance &amp; Theme</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>Terminal &amp; Font</source>
         <translation>Terminal &amp; Font</translation>
     </message>
     <message>
+        <location line="+2"/>
         <source>History &amp; Recording</source>
         <translation>History &amp; Recording</translation>
     </message>
     <message>
+        <location line="+194"/>
         <source>Search settings…</source>
         <translation>Search settings…</translation>
     </message>
     <message>
+        <location line="+98"/>
+        <location line="+23"/>
         <source>AI MCP access</source>
         <translation>AI MCP access</translation>
     </message>
     <message>
+        <location line="+25"/>
+        <location line="+23"/>
         <source>About</source>
         <translation>About</translation>
     </message>
     <message>
+        <location line="+170"/>
         <source>Confirm before exiting</source>
         <translation>Confirm before exiting</translation>
     </message>
     <message>
+        <location line="+4"/>
         <source>Ask for confirmation before closing the main window.</source>
         <translation>Ask for confirmation before closing the main window.</translation>
     </message>
     <message>
+        <location line="+77"/>
         <source>Follow System</source>
         <translation>Follow System</translation>
     </message>
     <message>
+        <location line="+80"/>
         <source>Dark Theme Color</source>
         <translation>Dark Theme Color</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Light Theme Color</source>
         <translation>Light Theme Color</translation>
     </message>
     <message>
+        <location line="+16"/>
         <source>%1 presets</source>
         <translation>%1 presets</translation>
     </message>
     <message>
+        <location line="+156"/>
         <source>More Extended Themes (%1)</source>
         <translation>More Extended Themes (%1)</translation>
     </message>
     <message>
+        <location line="+137"/>
         <source>Custom Accent Color</source>
         <translation>Custom Accent Color</translation>
     </message>
     <message>
+        <location line="+6"/>
         <source>Override button, highlight and focus ring colors.</source>
         <translation>Override button, highlight and focus ring colors.</translation>
     </message>
     <message>
+        <location line="+107"/>
         <source>Live Preview</source>
         <translation>Live Preview</translation>
     </message>
     <message>
+        <location line="+356"/>
         <source>Manage session history recordings and offline search.</source>
         <translation>Manage session history recordings and offline search.</translation>
     </message>
     <message>
+        <location line="+6"/>
         <source>History recording</source>
         <translation>History recording</translation>
     </message>
     <message>
-        <source>UI theme and terminal colors are independent.</source>
-        <translation>UI theme and terminal colors are independent.</translation>
-    </message>
-    <message>
+        <location line="+47"/>
         <source>Restore Defaults</source>
         <translation>Restore Defaults</translation>
     </message>
     <message>
+        <location line="-325"/>
         <source>Background, foreground and cursor follow the active UI theme; ANSI palette and font apply immediately without reconnecting.</source>
         <translation>Background, foreground and cursor follow the active UI theme; ANSI palette and font apply immediately without reconnecting.</translation>
     </message>
     <message>
+        <location line="+308"/>
         <source>Terminal background and cursor follow the active UI theme.</source>
         <translation>Terminal background and cursor follow the active UI theme.</translation>
     </message>
@@ -4143,214 +4296,325 @@ Overwrite it?</translation>
 <context>
     <name>SettingsPage</name>
     <message>
-        <location filename="../../src/ui/pages/SettingsPage.cpp" line="+139"/>
-        <location line="+221"/>
-        <location line="+32"/>
-        <location line="+17"/>
-        <location line="+1"/>
+        <location filename="../../src/ui/pages/SettingsPage.cpp" line="+466"/>
+        <location line="+920"/>
         <source>Settings</source>
         <translation>Settings</translation>
     </message>
     <message>
-        <location line="-264"/>
-        <location line="+21"/>
-        <location line="+248"/>
-        <location line="+5"/>
+        <location line="-449"/>
+        <location line="+514"/>
+        <source>Custom accent</source>
+        <translation>Custom accent</translation>
+    </message>
+    <message>
+        <location line="-386"/>
+        <source>Enable terminal history compression</source>
+        <translation>Enable terminal history compression</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Terminal history compression is experimental and may affect long-running output or search behavior. Enable it?</source>
+        <translation>Terminal history compression is experimental and may affect long-running output or search behavior. Enable it?</translation>
+    </message>
+    <message>
+        <location line="+30"/>
+        <location line="+295"/>
+        <source>General</source>
+        <translation>General</translation>
+    </message>
+    <message>
+        <location line="-294"/>
+        <location line="+295"/>
+        <source>Appearance &amp; Theme</source>
+        <translation>Appearance &amp; Theme</translation>
+    </message>
+    <message>
+        <location line="-294"/>
+        <location line="+295"/>
+        <source>Terminal &amp; Font</source>
+        <translation>Terminal &amp; Font</translation>
+    </message>
+    <message>
+        <location line="-294"/>
+        <location line="+295"/>
+        <source>History &amp; Recording</source>
+        <translation>History &amp; Recording</translation>
+    </message>
+    <message>
+        <location line="-292"/>
+        <source>Language, exit prompt, and desktop window behavior.</source>
+        <translation>Language, exit prompt, and desktop window behavior.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Customize application UI theme presets and accent color.</source>
+        <translation>Customize application UI theme presets and accent color.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Terminal font and independent 20-color palette schemes.</source>
+        <translation>Terminal font and independent 20-color palette schemes.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Experimental scrollback history compression.</source>
+        <translation>Experimental scrollback history compression.</translation>
+    </message>
+    <message>
+        <location line="+80"/>
+        <location line="+262"/>
+        <source>Hide extended themes (55)</source>
+        <translation>Hide extended themes (55)</translation>
+    </message>
+    <message>
+        <location line="-59"/>
+        <source>Search settings...</source>
+        <translation>Search settings...</translation>
+    </message>
+    <message>
+        <location line="+14"/>
+        <source>AI MCP access</source>
+        <translation>AI MCP access</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>About</source>
+        <translation>About</translation>
+    </message>
+    <message>
+        <location line="+3"/>
         <source>Language</source>
         <translation>Language</translation>
     </message>
     <message>
-        <location line="-268"/>
-        <location line="+278"/>
+        <location line="+5"/>
+        <source>Confirm before exiting</source>
+        <translation>Confirm before exiting</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Ask for confirmation when closing the main window.</source>
+        <translation>Ask for confirmation when closing the main window.</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Window appearance &amp; effects</source>
+        <translation>Window appearance &amp; effects</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Paint mode, backdrop effects, and transition style.</source>
+        <translation>Paint mode, backdrop effects, and transition style.</translation>
+    </message>
+    <message>
+        <location line="+22"/>
+        <source>Color Mode</source>
+        <translation>Color Mode</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Follow System</source>
+        <translation>Follow System</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <source>UI Theme Presets</source>
+        <translation>UI Theme Presets</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>More themes (55)</source>
+        <translation>More themes (55)</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Accent Color</source>
+        <translation>Accent Color</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Pick custom color...</source>
+        <translation>Pick custom color...</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Terminal Font</source>
+        <translation>Terminal Font</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Font family</source>
+        <translation>Font family</translation>
+    </message>
+    <message>
+        <location line="+1"/>
+        <source>Size</source>
+        <translation>Size</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>History compression (experimental)</source>
+        <translation>History compression (experimental)</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Compress older scrollback chunks in memory using LZ4. Takes effect for new or reopened terminals.</source>
+        <translation>Compress older scrollback chunks in memory using LZ4. Takes effect for new or reopened terminals.</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>UI theme and terminal color scheme are managed independently.</source>
+        <translation>UI theme and terminal color scheme are managed independently.</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>Restore defaults</source>
+        <translation>Restore defaults</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Done</source>
+        <translation>Done</translation>
+    </message>
+    <message>
+        <location line="-832"/>
+        <location line="+766"/>
         <source>English</source>
         <translation>English</translation>
     </message>
     <message>
-        <location line="-277"/>
-        <location line="+278"/>
+        <location line="-765"/>
+        <location line="+766"/>
         <source>简体中文</source>
         <translation>简体中文</translation>
     </message>
     <message>
-        <location line="-246"/>
-        <location line="+231"/>
-        <source>Theme</source>
-        <translation>Theme</translation>
-    </message>
-    <message>
-        <location line="-225"/>
-        <location line="+255"/>
+        <location line="+28"/>
         <source>Light</source>
         <translation>Light</translation>
     </message>
     <message>
-        <location line="-254"/>
-        <location line="+255"/>
+        <location line="+0"/>
         <source>Dark</source>
         <translation>Dark</translation>
     </message>
     <message>
-        <location line="-254"/>
-        <location line="+255"/>
-        <source>Auto (System)</source>
-        <translation>Auto (System)</translation>
-    </message>
-    <message>
-        <location line="-233"/>
-        <location line="+206"/>
-        <source>Theme Mode</source>
-        <translation>Theme Mode</translation>
-    </message>
-    <message>
-        <location line="-180"/>
-        <location line="+181"/>
+        <location line="-22"/>
         <source>Window Paint Mode</source>
         <translation>Window Paint Mode</translation>
     </message>
     <message>
-        <location line="-177"/>
-        <location line="+36"/>
-        <location line="+173"/>
-        <location line="+5"/>
+        <location line="+1"/>
+        <location line="+4"/>
         <source>Normal</source>
         <translation>Normal</translation>
     </message>
     <message>
-        <location line="-212"/>
-        <location line="+208"/>
+        <location line="-3"/>
         <source>Pixmap</source>
         <translation>Pixmap</translation>
     </message>
     <message>
-        <location line="-207"/>
-        <location line="+208"/>
+        <location line="+1"/>
         <source>Movie</source>
         <translation>Movie</translation>
     </message>
     <message>
-        <location line="-183"/>
-        <location line="+144"/>
-        <source>Application</source>
-        <translation>Application</translation>
-    </message>
-    <message>
-        <location line="-139"/>
-        <location line="+145"/>
+        <location line="+1"/>
         <source>Window Effect</source>
         <translation>Window Effect</translation>
     </message>
     <message>
-        <location line="-141"/>
-        <location line="+178"/>
+        <location line="+2"/>
         <source>ElaMica</source>
         <translation>ElaMica</translation>
     </message>
     <message>
-        <location line="-176"/>
-        <location line="+178"/>
+        <location line="+2"/>
         <source>Mica</source>
         <translation>Mica</translation>
     </message>
     <message>
-        <location line="-177"/>
-        <location line="+178"/>
+        <location line="+1"/>
         <source>Mica-Alt</source>
         <translation>Mica-Alt</translation>
     </message>
     <message>
-        <location line="-177"/>
-        <location line="+178"/>
+        <location line="+1"/>
         <source>Acrylic</source>
         <translation>Acrylic</translation>
     </message>
     <message>
-        <location line="-177"/>
-        <location line="+178"/>
+        <location line="+1"/>
         <source>Dwm-Blur</source>
         <translation>Dwm-Blur</translation>
     </message>
     <message>
-        <location line="-143"/>
-        <location line="+148"/>
+        <location line="+3"/>
         <source>None</source>
         <translation>None</translation>
     </message>
     <message>
-        <location line="-147"/>
-        <location line="+148"/>
+        <location line="+1"/>
         <source>Popup</source>
         <translation>Popup</translation>
     </message>
     <message>
-        <location line="-146"/>
-        <location line="+147"/>
+        <location line="+1"/>
         <source>Scale</source>
         <translation>Scale</translation>
     </message>
     <message>
-        <location line="-146"/>
-        <location line="+147"/>
+        <location line="+1"/>
         <source>Flip</source>
         <translation>Flip</translation>
     </message>
     <message>
-        <location line="-146"/>
-        <location line="+147"/>
+        <location line="+1"/>
         <source>Blur</source>
         <translation>Blur</translation>
     </message>
     <message>
-        <location line="-144"/>
-        <location line="+94"/>
+        <location line="-5"/>
         <source>Stack Switch Mode</source>
         <translation>Stack Switch Mode</translation>
-    </message>
-    <message>
-        <location line="-45"/>
-        <location line="+34"/>
-        <source>Compress terminal history (all terminal types, experimental)</source>
-        <translation>Compress terminal history (all terminal types, experimental)</translation>
-    </message>
-    <message>
-        <location line="-21"/>
-        <source>Failed to save terminal history compression setting.</source>
-        <translation>Failed to save terminal history compression setting.</translation>
     </message>
 </context>
 <context>
     <name>SftpPane</name>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="247"/>
+        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="+247"/>
         <source>Parent directory (Alt+Up)</source>
         <translation>Parent directory (Alt+Up)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="260"/>
+        <location line="+13"/>
         <source>Refresh (F5)</source>
         <translation>Refresh (F5)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="738"/>
+        <location line="+482"/>
         <source>Download (Enter)</source>
         <translation>Download (Enter)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="741"/>
+        <location line="+3"/>
         <source>New folder (Ctrl+Shift+N)</source>
         <translation>New folder (Ctrl+Shift+N)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="742"/>
+        <location line="+1"/>
         <source>Rename (F2)</source>
         <translation>Rename (F2)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="745"/>
+        <location line="+3"/>
         <source>Delete (Del)</source>
         <translation>Delete (Del)</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/panels/SftpPane.qml" line="+52"/>
+        <location line="-635"/>
         <source>Please enter a folder name.</source>
         <translation>Please enter a folder name.</translation>
     </message>
@@ -4366,7 +4630,7 @@ Overwrite it?</translation>
         <translation>Enter a 3 or 4 digit octal mode (e.g. 0644).</translation>
     </message>
     <message>
-        <location line="+31"/>
+        <location line="+32"/>
         <location line="+1"/>
         <source>SFTP transfer</source>
         <translation>SFTP transfer</translation>
@@ -4378,18 +4642,16 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+51"/>
-        <location line="+2"/>
         <source>Parent directory</source>
         <translation>Parent directory</translation>
     </message>
     <message>
-        <location line="+11"/>
-        <location line="+2"/>
+        <location line="+13"/>
         <source>Refresh</source>
         <translation>Refresh</translation>
     </message>
     <message>
-        <location line="+11"/>
+        <location line="+13"/>
         <location line="+2"/>
         <source>Paste path to terminal</source>
         <translation>Paste path to terminal</translation>
@@ -4415,12 +4677,11 @@ Overwrite it?</translation>
     <message>
         <location line="+11"/>
         <location line="+2"/>
-        <location line="+305"/>
         <source>Download</source>
         <translation>Download</translation>
     </message>
     <message>
-        <location line="-257"/>
+        <location line="+48"/>
         <source>Name</source>
         <translation>Name</translation>
     </message>
@@ -4430,24 +4691,22 @@ Overwrite it?</translation>
         <translation>Size</translation>
     </message>
     <message>
-        <location line="+131"/>
+        <location line="+233"/>
         <source>SFTP is available for connected SSH sessions.</source>
         <translation>SFTP is available for connected SSH sessions.</translation>
     </message>
     <message>
-        <location line="+24"/>
-        <location line="+67"/>
+        <location line="+30"/>
         <source>New folder</source>
         <translation>New folder</translation>
     </message>
     <message>
-        <location line="-65"/>
-        <location line="+66"/>
+        <location line="+2"/>
         <source>Rename</source>
         <translation>Rename</translation>
     </message>
     <message>
-        <location line="-65"/>
+        <location line="+1"/>
         <source>Modify permissions (octal)</source>
         <translation>Modify permissions (octal)</translation>
     </message>
@@ -4462,7 +4721,7 @@ Overwrite it?</translation>
         <translation>Confirm</translation>
     </message>
     <message>
-        <location line="+23"/>
+        <location line="+24"/>
         <source>Copy path</source>
         <translation>Copy path</translation>
     </message>
@@ -4472,12 +4731,7 @@ Overwrite it?</translation>
         <translation>Modify permissions</translation>
     </message>
     <message>
-        <location line="+2"/>
-        <source>Delete</source>
-        <translation>Delete</translation>
-    </message>
-    <message>
-        <location line="+26"/>
+        <location line="+28"/>
         <source>Select files to upload</source>
         <translation>Select files to upload</translation>
     </message>
@@ -4496,7 +4750,7 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+1"/>
-        <location line="+1113"/>
+        <location line="+1148"/>
         <source>Error: unsafe remote file name.</source>
         <translation>Error: unsafe remote file name.</translation>
     </message>
@@ -4506,7 +4760,7 @@ Overwrite it?</translation>
         <translation>Permissions</translation>
     </message>
     <message>
-        <location line="-1793"/>
+        <location line="-1828"/>
         <source>Modify file permissions</source>
         <translation>Modify file permissions</translation>
     </message>
@@ -4564,11 +4818,12 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+127"/>
+        <location line="+482"/>
         <source>This folder is empty</source>
         <translation>This folder is empty</translation>
     </message>
     <message>
-        <location line="+14"/>
+        <location line="-468"/>
         <source>Symbolic link</source>
         <translation>Symbolic link</translation>
     </message>
@@ -4659,14 +4914,14 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="-243"/>
-        <location line="+357"/>
+        <location line="+380"/>
         <location line="+86"/>
         <location line="+1"/>
         <source>Connecting to SFTP…</source>
         <translation>Connecting to SFTP…</translation>
     </message>
     <message>
-        <location line="-449"/>
+        <location line="-472"/>
         <source>The previous SFTP session is still shutting down; please try again shortly.</source>
         <translation>The previous SFTP session is still shutting down; please try again shortly.</translation>
     </message>
@@ -4692,12 +4947,12 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+11"/>
-        <location line="+696"/>
+        <location line="+731"/>
         <source>Delete interrupted; remote contents may be partially removed.</source>
         <translation>Delete interrupted; remote contents may be partially removed.</translation>
     </message>
     <message>
-        <location line="-460"/>
+        <location line="-472"/>
         <source>Unable to read terminal directory.</source>
         <translation>Unable to read terminal directory.</translation>
     </message>
@@ -4715,12 +4970,12 @@ Overwrite it?</translation>
     <message>
         <location line="+1"/>
         <location line="+1"/>
-        <location line="+828"/>
+        <location line="+840"/>
         <source>Refresh</source>
         <translation>Refresh</translation>
     </message>
     <message>
-        <location line="-827"/>
+        <location line="-839"/>
         <source>Paste path to terminal</source>
         <translation>Paste path to terminal</translation>
     </message>
@@ -4762,12 +5017,12 @@ Overwrite it?</translation>
     <message>
         <location line="+1"/>
         <location line="+1"/>
-        <location line="+804"/>
+        <location line="+816"/>
         <source>Download</source>
         <translation>Download</translation>
     </message>
     <message>
-        <location line="-802"/>
+        <location line="-814"/>
         <source>Remote path</source>
         <translation>Remote path</translation>
     </message>
@@ -4787,7 +5042,7 @@ Overwrite it?</translation>
         <translation>Drop local files here to upload them to the current directory</translation>
     </message>
     <message>
-        <location line="+17"/>
+        <location line="+21"/>
         <source>No active SSH session</source>
         <translation>No active SSH session</translation>
     </message>
@@ -4802,7 +5057,7 @@ Overwrite it?</translation>
         <translation>Loading remote directory…</translation>
     </message>
     <message>
-        <location line="+116"/>
+        <location line="+124"/>
         <location line="+8"/>
         <source>Upload files</source>
         <translation>Upload files</translation>
@@ -4869,12 +5124,12 @@ Overwrite it?</translation>
         <translation>Replace remote files</translation>
     </message>
     <message>
-        <location line="-268"/>
+        <location line="-280"/>
         <source>Transfer progress</source>
         <translation>Transfer progress</translation>
     </message>
     <message>
-        <location line="+312"/>
+        <location line="+324"/>
         <source>Uploading: %1 (%2/%3)</source>
         <translation>Uploading: %1 (%2/%3)</translation>
     </message>
@@ -5035,7 +5290,7 @@ Overwrite it?</translation>
         <translation>Delete remote entry</translation>
     </message>
     <message>
-        <location line="-369"/>
+        <location line="-377"/>
         <source>Select a connected SSH terminal to browse remote files.</source>
         <translation>Select a connected SSH terminal to browse remote files.</translation>
     </message>
@@ -5068,12 +5323,12 @@ Overwrite it?</translation>
         <translation>SFTP password authentication failed</translation>
     </message>
     <message>
-        <location line="+565"/>
+        <location line="+571"/>
         <source>Invalid SSH configuration for SFTP.</source>
         <translation>Invalid SSH configuration for SFTP.</translation>
     </message>
     <message>
-        <location line="-523"/>
+        <location line="-529"/>
         <source>Failed to create the SFTP SSH session.</source>
         <translation>Failed to create the SFTP SSH session.</translation>
     </message>
@@ -5093,26 +5348,27 @@ Overwrite it?</translation>
         <translation>Failed to initialize SFTP</translation>
     </message>
     <message>
-        <location line="+954"/>
+        <location line="+960"/>
         <source>Cannot resolve the remote directory</source>
         <translation>Cannot resolve the remote directory</translation>
     </message>
     <message>
-        <location line="-782"/>
-        <location line="+154"/>
+        <location line="-788"/>
+        <location line="+152"/>
+        <location line="+8"/>
         <location line="+639"/>
         <source>Cannot open remote directory %1</source>
         <translation>Cannot open remote directory %1</translation>
     </message>
     <message>
-        <location line="-738"/>
-        <location line="+145"/>
+        <location line="-744"/>
+        <location line="+151"/>
         <location line="+694"/>
         <source>Failed while reading remote directory %1</source>
         <translation>Failed while reading remote directory %1</translation>
     </message>
     <message>
-        <location line="-1006"/>
+        <location line="-1012"/>
         <source>Cannot open local file %1: %2</source>
         <translation>Cannot open local file %1: %2</translation>
     </message>
@@ -5144,25 +5400,25 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+22"/>
-        <location line="+1253"/>
+        <location line="+1259"/>
         <source>Failed to finalize remote file %1</source>
         <translation>Failed to finalize remote file %1</translation>
     </message>
     <message>
-        <location line="-1244"/>
+        <location line="-1250"/>
         <source>Failed to replace remote file %1</source>
         <translation>Failed to replace remote file %1</translation>
     </message>
     <message>
         <location line="+61"/>
-        <location line="+156"/>
+        <location line="+162"/>
         <location line="+660"/>
         <location line="+287"/>
         <source>Unsafe remote entry name in %1</source>
         <translation>Unsafe remote entry name in %1</translation>
     </message>
     <message>
-        <location line="-1037"/>
+        <location line="-1043"/>
         <source>Cannot create local file %1: %2</source>
         <translation>Cannot create local file %1: %2</translation>
     </message>
@@ -5182,7 +5438,7 @@ Overwrite it?</translation>
         <translation>Failed to finalize local file %1: %2</translation>
     </message>
     <message>
-        <location line="+96"/>
+        <location line="+102"/>
         <source>Cannot delete remote entry %1</source>
         <translation>Cannot delete remote entry %1</translation>
     </message>
@@ -5202,12 +5458,12 @@ Overwrite it?</translation>
         <translation>SFTP is disconnected or busy; please try again.</translation>
     </message>
     <message>
-        <location line="-628"/>
+        <location line="-634"/>
         <source>The SFTP host key does not match the active SSH session.</source>
         <translation>The SFTP host key does not match the active SSH session.</translation>
     </message>
     <message>
-        <location line="+1139"/>
+        <location line="+1145"/>
         <source>Local path is not a directory: %1</source>
         <translation>Local path is not a directory: %1</translation>
     </message>
@@ -5253,7 +5509,7 @@ Overwrite it?</translation>
 <context>
     <name>SshForm</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/SshForm.qml" line="+41"/>
+        <location filename="../../src/ui/qml/dialogs/SshForm.qml" line="+48"/>
         <source>Please enter the SSH host.</source>
         <translation>Please enter the SSH host.</translation>
     </message>
@@ -5268,17 +5524,18 @@ Overwrite it?</translation>
         <translation>Please enter the SSH password.</translation>
     </message>
     <message>
-        <location line="+8"/>
+        <location line="+11"/>
         <source>Could not save the SSH session or credential.</source>
         <translation>Could not save the SSH session or credential.</translation>
     </message>
     <message>
-        <location line="+9"/>
+        <location line="-7"/>
+        <location line="+16"/>
         <source>Could not open the SSH session.</source>
         <translation>Could not open the SSH session.</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>Connection</source>
         <translation>Connection</translation>
     </message>
@@ -5299,30 +5556,30 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+30"/>
-        <location line="+18"/>
+        <location line="+9"/>
         <source>Authentication</source>
         <translation>Authentication</translation>
     </message>
     <message>
-        <location line="-9"/>
+        <location line="+14"/>
         <source>User Name</source>
         <translation>User Name</translation>
     </message>
     <message>
-        <location line="+5"/>
+        <location line="+6"/>
         <source>User name</source>
         <translation>User name</translation>
     </message>
     <message>
-        <location line="+10"/>
-        <location line="+7"/>
+        <location line="-13"/>
+        <location line="+17"/>
         <location line="+9"/>
         <source>Password</source>
         <translation>Password</translation>
     </message>
     <message>
-        <location line="-15"/>
-        <location line="+34"/>
+        <location line="-25"/>
+        <location line="+44"/>
         <source>Private Key</source>
         <translation>Private Key</translation>
     </message>
@@ -5339,7 +5596,7 @@ Overwrite it?</translation>
         <translation>Show password</translation>
     </message>
     <message>
-        <location line="+15"/>
+        <location line="+16"/>
         <source>Private key file</source>
         <translation>Private key file</translation>
     </message>
@@ -5371,7 +5628,7 @@ Overwrite it?</translation>
         <translation>Show passphrase</translation>
     </message>
     <message>
-        <location line="+27"/>
+        <location line="+28"/>
         <source>Terminal &amp; Session</source>
         <translation>Terminal &amp; Session</translation>
     </message>
@@ -5691,6 +5948,7 @@ Overwrite it?</translation>
 <context>
     <name>SystemInformationDialog</name>
     <message>
+        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="+60"/>
         <source>System Information — %1</source>
         <translation>System Information — %1</translation>
     </message>
@@ -5701,8 +5959,6 @@ Overwrite it?</translation>
     </message>
     <message>
         <location line="+147"/>
-        <location filename="../../tests/ui/SystemInformationDialogLayoutTests.cpp" line="+760"/>
-        <location line="+9"/>
         <source>No data</source>
         <translation>No data</translation>
     </message>
@@ -5713,7 +5969,7 @@ Overwrite it?</translation>
         <translation>System information — %1</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="+136"/>
+        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="+56"/>
         <location filename="../../src/ui/widgets/SystemInformationDialog.cpp" line="-68"/>
         <location line="+69"/>
         <source>Overview</source>
@@ -5961,7 +6217,7 @@ Overwrite it?</translation>
         <translation>Receive speed</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="+150"/>
+        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="+153"/>
         <location filename="../../src/ui/widgets/SystemInformationDialog.cpp" line="-38"/>
         <location line="+39"/>
         <source>Filesystems</source>
@@ -5980,8 +6236,7 @@ Overwrite it?</translation>
         <translation>Mount point</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="-279"/>
-        <location line="+1"/>
+        <location filename="../../src/ui/qml/dialogs/SystemInformationDialog.qml" line="-281"/>
         <source>System Information</source>
         <translation>System Information</translation>
     </message>
@@ -6045,7 +6300,7 @@ Overwrite it?</translation>
 <context>
     <name>SystemMonitorPane</name>
     <message>
-        <location filename="../../src/ui/qml/panels/SystemMonitorPane.qml" line="+50"/>
+        <location filename="../../src/ui/qml/panels/SystemMonitorPane.qml" line="+51"/>
         <location line="+1"/>
         <source>System resources</source>
         <translation>System resources</translation>
@@ -6077,10 +6332,12 @@ Overwrite it?</translation>
         <translation>Swap</translation>
     </message>
     <message>
+        <location line="+60"/>
         <source>Download</source>
         <translation>Download</translation>
     </message>
     <message>
+        <location line="+1"/>
         <source>Upload</source>
         <translation>Upload</translation>
     </message>
@@ -6161,7 +6418,7 @@ Overwrite it?</translation>
 <context>
     <name>TelnetForm</name>
     <message>
-        <location filename="../../src/ui/qml/dialogs/TelnetForm.qml" line="+24"/>
+        <location filename="../../src/ui/qml/dialogs/TelnetForm.qml" line="+33"/>
         <source>Please enter the Telnet host.</source>
         <translation>Please enter the Telnet host.</translation>
     </message>
@@ -6282,13 +6539,28 @@ Overwrite it?</translation>
 <context>
     <name>TerminalPage</name>
     <message>
-        <location filename="../../src/ui/pages/TerminalPage.cpp" line="-267"/>
+        <location filename="../../src/ui/pages/TerminalPage.cpp" line="-366"/>
         <source>Terminal</source>
         <translation>Terminal</translation>
     </message>
     <message>
-        <location line="+146"/>
-        <location line="+221"/>
+        <location line="+2"/>
+        <source>No active terminal sessions</source>
+        <translation>No active terminal sessions</translation>
+    </message>
+    <message>
+        <location line="+2"/>
+        <source>New session</source>
+        <translation>New session</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <source>Local shell</source>
+        <translation>Local shell</translation>
+    </message>
+    <message>
+        <location line="+224"/>
+        <location line="+243"/>
         <source>Terminal %1</source>
         <translation>Terminal %1</translation>
     </message>
@@ -6296,46 +6568,43 @@ Overwrite it?</translation>
 <context>
     <name>TerminalPane</name>
     <message>
-        <location filename="../../src/ui/qml/workspace/TerminalPane.qml" line="+161"/>
+        <location filename="../../src/ui/qml/workspace/TerminalPane.qml" line="+185"/>
         <source>Find in terminal</source>
         <translation>Find in terminal</translation>
     </message>
     <message>
-        <location line="+33"/>
+        <location line="+38"/>
         <location line="+7"/>
         <source>Match case</source>
         <translation>Match case</translation>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+4"/>
         <source>Previous match</source>
         <translation>Previous match</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/TerminalPane.qml" line="244"/>
+        <location line="+4"/>
         <source>Previous match (Shift+Enter / Shift+F3)</source>
         <translation>Previous match (Shift+Enter / Shift+F3)</translation>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+4"/>
         <source>Next match</source>
         <translation>Next match</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/TerminalPane.qml" line="260"/>
+        <location line="+4"/>
         <source>Next match (Enter / F3)</source>
         <translation>Next match (Enter / F3)</translation>
     </message>
     <message>
         <location line="+12"/>
-        <location line="+4"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/TerminalPane.qml" line="276"/>
+        <location line="+4"/>
         <source>Close search (Esc)</source>
         <translation>Close search (Esc)</translation>
     </message>
@@ -6348,7 +6617,7 @@ Overwrite it?</translation>
 <context>
     <name>TerminalRenderer</name>
     <message>
-        <location filename="../../src/renderer/TerminalRenderer.cpp" line="+803"/>
+        <location filename="../../src/renderer/TerminalRenderer.cpp" line="+796"/>
         <source>Copy failed: %1</source>
         <translation>Copy failed: %1</translation>
     </message>
@@ -6571,14 +6840,6 @@ Overwrite it?</translation>
     </message>
 </context>
 <context>
-    <name>TerminalSessionSmokeTests</name>
-    <message>
-        <location filename="../../tests/renderer/TerminalSessionSmokeTests.cpp" line="+247"/>
-        <source>No matches</source>
-        <translation>No matches</translation>
-    </message>
-</context>
-<context>
     <name>TerminalTabWidget</name>
     <message>
         <location filename="../../src/ui/widgets/TerminalTabWidget.cpp" line="+168"/>
@@ -6607,18 +6868,13 @@ Overwrite it?</translation>
 <context>
     <name>TerminalView</name>
     <message>
-        <location filename="../../src/ui/terminal/TerminalView.cpp" line="+1073"/>
-        <location line="+7"/>
+        <location filename="../../src/ui/terminal/TerminalView.cpp" line="+1243"/>
+        <location line="+11"/>
         <source>Find in scrollback</source>
         <translation>Find in scrollback</translation>
     </message>
     <message>
-        <location line="-201"/>
-        <source>Copy</source>
-        <translation>Copy</translation>
-    </message>
-    <message>
-        <location line="-580"/>
+        <location line="-812"/>
         <source>Open Link Failed</source>
         <translation>Open Link Failed</translation>
     </message>
@@ -6628,7 +6884,7 @@ Overwrite it?</translation>
         <translation>Could not open link: %1</translation>
     </message>
     <message>
-        <location line="+26"/>
+        <location line="+27"/>
         <source>[Disconnected] Press Enter to reconnect.</source>
         <translation>[Disconnected] Press Enter to reconnect.</translation>
     </message>
@@ -6643,7 +6899,7 @@ Overwrite it?</translation>
         <translation>[Transport error] %1</translation>
     </message>
     <message>
-        <location line="+12"/>
+        <location line="+13"/>
         <source>[Transport warning] %1</source>
         <translation>[Transport warning] %1</translation>
     </message>
@@ -6658,27 +6914,7 @@ Overwrite it?</translation>
         <translation>[Reconnected] Automatic reconnection succeeded.</translation>
     </message>
     <message>
-        <location line="+503"/>
-        <source>Paste</source>
-        <translation>Paste</translation>
-    </message>
-    <message>
-        <location line="+12"/>
-        <source>Find</source>
-        <translation>Find</translation>
-    </message>
-    <message>
-        <location line="+5"/>
-        <source>Zoom In</source>
-        <translation>Zoom In</translation>
-    </message>
-    <message>
-        <location line="+3"/>
-        <source>Zoom Out</source>
-        <translation>Zoom Out</translation>
-    </message>
-    <message>
-        <location line="+7"/>
+        <location line="+553"/>
         <source>Scroll to Top</source>
         <translation>Scroll to Top</translation>
     </message>
@@ -6713,42 +6949,89 @@ Overwrite it?</translation>
         <translation>Select All</translation>
     </message>
     <message>
-        <location line="-49"/>
+        <location line="-52"/>
         <source>Serial File Transfer</source>
         <translation>Serial File Transfer</translation>
     </message>
     <message>
-        <location line="+186"/>
+        <location line="+196"/>
         <source>Previous</source>
         <translation>Previous</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Previous match (Shift+Enter / Shift+F3)</source>
         <translation>Previous match (Shift+Enter / Shift+F3)</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>Next</source>
         <translation>Next</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Next match (Enter / F3)</source>
         <translation>Next match (Enter / F3)</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="+3"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location line="+1"/>
+        <location line="-1"/>
         <source>Close search (Esc)</source>
         <translation>Close search (Esc)</translation>
     </message>
     <message>
-        <location line="+97"/>
+        <location line="-208"/>
+        <source>Copy	Ctrl+Shift+C</source>
+        <translation>Copy	Ctrl+Shift+C</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Paste	Ctrl+Shift+V</source>
+        <translation>Paste	Ctrl+Shift+V</translation>
+    </message>
+    <message>
+        <location line="+12"/>
+        <source>Find	Ctrl+F</source>
+        <translation>Find	Ctrl+F</translation>
+    </message>
+    <message>
+        <location line="+5"/>
+        <source>Zoom In	Ctrl++</source>
+        <translation>Zoom In	Ctrl++</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Zoom Out	Ctrl+-</source>
+        <translation>Zoom Out	Ctrl+-</translation>
+    </message>
+    <message>
+        <location line="+3"/>
+        <source>Reset Zoom	Ctrl+0</source>
+        <translation>Reset Zoom	Ctrl+0</translation>
+    </message>
+    <message>
+        <location line="+175"/>
+        <location line="+1"/>
+        <source>Match case</source>
+        <translation>Match case</translation>
+    </message>
+    <message>
+        <location line="+10"/>
+        <source>Reconnect</source>
+        <translation>Reconnect</translation>
+    </message>
+    <message>
+        <location line="+4"/>
+        <location line="+1"/>
+        <source>Dismiss</source>
+        <translation>Dismiss</translation>
+    </message>
+    <message>
+        <location line="+99"/>
         <source>Search failed</source>
         <translation>Search failed</translation>
     </message>
@@ -6768,7 +7051,7 @@ Overwrite it?</translation>
         <translation>No matches</translation>
     </message>
     <message>
-        <location line="-409"/>
+        <location line="-443"/>
         <source>History: %1 MiB resident, %2 MiB saved; %3 lines evicted</source>
         <translation>History: %1 MiB resident, %2 MiB saved; %3 lines evicted</translation>
     </message>
@@ -6793,7 +7076,7 @@ Overwrite it?</translation>
         <translation> — Low system memory: old history may be evicted</translation>
     </message>
     <message>
-        <location line="+89"/>
+        <location line="+104"/>
         <source>Open Link</source>
         <translation>Open Link</translation>
     </message>
@@ -6804,21 +7087,56 @@ Overwrite it?</translation>
     </message>
 </context>
 <context>
+    <name>TitleBarTabStrip</name>
+    <message>
+        <location filename="../../src/ui/widgets/TitleBarTabStrip.cpp" line="+692"/>
+        <source>New session</source>
+        <translation>New session</translation>
+    </message>
+    <message>
+        <location line="+7"/>
+        <location line="+46"/>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <location line="-44"/>
+        <location line="+29"/>
+        <source>Reconnect</source>
+        <translation>Reconnect</translation>
+    </message>
+    <message>
+        <location line="-6"/>
+        <source>Disconnect</source>
+        <translation>Disconnect</translation>
+    </message>
+    <message>
+        <location line="+13"/>
+        <source>Edit</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <location line="+15"/>
+        <source>Close Others</source>
+        <translation>Close Others</translation>
+    </message>
+</context>
+<context>
     <name>TitleBarTabs</name>
     <message>
-        <location filename="../../src/ui/qml/workspace/TitleBarTabs.qml" line="300"/>
+        <location filename="../../src/ui/qml/workspace/TitleBarTabs.qml" line="+301"/>
         <location line="+7"/>
         <source>Reconnect</source>
         <translation>Reconnect</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/TitleBarTabs.qml" line="329"/>
+        <location line="+22"/>
         <location line="+7"/>
         <source>Close</source>
         <translation>Close</translation>
     </message>
     <message>
-        <location filename="../../src/ui/qml/workspace/TitleBarTabs.qml" line="392"/>
+        <location line="+56"/>
         <location line="+4"/>
         <source>New Session</source>
         <translation>New Session</translation>

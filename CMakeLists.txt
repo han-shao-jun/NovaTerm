@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NovaTerm VERSION 0.3.14 LANGUAGES CXX C)
+project(NovaTerm VERSION 0.3.15 LANGUAGES CXX C)
 
 # ═══════════════════════════════════════════════════════════════════
 #  1. 通用平台编译参数
@@ -444,6 +444,7 @@ function(novaterm_add_ui_theme_resources target)
     )
 endfunction()
 novaterm_add_scheme_resources(NovaTerm)
+novaterm_add_ui_theme_resources(NovaTerm)
 
 target_include_directories(NovaTerm PRIVATE
     src
@@ -598,6 +599,16 @@ endif()
 
 # 测试、人工检查与性能基准由子目录独立维护。
 add_subdirectory(tests)
+
+if(TARGET novaterm_qwidget_ui_refactor_tests)
+    qt_add_resources(novaterm_qwidget_ui_refactor_tests "novaterm_qwidget_ui_refactor_tests_translations"
+        PREFIX "/i18n"
+        BASE "${CMAKE_CURRENT_BINARY_DIR}"
+        FILES
+            "${CMAKE_CURRENT_BINARY_DIR}/novaterm_en.qm"
+            "${CMAKE_CURRENT_BINARY_DIR}/novaterm_zh_CN.qm"
+    )
+endif()
 
 if(NOVATERM_BUILD_QML)
     add_subdirectory(src/ui/qml)

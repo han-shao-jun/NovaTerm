@@ -8,6 +8,7 @@
 #include "ui/models/SettingsController.h"
 #include "session/SessionTerminalController.h"
 #include "service/ConfigManager.h"
+#include "service/LanguageManager.h"
 #include "ElaCheckBox.h"
 #include "ElaComboBox.h"
 #include "ElaIcon.h"
@@ -194,23 +195,23 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
     NovaTerm::Ui::stylePrimaryButton(_copy);
     _copyForCcSwitch = new ElaPushButton(tr("Copy for CC Switch"), serviceCard);
     NovaTerm::Ui::styleSecondaryButton(_copyForCcSwitch);
-    auto* rotate = new ElaPushButton(tr("Reset access token"), serviceCard);
-    rotate->setObjectName("mcpRotateAccessToken");
-    NovaTerm::Ui::styleSecondaryButton(rotate);
-    auto* forgetUploads = new ElaPushButton(tr("清除上传确认记忆"), serviceCard);
-    forgetUploads->setObjectName("mcpClearUploadMemory");
-    NovaTerm::Ui::styleSecondaryButton(forgetUploads);
+    _rotate = new ElaPushButton(tr("Reset access token"), serviceCard);
+    _rotate->setObjectName("mcpRotateAccessToken");
+    NovaTerm::Ui::styleSecondaryButton(_rotate);
+    _forgetUploads = new ElaPushButton(tr("清除上传确认记忆"), serviceCard);
+    _forgetUploads->setObjectName("mcpClearUploadMemory");
+    NovaTerm::Ui::styleSecondaryButton(_forgetUploads);
     actions->addWidget(_copy);
     actions->addWidget(_copyForCcSwitch);
     actions->addStretch();
-    actions->addWidget(forgetUploads);
-    actions->addWidget(rotate);
+    actions->addWidget(_forgetUploads);
+    actions->addWidget(_rotate);
     serviceLayout->addLayout(actions);
     layout->addWidget(serviceCard);
 
     // ── 会话授权区域标题行 ──────────────────────────────────
     auto* sessionsHeader = NovaTerm::Ui::createSectionHeader(
-        ElaIconType::ShieldHalved, tr("会话授权"), this);
+        ElaIconType::ShieldHalved, tr("会话授权"), this, &_sessionsTitle);
     _takeOver = new ElaPushButton(tr("接管选中会话"), this);
     NovaTerm::Ui::styleSecondaryButton(_takeOver);
     sessionsHeader->addWidget(_takeOver);
@@ -248,7 +249,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         NovaTerm::Ui::SessionPermissionModel::Column::Operation), QHeaderView::ResizeToContents);
     layout->addWidget(_sessions, 1);
 
-    connect(forgetUploads, &QPushButton::clicked, this, [this] {
+    connect(_forgetUploads, &QPushButton::clicked, this, [this] {
         if (!_service || !_service->clearUploadMemory()) { reportFailure(); return; }
         _status->setText(tr("已清除上传确认记忆，下次上传时会在 AI 对话中确认一次。"));
     });
@@ -273,7 +274,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         if (_refreshing || !_service || !_lanAccess->isChecked()) return;
         applyListenAddress(_listenAddress->currentData().toString());
     });
-    connect(rotate, &QPushButton::clicked, this, [this] {
+    connect(_rotate, &QPushButton::clicked, this, [this] {
         if (!_controller || !_controller->rotateToken()) { reportFailure(); return; }
         refresh();
         _status->setText(tr("Access token reset. Copy the updated configuration for all AI connections."));
@@ -364,10 +365,55 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
 
     if (_service) connect(_service, &NovaTerm::Mcp::Service::changed,
         this, &McpSettingsDialog::refresh, Qt::QueuedConnection);
+    connect(&LanguageManager::instance(), &LanguageManager::languageChanged,
+            this, [this](const QString&) { retranslateUi(); });
     refresh();
 }
 
 McpSettingsDialog::~McpSettingsDialog() = default;
+
+void McpSettingsDialog::retranslateUi()
+{
+    setWindowTitle(tr("AI MCP access"));
+    if (_enabled) _enabled->setText(tr("Enable local MCP access"));
+    if (_lanAccess) _lanAccess->setText(tr("允许局域网访问"));
+    if (_listenAddress) {
+        _listenAddress->setToolTip(tr("监听地址"));
+        _listenAddress->setAccessibleName(tr("监听地址"));
+    }
+    if (_copy) {
+        _copy->setText(tr("Copy MCP configuration"));
+        NovaTerm::Ui::fitButtonToText(_copy);
+    }
+    if (_copyForCcSwitch) {
+        _copyForCcSwitch->setText(tr("Copy for CC Switch"));
+        NovaTerm::Ui::fitButtonToText(_copyForCcSwitch);
+    }
+    if (_rotate) {
+        _rotate->setText(tr("Reset access token"));
+        NovaTerm::Ui::fitButtonToText(_rotate);
+    }
+    if (_forgetUploads) {
+        _forgetUploads->setText(tr("清除上传确认记忆"));
+        NovaTerm::Ui::fitButtonToText(_forgetUploads);
+    }
+    if (_sessionsTitle) _sessionsTitle->setText(tr("会话授权"));
+    if (_takeOver) {
+        _takeOver->setText(tr("接管选中会话"));
+        NovaTerm::Ui::fitButtonToText(_takeOver);
+    }
+    if (_sessions) {
+        _sessions->setHeaderLabels({tr("Session"), tr("State"), tr("Read output"),
+            tr("允许文件传输"), tr("允许执行命令"), tr("允许托管提权"), tr("允许清空终端"), tr("宽松权限"), tr("提权凭据"), tr("当前操作")});
+        _sessions->headerItem()->setToolTip(NovaTerm::Ui::SessionPermissionModel::index(
+            NovaTerm::Ui::SessionPermissionModel::Column::FileTransfer),
+            tr("独立允许 SFTP 上传/下载与串口文件发送；不要求共享终端读取。新建或重连后的连接默认允许，可在此取消授权。"));
+        _sessions->headerItem()->setToolTip(NovaTerm::Ui::SessionPermissionModel::index(
+            NovaTerm::Ui::SessionPermissionModel::Column::RelaxedPermissions),
+            tr("普通命令已授权，AI 无需逐条询问；客户端强制审批仍由客户端控制。"));
+    }
+    refresh();
+}
 
 void McpSettingsDialog::editElevationCredentials(const QString& sessionId)
 {
