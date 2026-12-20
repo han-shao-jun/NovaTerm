@@ -64,7 +64,7 @@ Rectangle {
     function activateSelectedEntry() {
         if (!sftpRoot.controller || sftpRoot.selectedPath.length === 0)
             return;
-        if (sftpRoot.selectedIsDir)
+        if (sftpRoot.controller.fileModel.entryAt(sftpRoot.currentRow).canEnter)
             sftpRoot.controller.navigateTo(sftpRoot.selectedPath);
         else
             downloadFolderDialog.open();
@@ -231,7 +231,7 @@ Rectangle {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 2
-                readonly property bool ready: sftpRoot.controller !== null && sftpRoot.controller.connected
+                readonly property bool ready: sftpRoot.controller !== null && sftpRoot.controller.connected && !sftpRoot.controller.busy
 
                 HusIconButton {
                     id: sftpUpBtn
@@ -519,6 +519,8 @@ Rectangle {
                             sftpRoot.currentRow = nextRow;
                             if (nextRow < 0)
                                 sftpRoot.selectedPath = "";
+                            else
+                                sftpRoot.selectEntryAt(nextRow);
                         }
                     }
 
@@ -529,6 +531,7 @@ Rectangle {
                         required property string remotePath
                         required property string sizeText
                         required property bool isDirectory
+                        required property bool canEnter
                         required property int permissions
                         width: fileListView.width
                         height: 26
@@ -548,9 +551,9 @@ Rectangle {
                             spacing: 6
 
                             HusIconText {
-                                iconSource: fileRow.isDirectory ? HusIcon.FolderOutlined : HusIcon.FileOutlined
+                                iconSource: fileRow.canEnter ? HusIcon.FolderOutlined : HusIcon.FileOutlined
                                 iconSize: 13
-                                colorIcon: fileRow.isDirectory
+                                colorIcon: fileRow.canEnter
                                     ? HusTheme.Primary.colorPrimary
                                     : HusTheme.Primary.colorTextSecondary
                             }
@@ -593,7 +596,7 @@ Rectangle {
                             onDoubleClicked: {
                                 if (!sftpRoot.controller)
                                     return;
-                                if (fileRow.isDirectory)
+                                if (fileRow.canEnter)
                                     sftpRoot.controller.navigateTo(fileRow.remotePath);
                                 else {
                                     sftpRoot.selectedPath = fileRow.remotePath;

@@ -36,6 +36,20 @@ class M4ControllersTests : public QObject
     Q_OBJECT
 
 private slots:
+    void directoryLinkIsNotARecursiveDeleteTarget()
+    {
+        SftpFileListModel model;
+        SftpFileInfo link;
+        link.name = QStringLiteral("shortcut");
+        link.symbolicLink = true;
+        link.linkTargetDirectory = true;
+        model.setEntries({link});
+        QVERIFY(!model.data(model.index(0, 0), SftpFileListModel::IsDirectoryRole).toBool());
+        QVERIFY(!model.entryAt(0).value(QStringLiteral("isDirectory")).toBool());
+        QVERIFY(model.data(model.index(0, 0), SftpFileListModel::CanEnterRole).toBool());
+        QVERIFY(model.entryAt(0).value(QStringLiteral("canEnter")).toBool());
+    }
+
     void pendingFileActionExpiresWithSession()
     {
         PromptService prompts;
@@ -201,6 +215,18 @@ private slots:
         prompts.respond(prompts.activeRequestId(), false);
         QVERIFY(!prompts.hasActivePrompt());
         QVERIFY(!panel.transferActive());
+
+        // 同步模拟批次回调，避开模拟后端无连接产生的排队错误。
+        emit backend->directoryListed(QStringLiteral("/"), {});
+        panel.uploadLocalPaths({fileA, fresh});
+        emit backend->operationFinished(QStringLiteral("upload"), QStringLiteral("/test"));
+        QVERIFY(panel.busy());
+        QVERIFY(panel.transferActive());
+        emit backend->errorOccurred(QStringLiteral("second upload failed"));
+        emit backend->directoryListed(QStringLiteral("/"), {});
+        QVERIFY(!panel.busy());
+        QVERIFY(!panel.transferActive());
+        QVERIFY(panel.statusMessage().contains(QStringLiteral("second upload failed")));
     }
 
     void serialTransferTitleChangeKeepsForm()

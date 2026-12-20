@@ -15,6 +15,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <utility>
 
 namespace NovaTerm::Ui {
 
@@ -67,6 +68,8 @@ QVariant SftpFileListModel::data(const QModelIndex& index, int role) const
     case SizeTextRole:
         return entry.directory ? QStringLiteral("—") : formatSize(entry.size);
     case IsDirectoryRole:
+        return entry.directory;
+    case CanEnterRole:
         return entry.directory || entry.linkTargetDirectory;
     case IsSymbolicLinkRole:
         return entry.symbolicLink;
@@ -86,6 +89,7 @@ QHash<int, QByteArray> SftpFileListModel::roleNames() const
         {SizeBytesRole, QByteArrayLiteral("sizeBytes")},
         {SizeTextRole, QByteArrayLiteral("sizeText")},
         {IsDirectoryRole, QByteArrayLiteral("isDirectory")},
+        {CanEnterRole, QByteArrayLiteral("canEnter")},
         {IsSymbolicLinkRole, QByteArrayLiteral("isSymbolicLink")},
         {PermissionsRole, QByteArrayLiteral("permissions")},
         {PermissionsOctalRole, QByteArrayLiteral("permissionsOctal")},
@@ -134,6 +138,7 @@ QVariantMap SftpFileListModel::entryAt(int row) const
         {QStringLiteral("name"), entry.name},
         {QStringLiteral("remotePath"), entry.path},
         {QStringLiteral("isDirectory"), entry.directory},
+        {QStringLiteral("canEnter"), entry.directory || entry.linkTargetDirectory},
         {QStringLiteral("permissions"), static_cast<int>(entry.permissions)},
     };
 }
@@ -355,6 +360,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (c->generation != transport->connectionGeneration()) {
             if (_activeTransport == transport)
                 invalidateActions();
+            c->uploads.clear();
+            c->uploadError.clear();
             c->generation = transport->connectionGeneration();
             c->entries.clear();
             c->connected = false;
@@ -371,6 +378,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (!c)
             return;
         c->connected = false;
+        c->uploads.clear();
+        c->uploadError.clear();
         c->busy = false;
         c->transferActive = false;
         c->entries.clear();
@@ -407,6 +416,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (!c)
             return;
         c->connected = false;
+        c->uploads.clear();
+        c->uploadError.clear();
         c->busy = false;
         c->transferActive = false;
         if (_activeTransport == transport) {
@@ -428,7 +439,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         c->currentPath = path.isEmpty() ? QStringLiteral("/") : path;
         c->entries = entries;
         c->busy = false;
-        c->statusMessage = tr("%1 items").arg(entries.size());
+        c->statusMessage = c->uploadError.isEmpty() ? tr("%1 items").arg(entries.size())
+                                                     : std::exchange(c->uploadError, {});
         if (_activeTransport == transport) {
             syncActiveModel();
             emit stateChanged();
@@ -456,7 +468,12 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         Context* c = _contexts.value(transport, nullptr);
         if (!c)
             return;
-        c->busy = false;
+        if (!c->uploads.isEmpty() && ++c->uploadIndex < c->uploads.size()) {
+            startNextUpload(c);
+            return;
+        }
+        c->uploads.clear();
+        c->busy = c->connected;
         c->transferActive = false;
         c->transferProgress = 0.0;
         c->transferText.clear();
@@ -475,7 +492,12 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         Context* c = _contexts.value(transport, nullptr);
         if (!c)
             return;
-        c->busy = false;
+        // 批次遇错即停，刷新已完成的条目时保留失败原因。
+        c->busy = !c->uploads.isEmpty() && c->connected;
+        c->uploads.clear();
+        c->uploadError = c->busy ? message : QString{};
+        if (c->busy)
+            c->session->listDirectory(c->currentPath);
         c->transferActive = false;
         c->statusMessage = message;
         if (_activeTransport == transport) {
@@ -547,7 +569,7 @@ SftpSession* SftpPanelController::prepareFileTransferSession(SshTransport* trans
 SftpSession* SftpPanelController::fileTransferSession(SshTransport* transport) const
 {
     Context* ctx = _contexts.value(transport, nullptr);
-    if (!ctx || !ctx->session || !ctx->connected)
+    if (!ctx || !ctx->session || !ctx->connected || !ctx->uploads.isEmpty())
         return nullptr;
     return ctx->session->isConnected() && ctx->session->isCommandQueueIdle() ? ctx->session : nullptr;
 }
@@ -561,7 +583,7 @@ bool SftpPanelController::uploadAuthorizedFile(SshTransport* transport, const Sf
 void SftpPanelController::navigateTo(const QString& remotePath)
 {
     Context* ctx = activeContext();
-    if (!ctx || !ctx->connected || !ctx->session)
+    if (!ctx || !ctx->canOperate())
         return;
     const QString cleaned = remotePath.trimmed().isEmpty() ? QStringLiteral("/") : remotePath.trimmed();
     ctx->busy = true;
@@ -603,12 +625,6 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
         return;
     }
 
-    struct UploadItem
-    {
-        QString localPath;
-        QString name;
-        bool directory{false};
-    };
     QSet<QString> remoteNames;
     for (const SftpFileInfo& entry : std::as_const(ctx->entries))
         remoteNames.insert(entry.name);
@@ -654,13 +670,9 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
             : tr("Uploading %1 items…").arg(items.size());
         if (skippedCount > 0)
             current->statusMessage = tr("Skipped %1 item(s) that cannot be uploaded.").arg(skippedCount);
-        for (const UploadItem& item : items) {
-            const QString remoteTarget = joinRemotePath(targetDir, item.name);
-            if (item.directory)
-                current->session->uploadDirectory(item.localPath, remoteTarget);
-            else
-                current->session->uploadFile(item.localPath, remoteTarget);
-        }
+        current->uploads = items;
+        current->uploadIndex = 0;
+        startNextUpload(current);
         if (!_progressDelayTimer.isActive())
             _progressDelayTimer.start();
         emit stateChanged();
@@ -674,6 +686,16 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
         return;
     }
     startUpload(ctx);
+}
+
+void SftpPanelController::startNextUpload(Context* ctx)
+{
+    const auto& item = ctx->uploads.at(ctx->uploadIndex);
+    const auto remote = joinRemotePath(ctx->currentPath, item.name);
+    if (item.directory)
+        ctx->session->uploadDirectory(item.localPath, remote);
+    else
+        ctx->session->uploadFile(item.localPath, remote);
 }
 
 void SftpPanelController::uploadLocalUrls(const QList<QUrl>& urls)
@@ -700,7 +722,7 @@ void SftpPanelController::downloadRemoteEntry(const QString& remotePath,
                                               const QString& localDirPath)
 {
     Context* ctx = activeContext();
-    if (!ctx || !ctx->connected || !ctx->session || remotePath.isEmpty() || localDirPath.isEmpty())
+    if (!ctx || !ctx->canOperate() || remotePath.isEmpty() || localDirPath.isEmpty())
         return;
     const QString name = remotePath.section(QLatin1Char('/'), -1);
     if (!isSafeSftpEntryName(name))
@@ -737,7 +759,7 @@ void SftpPanelController::createDirectory(const QString& folderName)
 {
     Context* ctx = activeContext();
     const QString trimmed = folderName.trimmed();
-    if (!ctx || !ctx->connected || !ctx->session || !isSafeSftpEntryName(trimmed))
+    if (!ctx || !ctx->canOperate() || !isSafeSftpEntryName(trimmed))
         return;
     ctx->busy = true;
     ctx->session->createDirectory(joinRemotePath(ctx->currentPath, trimmed));
@@ -748,7 +770,7 @@ void SftpPanelController::createFile(const QString& fileName)
 {
     Context* ctx = activeContext();
     const QString trimmed = fileName.trimmed();
-    if (!ctx || !ctx->connected || !ctx->session || !isSafeSftpEntryName(trimmed))
+    if (!ctx || !ctx->canOperate() || !isSafeSftpEntryName(trimmed))
         return;
     ctx->busy = true;
     ctx->session->createFile(joinRemotePath(ctx->currentPath, trimmed));
@@ -759,7 +781,7 @@ void SftpPanelController::renameEntry(const QString& remotePath, const QString& 
 {
     Context* ctx = activeContext();
     const QString trimmed = newName.trimmed();
-    if (!ctx || !ctx->connected || !ctx->session || remotePath.isEmpty() || !isSafeSftpEntryName(trimmed))
+    if (!ctx || !ctx->canOperate() || remotePath.isEmpty() || !isSafeSftpEntryName(trimmed))
         return;
     const QString target = joinRemotePath(parentRemotePath(remotePath), trimmed);
     ctx->busy = true;
@@ -770,7 +792,7 @@ void SftpPanelController::renameEntry(const QString& remotePath, const QString& 
 void SftpPanelController::changePermissions(const QString& remotePath, quint32 permissions)
 {
     Context* ctx = activeContext();
-    if (!ctx || !ctx->connected || !ctx->session || remotePath.isEmpty())
+    if (!ctx || !ctx->canOperate() || remotePath.isEmpty())
         return;
     ctx->busy = true;
     ctx->session->changePermissions(remotePath, permissions & 07777u);
@@ -780,7 +802,7 @@ void SftpPanelController::changePermissions(const QString& remotePath, quint32 p
 void SftpPanelController::removeEntry(const QString& remotePath, bool isDirectory)
 {
     Context* ctx = activeContext();
-    if (!ctx || !ctx->connected || !ctx->session || remotePath.isEmpty())
+    if (!ctx || !ctx->canOperate() || remotePath.isEmpty())
         return;
     confirmAction(tr("Delete remote entry"),
                   tr("Delete %1 on remote host?").arg(remotePath), tr("Delete"),
@@ -811,7 +833,7 @@ void SftpPanelController::requestSyncTerminalToSftpPath()
 
 void SftpPanelController::requestSyncSftpFromTerminalPath()
 {
-    if (Context* ctx = activeContext(); ctx && ctx->connected) {
+    if (Context* ctx = activeContext(); ctx && ctx->connected && !ctx->busy) {
         ctx->busy = true;
         ctx->statusMessage = tr("Reading terminal directory…");
         emit stateChanged();

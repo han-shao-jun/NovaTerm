@@ -807,6 +807,12 @@ bool removeRemoteDirectoryRecursively(
            && running.load(std::memory_order_acquire)) {
         const QString directoryPath = pendingDirectories.dequeue();
         const QByteArray encodedDirectory = directoryPath.toUtf8();
+        // 列表可能已经过期。opendir 会跟随目录链接，递归前先核实条目自身的类型。
+        SftpAttributesPtr dirInfo{sftp_lstat(sftp, encodedDirectory.constData()), &sftp_attributes_free};
+        if (!dirInfo || dirInfo->type != SSH_FILEXFER_TYPE_DIRECTORY) {
+            error = SftpSession::tr("Cannot open remote directory %1").arg(directoryPath);
+            return false;
+        }
         SftpDirectoryPtr directory{
             sftp_opendir(sftp, encodedDirectory.constData()),
             &sftp_closedir};

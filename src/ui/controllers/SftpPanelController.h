@@ -42,7 +42,8 @@ public:
         RemotePathRole,
         SizeBytesRole,
         SizeTextRole,
-        IsDirectoryRole,
+        IsDirectoryRole,  ///< 实际目录，决定是否递归删除。
+        CanEnterRole,     ///< 仅用于导航，包含指向目录的链接。
         IsSymbolicLinkRole,
         PermissionsRole,
         PermissionsOctalRole,
@@ -61,7 +62,7 @@ public:
     [[nodiscard]] int sortColumn() const noexcept { return _sortColumn; }
     [[nodiscard]] bool sortAscending() const noexcept { return _sortAscending; }
     Q_INVOKABLE void toggleSort(int column);
-    /** @brief 返回指定行的条目元数据（name/remotePath/isDirectory/permissions）。 */
+    /** @brief 返回指定行的条目元数据（name/remotePath/isDirectory/canEnter/permissions）。 */
     Q_INVOKABLE QVariantMap entryAt(int row) const;
     /** @brief 按远端路径查找当前行号，未找到返回 -1。 */
     Q_INVOKABLE int rowForPath(const QString& remotePath) const;
@@ -158,6 +159,12 @@ signals:
     void syncSftpFromTerminalRequested();
 
 private:
+    struct UploadItem {
+        QString localPath;
+        QString name;
+        bool directory;
+    };
+
     struct Context
     {
         QPointer<SshTransport> transport;
@@ -172,8 +179,14 @@ private:
         bool transferActive{false};
         double transferProgress{0.0};
         QString transferText;
+        QVector<UploadItem> uploads;
+        qsizetype uploadIndex{0};
+        QString uploadError;
+
+        bool canOperate() const { return connected && session && uploads.isEmpty(); }
     };
 
+    void startNextUpload(Context* ctx);
     void invalidateActions();
     void confirmAction(const QString& title, const QString& message, const QString& accept,
                        std::function<void(Context*)> action);
