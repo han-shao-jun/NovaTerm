@@ -77,6 +77,7 @@ SSH 使用 libssh，渲染使用 QRhi，界面使用 ElaWidgetTools。
 - 避免覆盖 Ela 控件自带 QSS 或运行期替换应用 style；需要库内绘制接口的适配组件放回 Ela 库内。
 - `third_party/` 使用仓库内源码。ElaWidgetTools、libssh、libvterm 可做有依据的本地修正；libtelnet 与 LZ4 保持上游源码不改。
 - 新增 Ela 源文件后显式重新配置 CMake；新增依赖须核对构建、部署和许可证材料。
+- 不堆死代码，不堆没有收益的代码，不堆复杂设计模式，不堆复杂数据结构设计
 
 ## 构建与验证
 

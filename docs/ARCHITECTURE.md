@@ -85,6 +85,13 @@ MainWindow 在模态对话框销毁后逐个记录历史并创建终端；编辑
 
 负责窗口、标签、设置、输入事件、选择和用户反馈。UI 不解析 ANSI，不持有 libvterm，不实现 Transport 缓冲策略。每个终端标签的 `TerminalView` 拥有并驱动一个 `TerminalSession`（1 View : 1 Session），Session 内聚合 Core、Transport 与 InputPump；竞争窗口中的未入队输入由 `SessionInputPump` 暂存，不由 `TerminalView` 保存。
 
+并行的 `NovaTermQml` 目标由 `WorkspaceController` 管理标签，每个拥有会话的
+`TerminalPaneController` 独占一个 `TerminalSession`。工作区共用一个 `TerminalItem`，
+切换时先解除原窗格的输入、核心和尺寸绑定，再绑定活动窗格。QML 通过
+`ControllerTypes.h` 引用应用提供的控制器。连接对话框按协议拆分表单，SSH 历史
+通过 `CredentialStore` 存取密码或私钥口令，模型只持久化 `credentialRef`。
+SFTP 待确认操作绑定原连接和代际，目录同步在交互 Shell 中通过 OSC 2 获取 `$PWD`。
+
 设置弹窗使用 ElaDialog 自动保留的标题栏空间，外层布局不再重复添加上边距。
 设置页自身顶部留 8 px，内容布局直接从语言分组开始，不再叠加额外的 30 px
 空白。程序主题与终端外观仍为两个独立设置入口。

@@ -40,6 +40,10 @@ SSH 会话可通过 SFTP 面板管理远端文件，也可打开系统资源监�
 XMODEM 接收可填写真实文件长度，留空时保留末包填充；YMODEM/ZMODEM 接收选择目录。
 已有接收文件不会被覆盖，接收目录需支持硬链接。
 
+### 终端缩放
+
+在 QML 版中，按住 Ctrl 滚动鼠标滚轮，或用 `Ctrl + +`、`Ctrl + -` 调整终端字号。`Ctrl + 0` 恢复设置中的字号。窗口或侧栏改变终端可用空间时，行列数会随之调整。
+
 ### 打开网页链接
 
 在终端或滚动历史中按住 Ctrl，将鼠标移到网址上，手形光标和下划线会标出链接范围。
@@ -116,6 +120,9 @@ cmake --build build --parallel 4
 
 将 `CMAKE_PREFIX_PATH` 替换为本机 Qt SDK 路径。项目也提供按平台预置的路径，
 与本机一致时可以省略该参数。已有构建目录应继续使用原生成器；切换生成器请新建目录。
+
+QML 版 `NovaTermQml` 默认不构建。配置时加 `-DNOVATERM_BUILD_QML=ON` 启用，需要 Qt Quick、Quick Controls 2
+与 Qt Labs QmlModels 模块；界面库 HuskarUI 已随仓库提供于 `third_party/HuskarUI`。
 
 ### Windows
 
@@ -204,4 +211,6 @@ Windows 发行包随附微软 ConPTY 运行时（`conpty.dll`、`OpenConsole.exe
 [MIT](third_party/conpty-1.25.261109001/LICENSE)，来源与哈希见
 [说明](third_party/conpty-1.25.261109001/README.md)；本地 Shell 优先使用它，
 设置环境变量 `NOVATERM_CONPTY=system` 可改用系统 ConPTY。
+QML 版使用的 HuskarUI 采用 [MIT](third_party/HuskarUI/LICENSE)，其内含的
+QWindowKit 采用 [Apache-2.0](third_party/HuskarUI/3rdparty/qwindowkit/LICENSE)。
 其他依赖的许可见各自源码目录。
