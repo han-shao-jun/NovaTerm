@@ -1,0 +1,12 @@
+{
+    "__style__": {
+        "fontFamily": "@fontPrimaryFamily",
+        "fontSize": "@fontPrimarySize",
+        "colorTip": "@colorPrimary",
+        "colorIndicator": "@colorPrimary",
+        "colorProgressBar": "@colorPrimary",
+        "colorProgressTrack": "@colorFillSecondary",
+        "colorContentMask": "$alpha(@colorBgContainer, 0.4)",
+        "colorFullscreenMask": "@colorBgMask"
+    }
+}
