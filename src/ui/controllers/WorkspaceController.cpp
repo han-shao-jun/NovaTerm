@@ -7,6 +7,7 @@
 #include "session/LocalShellProfile.h"
 #include "session/RuntimeConfigCodec.h"
 #include "session/SessionDirectory.h"
+#include "session/ShellIntegration.h"
 #include "session/TerminalSession.h"
 #include "transport/SerialTransport.h"
 #include "transport/SshTransport.h"
@@ -22,6 +23,11 @@
 namespace NovaTerm::Ui {
 
 namespace {
+
+quint16 checkedPort(int port)
+{
+    return port > 0 && port <= 65535 ? static_cast<quint16>(port) : 0;
+}
 
 /** @brief 将传输层实例映射为与 SessionHistoryModel 一致的 TransportKind 整数值。 */
 int transportKindFor(const TerminalPaneController* pane)
@@ -370,7 +376,7 @@ QString WorkspaceController::createSshTab(const QString& host,
 {
     SshConfig cfg;
     cfg.host = host.trimmed();
-    cfg.port = static_cast<quint16>(std::clamp(port, 1, 65535));
+    cfg.port = checkedPort(port);
     cfg.username = username.trimmed();
     cfg.password = password;
     cfg.privateKeyPath = privateKeyPath.trimmed();
@@ -387,7 +393,11 @@ QString WorkspaceController::createSshTab(const QString& host,
     cfg.keepAliveSeconds = std::max(0, keepAliveSeconds);
     cfg.label = label.trimmed();
 
-    // 输入边界校验：无效配置不启动、不写历史。
+    return startSsh(std::move(cfg), saveHistory);
+}
+
+QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QString& savedId)
+{
     if (!cfg.isValid()) {
         _lastCreateError = tr("Provide a host, user name and the credentials for the "
                               "selected authentication method.");
@@ -396,10 +406,14 @@ QString WorkspaceController::createSshTab(const QString& host,
     _lastCreateError.clear();
 
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSsh(cfg);
-    QString historyId;
-    if (saveHistory && _historyModel)
+    cfg.environment = ShellIntegration::startupEnvironmentFor(runtime);
+    QString historyId = savedId;
+    if (saveHistory && _historyModel) {
         historyId = _historyModel->recordSession(runtime, {}, cfg.authMethod == QStringLiteral("password")
                                                     ? cfg.password : cfg.keyPassphrase);
+        if (historyId.isEmpty() && _promptService)
+            _promptService->notify(tr("Open Session"), tr("Could not save the SSH session or credential."));
+    }
 
     const QString baseTitle = cfg.label.isEmpty()
         ? (cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host))
@@ -423,7 +437,7 @@ QString WorkspaceController::createTelnetTab(const QString& host,
 {
     TelnetConfig cfg;
     cfg.host = host.trimmed();
-    cfg.port = static_cast<quint16>(std::clamp(port, 1, 65535));
+    cfg.port = checkedPort(port);
     cfg.keepAliveSeconds = std::max(0, keepAliveSeconds);
     cfg.label = label.trimmed();
     if (!terminalType.trimmed().isEmpty())
@@ -528,7 +542,7 @@ bool WorkspaceController::updateSavedSsh(const QString& sessionId,
         return false;
     SshConfig cfg;
     cfg.host = host.trimmed();
-    cfg.port = static_cast<quint16>(std::clamp(port, 1, 65535));
+    cfg.port = checkedPort(port);
     cfg.username = username.trimmed();
     cfg.privateKeyPath = privateKeyPath.trimmed();
     cfg.authMethod = authMethod.trimmed().isEmpty()
@@ -566,7 +580,7 @@ bool WorkspaceController::updateSavedTelnet(const QString& sessionId,
         return false;
     TelnetConfig cfg;
     cfg.host = host.trimmed();
-    cfg.port = static_cast<quint16>(std::clamp(port, 1, 65535));
+    cfg.port = checkedPort(port);
     cfg.keepAliveSeconds = std::max(0, keepAliveSeconds);
     cfg.label = label.trimmed();
     if (!terminalType.trimmed().isEmpty())
@@ -641,19 +655,28 @@ QString WorkspaceController::openSavedSession(const QString& sessionId)
             rt.transport.value(QStringLiteral("wslDistribution")).toString());
         break;
     case TransportKind::Ssh: {
-        const auto cfg = NovaTerm::RuntimeConfigCodec::toSsh(
+        auto cfg = NovaTerm::RuntimeConfigCodec::toSsh(
             rt, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
+        if (!cfg.port) {
+            _lastCreateError = tr("Provide a host address and a valid port.");
+            break;
+        }
         const QString secret = _historyModel->sshSecret(rt);
+        const auto current = _historyModel->findById(sessionId);
+        if (!current || current->runtimeSnapshot.transport != rt.transport
+            || current->runtimeSnapshot.credentialRef != rt.credentialRef) {
+            _lastCreateError = tr("The saved session changed. Open it again.");
+            break;
+        }
         const bool password = cfg.authMethod == QStringLiteral("password");
         if (secret.isEmpty() && (password || !rt.credentialRef.isEmpty())) {
             // 由连接对话框接收该信号并打开 SSH 表单补输凭据。
+            _pendingSsh = {sessionId, rt.transport};
             emit sshAuthenticationRequired(sessionId);
             return {};
         }
-        paneId = createSshTab(cfg.host, cfg.port, cfg.username, password ? secret : QString{},
-                              cfg.privateKeyPath, cfg.keepAliveSeconds,
-                              cfg.label, /*saveHistory=*/false,
-                              cfg.authMethod, password ? QString{} : secret, cfg.terminalType);
+        (password ? cfg.password : cfg.keyPassphrase) = secret;
+        paneId = startSsh(std::move(cfg), false, sessionId);
         break;
     }
     case TransportKind::Telnet: {
@@ -879,11 +902,21 @@ void WorkspaceController::closeAllPanes()
     emitActivePanelContexts();
 }
 
-void WorkspaceController::bindPaneToSavedSession(const QString& paneId, const QString& sessionId)
+QString WorkspaceController::reconnectSavedSsh(const QString& sessionId, const QString& secret)
 {
-    const int row = indexOfPaneId(paneId);
-    if (row >= 0)
-        bindHistory(_panes.at(row), sessionId);
+    const auto saved = _historyModel ? _historyModel->findById(sessionId) : std::nullopt;
+    if (!saved || _pendingSsh.sessionId != sessionId || saved->runtimeSnapshot.transportKind != TransportKind::Ssh
+        || _pendingSsh.transport != saved->runtimeSnapshot.transport) {
+        _lastCreateError = tr("The saved session changed. Open it again.");
+        return {};
+    }
+    auto cfg = NovaTerm::RuntimeConfigCodec::toSsh(saved->runtimeSnapshot,
+                                                  NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
+    (cfg.authMethod == QStringLiteral("password") ? cfg.password : cfg.keyPassphrase) = secret;
+    const auto paneId = startSsh(std::move(cfg), false, sessionId);
+    if (!paneId.isEmpty())
+        _pendingSsh = {};
+    return paneId;
 }
 
 void WorkspaceController::bindHistory(TerminalPaneController* pane, const QString& historySessionId)

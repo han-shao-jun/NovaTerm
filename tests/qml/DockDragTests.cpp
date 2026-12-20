@@ -516,6 +516,24 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!connDlg->property("open").toBool());
 
+        // 两个缺少凭据的 SSH 会话依序提示，取消第一个也不能丢失第二个。
+        SshConfig ssh;
+        ssh.host = QStringLiteral("one.invalid");
+        ssh.username = QStringLiteral("alice");
+        const auto first = historyModel.recordSession(NovaTerm::RuntimeConfigCodec::fromSsh(ssh));
+        ssh.host = QStringLiteral("two.invalid");
+        const auto second = historyModel.recordSession(NovaTerm::RuntimeConfigCodec::fromSsh(ssh));
+        auto* sidebar = window->findChild<QQuickItem*>(QStringLiteral("sessionSidebar"));
+        QVERIFY(sidebar);
+        const QVariant ids = QStringList{first, second};
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "openSessionsRequested", Q_ARG(QVariant, ids)));
+        QCOMPARE(connDlg->property("editingSessionId").toString(), first);
+        auto* host = connDlg->findChild<QQuickItem*>(QStringLiteral("sshHostInput"));
+        QVERIFY(host && !host->isEnabled());
+        connDlg->setProperty("open", false);
+        QTRY_COMPARE(connDlg->property("editingSessionId").toString(), second);
+        QVERIFY(connDlg->property("open").toBool());
+        connDlg->setProperty("open", false);
         QObject::disconnect(retranslateConn);
         window->close();
     }

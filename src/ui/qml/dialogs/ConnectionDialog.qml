@@ -291,6 +291,7 @@ Item {
 
                         SshForm {
                             id: sshForm
+                            credentialsOnly: dialogOverlay.reconnecting
                             visible: dialogOverlay.protocolIndex === 1
                             appController: dialogOverlay.appController
                             onSubmitRequested: dialogOverlay.submitForm()

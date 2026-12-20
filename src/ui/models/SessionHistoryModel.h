@@ -69,7 +69,7 @@ public:
     QString recordSession(const RuntimeConfig& runtime,
                           const QString& credentialRef = {}, const QString& secret = {});
     bool updateSession(const QString& sessionId, const RuntimeConfig& runtime,
-                       const QString& secret = {});
+                       const QString& secret = {}, bool keepCredential = true);
     Q_INVOKABLE bool removeSession(const QString& sessionId);
     Q_INVOKABLE bool setRelaxedPermissions(const QString& sessionId, bool enabled);
     /** @brief 判断指定会话当前是否处于可见列表行（未因折叠或过滤隐藏）。 */

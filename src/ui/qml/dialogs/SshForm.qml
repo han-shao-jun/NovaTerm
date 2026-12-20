@@ -9,6 +9,7 @@ import NovaTerm.App
 ColumnLayout {
     id: form
     property AppController appController: null
+    property bool credentialsOnly: false
     property bool showSshPassword: false
     property bool showKeyPassphrase: false
     property int authMethodIndex: 0
@@ -55,7 +56,10 @@ ColumnLayout {
         if ((reconnecting || !editingSessionId) && authMethod === "password" && !secret) {
             return qsTr("Please enter the SSH password.");
         }
-        if (editingSessionId.length > 0 && !reconnecting) {
+        if (reconnecting) {
+            if (!workspaceController.reconnectSavedSsh(editingSessionId, secret))
+                return workspaceController.lastCreateError() || qsTr("Could not open the SSH session.");
+        } else if (editingSessionId.length > 0) {
             if (!workspaceController.updateSavedSsh(
                 editingSessionId, host, sshPortSpin.value, user,
                 sshKeyInput.text, sshKeepAliveSpin.value, sshLabelInput.text,
@@ -67,12 +71,10 @@ ColumnLayout {
             const paneId = workspaceController.createSshTab(
                 host, sshPortSpin.value, user, sshPassInput.text,
                 sshKeyInput.text, sshKeepAliveSpin.value, sshLabelInput.text,
-                !reconnecting, authMethod, sshPassphraseInput.text, termType);
+                true, authMethod, sshPassphraseInput.text, termType);
             // 控制器在输入边界校验失败时不启动会话、不写历史，并给出原因。
             if (!paneId)
                 return workspaceController.lastCreateError() || qsTr("Could not open the SSH session.");
-            if (reconnecting && editingSessionId.length > 0)
-                workspaceController.bindPaneToSavedSession(paneId, editingSessionId);
         }
         return "";
     }
@@ -91,6 +93,7 @@ ColumnLayout {
 
         ColumnLayout {
             id: sshConnCol
+            enabled: !form.credentialsOnly
             anchors.fill: parent
             anchors.margins: 12
             spacing: 8
@@ -159,6 +162,7 @@ ColumnLayout {
                 HusText { text: qsTr("Authentication"); Layout.preferredWidth: 140 }
                 HusSelect {
                     id: sshAuthCombo
+                    enabled: !form.credentialsOnly
                     Layout.fillWidth: true
                     clearEnabled: false
                     model: [
@@ -172,6 +176,7 @@ ColumnLayout {
                 HusText { text: qsTr("User Name"); Layout.preferredWidth: 140 }
                 HusInput {
                     id: sshUserInput
+                    enabled: !form.credentialsOnly
                     Layout.fillWidth: true
                     clearEnabled: true
                     placeholderText: qsTr("User name")
@@ -209,6 +214,7 @@ ColumnLayout {
                 HusText { visible: sshAuthCombo.currentIndex === 1; text: qsTr("Private Key"); Layout.preferredWidth: 140 }
                 RowLayout {
                     visible: sshAuthCombo.currentIndex === 1
+                    enabled: !form.credentialsOnly
                     Layout.fillWidth: true
                     spacing: 8
                     HusInput {
@@ -266,6 +272,7 @@ ColumnLayout {
 
         ColumnLayout {
             id: sshTermCol
+            enabled: !form.credentialsOnly
             anchors.fill: parent
             anchors.margins: 12
             spacing: 8

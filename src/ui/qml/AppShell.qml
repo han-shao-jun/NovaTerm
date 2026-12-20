@@ -33,6 +33,16 @@ HusWindow {
 
     // 标题栏右侧历史会话浮层与停靠面板状态
     property bool sessionsPanelOpen: false
+    property var pendingSessionIds: []
+
+    function openNextSessions() {
+        while (pendingSessionIds.length && workspaceController && !connectionDialog.open) {
+            const id = pendingSessionIds.shift();
+            workspaceController.openSavedSession(id);
+        }
+        if (!connectionDialog.open)
+            restoreTerminalFocus();
+    }
     property bool sftpDockVisible: true
     property bool monitorDockVisible: true
     property string sftpDockArea: "left"     // "left" | "right" | "top" | "bottom"
@@ -1500,11 +1510,8 @@ HusWindow {
             onOpenSessionsRequested: function(sessionIds) {
                 root.sessionsPanelOpen = false;
                 sessionSidebar.closeContextMenu();
-                if (root.workspaceController) {
-                    for (let i = 0; i < sessionIds.length; ++i)
-                        root.workspaceController.openSavedSession(sessionIds[i]);
-                }
-                root.restoreTerminalFocus();
+                root.pendingSessionIds = sessionIds.slice();
+                root.openNextSessions();
             }
             onEditSessionRequested: function(sessionId) {
                 if (root.historyModel) {
@@ -1547,7 +1554,12 @@ HusWindow {
             historyModel: root.historyModel
             appController: root.appController
             workspaceController: root.workspaceController
-            onClosed: root.restoreTerminalFocus()
+            onClosed: {
+                if (root.pendingSessionIds.length)
+                    Qt.callLater(root.openNextSessions);
+                else
+                    root.restoreTerminalFocus();
+            }
         }
 
         SettingsDialog {

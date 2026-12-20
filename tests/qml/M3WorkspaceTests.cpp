@@ -27,6 +27,7 @@
 
 #include "husapp.h"
 #include "credential/CredentialStore.h"
+#include "transport/SshTransport.h"
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQuickItem>
@@ -82,6 +83,74 @@ private slots:
 
         SessionHistoryModel model;
         QVERIFY(model.findById(meta.sessionId.toString(QUuid::WithoutBraces)).has_value());
+    }
+
+    void failedCredentialReplacementKeepsHistory()
+    {
+        QTemporaryDir dir;
+        struct FailingStore final : CredentialStore {
+            MemoryCredentialStore store;
+            bool fail{false};
+            bool put(const QString& ref, const QByteArray& secret) override { return !fail && store.put(ref, secret); }
+            std::optional<QByteArray> get(const QString& ref) const override { return store.get(ref); }
+            bool remove(const QString& ref) override { return store.remove(ref); }
+        } store;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        model.setCredentialStore(&store);
+        SshConfig cfg;
+        cfg.host = QStringLiteral("test.invalid");
+        cfg.username = QStringLiteral("alice");
+        const auto runtime = NovaTerm::RuntimeConfigCodec::fromSsh(cfg);
+        const auto id = model.recordSession(runtime, {}, QStringLiteral("first"));
+        QVERIFY(!id.isEmpty());
+        store.fail = true;
+        QVERIFY(model.recordSession(runtime, {}, QStringLiteral("second")).isEmpty());
+        model.reload();
+        QCOMPARE(model.sshSecret(model.findById(id)->runtimeSnapshot), QStringLiteral("first"));
+    }
+
+    void sshPromptBindsOnlyTheOriginalTarget()
+    {
+        QTemporaryDir dir;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        WorkspaceController workspace(nullptr, nullptr, {}, &model);
+        SshConfig cfg;
+        cfg.host = QStringLiteral("127.0.0.1");
+        cfg.port = 1;
+        cfg.username = QStringLiteral("test");
+        cfg.interactiveShellKind = QStringLiteral("posix");
+        const auto id = model.recordSession(NovaTerm::RuntimeConfigCodec::fromSsh(cfg));
+        QVERIFY(workspace.openSavedSession(id).isEmpty());
+        cfg.username = QStringLiteral("changed");
+        QVERIFY(model.updateSession(id, NovaTerm::RuntimeConfigCodec::fromSsh(cfg)));
+        QVERIFY(model.setRelaxedPermissions(id, true));
+        QVERIFY(workspace.reconnectSavedSsh(id, QStringLiteral("test")).isEmpty());
+        QCOMPARE(workspace.rowCount(), 0);
+        QVERIFY(workspace.openSavedSession(id).isEmpty());
+        QVERIFY(!workspace.reconnectSavedSsh(id, QStringLiteral("test")).isEmpty());
+        auto* ssh = qobject_cast<SshTransport*>(workspace.activePane()->transport());
+        QVERIFY(ssh && workspace.relaxedPreference(ssh));
+        QCOMPARE(ssh->sessionConfig().username, cfg.username);
+        QCOMPARE(ssh->sessionConfig().interactiveShellKind, cfg.interactiveShellKind);
+        QVERIFY(ssh->sessionConfig().environment.contains(QStringLiteral("PROMPT_COMMAND")));
+        QVERIFY(workspace.reconnectSavedSsh(id, QStringLiteral("test")).isEmpty());
+        workspace.closeAllPanes();
+    }
+
+    void invalidPortMustNotOpenOrSave()
+    {
+        QTemporaryDir dir;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        WorkspaceController workspace(nullptr, nullptr, {}, &model);
+        TelnetConfig cfg;
+        cfg.host = QStringLiteral("127.0.0.1");
+        auto rt = NovaTerm::RuntimeConfigCodec::fromTelnet(cfg);
+        rt.transport[QStringLiteral("port")] = 70000;
+        const auto id = model.recordSession(rt);
+        QVERIFY(!id.isEmpty());
+        QVERIFY(workspace.openSavedSession(id).isEmpty());
+        QVERIFY(workspace.createSshTab(cfg.host, 0, QStringLiteral("alice"), QStringLiteral("pw"), {}, 0, {}).isEmpty());
+        QCOMPARE(workspace.rowCount(), 0);
     }
 
     void credentialsStayOutsideHistory()

@@ -2328,6 +2328,14 @@ Overwrite it?</source>
 <context>
     <name>NovaTerm::Ui::WorkspaceController</name>
     <message>
+        <source>The saved session changed. Open it again.</source>
+        <translation>已保存的会话发生变化，请重新打开。</translation>
+    </message>
+    <message>
+        <source>Could not save the SSH session or credential.</source>
+        <translation>无法保存 SSH 会话或凭据。</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/controllers/WorkspaceController.cpp" line="+26"/>
         <source>Provide a valid MCP prompt regular expression, or leave it empty to disable commands.</source>
         <translation>请输入有效的 MCP 提示符正则表达式，或留空禁用命令。</translation>

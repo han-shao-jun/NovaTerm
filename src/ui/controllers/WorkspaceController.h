@@ -24,6 +24,7 @@ class ITransport;
 class SerialFileTransferController;
 class SessionDirectory;
 class SshTransport;
+struct SshConfig;
 class TerminalSession;
 
 namespace NovaTerm {
@@ -101,13 +102,8 @@ public:
                                             int shellType = 0,
                                             const QString& wslDistribution = {});
 
-    /**
-     * @brief 将补输凭据后新开的窗格关联回原历史会话。
-     *
-     * openSavedSession 缺少凭据时转由 SSH 表单新建标签（不写历史），须经此恢复关联，
-     * MCP 宽松权限偏好才会读取并回写到该历史会话。
-     */
-    Q_INVOKABLE void bindPaneToSavedSession(const QString& paneId, const QString& sessionId);
+    /** @brief 补输仅接受凭据，连接参数来自发起请求时的历史记录。 */
+    Q_INVOKABLE QString reconnectSavedSsh(const QString& sessionId, const QString& secret);
 
     Q_INVOKABLE QString createSshTab(const QString& host,
                                      int port,
@@ -226,6 +222,8 @@ private:
         QVariantMap transport;
     };
 
+    HistoryBinding _pendingSsh;
+    QString startSsh(SshConfig cfg, bool saveHistory, const QString& savedId = {});
     TerminalPaneController* allocatePane(const QString& baseTitle);
     int indexOfPaneId(const QString& paneId) const;
     void notifyRowChanged(TerminalPaneController* pane);

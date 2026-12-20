@@ -206,7 +206,7 @@ QString SessionHistoryModel::sshSecret(const RuntimeConfig& runtime) const
 }
 
 bool SessionHistoryModel::updateSession(const QString& sessionId, const RuntimeConfig& runtime,
-                                        const QString& secret)
+                                        const QString& secret, bool keepCredential)
 {
     const auto previous = findById(sessionId);
     if (!previous || previous->runtimeSnapshot.transportKind != runtime.transportKind)
@@ -222,7 +222,7 @@ bool SessionHistoryModel::updateSession(const QString& sessionId, const RuntimeC
             if (!_credentials || !_credentials->put(ref, secret.toUtf8()))
                 return false;
             updated.credentialRef = ref;
-        } else if (before.host == after.host && before.port == after.port
+        } else if (keepCredential && before.host == after.host && before.port == after.port
                    && before.username == after.username && before.authMethod == after.authMethod
                    && before.privateKeyPath == after.privateKeyPath) {
             updated.credentialRef = old.credentialRef;
@@ -314,64 +314,22 @@ QString SessionHistoryModel::recordSession(const RuntimeConfig& runtime,
     }
 
     if (existingIndex >= 0) {
-        // 与旧 Widgets 版 SessionPanel::upsert 保持一致：同一连接目标原位更新并复用 sessionId。
-        const SessionId existingId = _allSessions.at(existingIndex).sessionId;
-        const RuntimeConfig old = _allSessions.at(existingIndex).runtimeSnapshot;
+        const auto id = _allSessions.at(existingIndex).sessionId.toString(QUuid::WithoutBraces);
+        // 替换凭据与编辑历史使用同一提交路径，写入失败保留原记录。
         RuntimeConfig updated = runtime;
-        QString newCredentialRef;
-        if (runtime.transportKind == TransportKind::Ssh && !secret.isEmpty()) {
-            if (_credentials) {
-                const QString ref = QStringLiteral("history-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
-                if (_credentials->put(ref, secret.toUtf8())) {
-                    newCredentialRef = ref;
-                    updated.credentialRef = ref;
-                }
-            }
-        } else {
-            updated.credentialRef = credentialRef;
-        }
-
-        // 密钥环操作可能进入嵌套事件循环，写盘前重新按 sessionId 核对原记录。
-        int targetIdx = -1;
-        for (int i = 0; i < _allSessions.size(); ++i) {
-            if (_allSessions.at(i).sessionId == existingId
-                && _allSessions.at(i).runtimeSnapshot.transport == old.transport
-                && _allSessions.at(i).runtimeSnapshot.credentialRef == old.credentialRef) {
-                targetIdx = i;
-                break;
-            }
-        }
-        if (targetIdx >= 0) {
-            auto& meta = _allSessions[targetIdx];
-            const bool oldRelaxed = meta.mcpRelaxedPermissions;
-            if (old.transport != updated.transport)
-                meta.mcpRelaxedPermissions = false;
-            meta.runtimeSnapshot = updated;
-            if (!saveAll()) {
-                meta.runtimeSnapshot = old;
-                meta.mcpRelaxedPermissions = oldRelaxed;
-                if (_credentials && !newCredentialRef.isEmpty())
-                    _credentials->remove(newCredentialRef);
-                return {};
-            }
-            _display[targetIdx] = makeDisplayCache(meta);
-            rebuildRows();
-            if (_credentials && !old.credentialRef.isEmpty() && old.credentialRef != updated.credentialRef)
-                _credentials->remove(old.credentialRef);
-            return existingId.toString(QUuid::WithoutBraces);
-        }
-        if (_credentials && !newCredentialRef.isEmpty())
-            _credentials->remove(newCredentialRef);
+        updated.credentialRef = credentialRef;
+        return updateSession(id, updated, secret, false) ? id : QString{};
     }
 
     SessionRestoreMetadata meta;
     meta.sessionId = QUuid::createUuid();
     meta.runtimeSnapshot = runtime;
     meta.runtimeSnapshot.credentialRef = credentialRef;
-    if (_credentials && !secret.isEmpty() && runtime.transportKind == TransportKind::Ssh) {
+    if (!secret.isEmpty() && runtime.transportKind == TransportKind::Ssh) {
         const QString ref = QStringLiteral("history-") + meta.sessionId.toString(QUuid::WithoutBraces);
-        if (_credentials->put(ref, secret.toUtf8()))
-            meta.runtimeSnapshot.credentialRef = ref;
+        if (!_credentials || !_credentials->put(ref, secret.toUtf8()))
+            return {};
+        meta.runtimeSnapshot.credentialRef = ref;
     }
     meta.mcpRelaxedPermissions = false;
 
