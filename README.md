@@ -127,6 +127,10 @@ QML 版 `NovaTermQml` 默认不构建。配置时加 `-DNOVATERM_BUILD_QML=ON` �
 QML 版使用 `--no-mcp` 可禁用 MCP 接入并启用临时预览存储。传入 `--config`、`--sessions-file`、
 `--capture-png` 或 `--smoke-exit-ms` 也会进入预览模式，显式指定的配置和会话文件仍会保存。
 
+启用 QML 和基准目标后，可构建 `novaterm_render_compare`，在同一显示环境分别传入
+`widgets` 和 `qml`，比较输入到渲染版本追平的耗时、进程 CPU 时间和连续输出吞吐。
+对比时请核对两次输出的终端行列数一致。
+
 ### Windows
 
 首次构建前运行 OpenSSL 预编译脚本，PATH 中需要 `perl.exe` 和 `nasm.exe`：

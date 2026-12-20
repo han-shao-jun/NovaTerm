@@ -106,6 +106,8 @@ public:
     [[nodiscard]] bool searchActive() const noexcept { return _searchActive; }
     void setSearchActive(bool active);
 
+    /** @brief GUI 线程收到渲染回执的最新内容版本。 */
+    [[nodiscard]] quint64 lastRenderedRevision() const noexcept { return _handoff.baseRevision(); }
     [[nodiscard]] quint64 framesRendered() const noexcept;
     [[nodiscard]] quint64 resourceGeneration() const noexcept;
     [[nodiscard]] quint64 releaseCount() const noexcept;

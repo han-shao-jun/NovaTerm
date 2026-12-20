@@ -1088,6 +1088,30 @@ if(NOVATERM_BUILD_BENCHMARKS)
             ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
             ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
     )
+    if(NOVATERM_BUILD_QML)
+        qt_add_executable(novaterm_render_compare
+            benchmarks/renderer/RenderCompare.cpp
+            ${PROJECT_SOURCE_DIR}/src/renderer/RenderCommandBuffer.cpp
+            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
+            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalRenderer.cpp
+            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
+            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
+            ${NOVATERM_P5_RENDERER_SOURCES}
+        )
+        target_include_directories(novaterm_render_compare PRIVATE ${PROJECT_SOURCE_DIR}/src)
+        target_link_libraries(novaterm_render_compare PRIVATE novaterm_core Qt6::Quick Qt6::Widgets Qt6::GuiPrivate)
+        qt_add_shaders(novaterm_render_compare compare_shaders
+            BASE ${PROJECT_SOURCE_DIR}
+            PREFIX "/shaders"
+            FILES
+                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
+                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
+                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
+                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
+        )
+    endif()
     if(BUILD_TESTING AND NOVATERM_RUN_GPU_ACCEPTANCE_TESTS)
         add_test(NAME novaterm_renderer_p5_gpu_acceptance
             COMMAND novaterm_renderer_p5_gpu_benchmark
