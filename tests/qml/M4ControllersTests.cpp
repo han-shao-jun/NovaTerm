@@ -12,6 +12,9 @@
  */
 
 #include "session/RuntimeConfigCodec.h"
+#include "session/TerminalSession.h"
+#include "mcp/McpService.h"
+#include "credential/CredentialStore.h"
 #include "session/SftpSession.h"
 #include "transport/SshTransport.h"
 #include "session/SftpDirectoryListing.h"
@@ -48,6 +51,33 @@ private slots:
         QVERIFY(!model.entryAt(0).value(QStringLiteral("isDirectory")).toBool());
         QVERIFY(model.data(model.index(0, 0), SftpFileListModel::CanEnterRole).toBool());
         QVERIFY(model.entryAt(0).value(QStringLiteral("canEnter")).toBool());
+    }
+
+    void importRefusesChangedIdentity()
+    {
+        QTemporaryDir dir;
+        NovaTerm::Mcp::Service mcp(dir.filePath("state"), dir.filePath("runtime"),
+                                   std::make_unique<MemoryCredentialStore>());
+        HistoryRecordingController controller(nullptr, &mcp);
+        QVERIFY(!controller.beginLogImport());
+        QVERIFY(mcp.access().setEnabled(true));
+        QVERIFY(controller.beginLogImport());
+        QVERIFY(mcp.access().rotateToken());
+        controller.importLocalLogUrl(QUrl::fromLocalFile(dir.filePath("sample.txt")));
+        QCOMPARE(controller.shareStatus(), QStringLiteral("MCP access changed. Select the file again."));
+    }
+
+    void recordingRequiresLiveSession()
+    {
+        QTemporaryDir dir;
+        NovaTerm::Recording::HistoryService service(dir.path());
+        HistoryRecordingController controller(&service);
+        TerminalSession session(RuntimeConfig{});
+        controller.setActiveTarget(&session, {}, {});
+        QTRY_VERIFY(service.ready());
+        QVERIFY(!controller.canStart());
+        controller.startForCurrentTerminal();
+        QVERIFY(!controller.busy());
     }
 
     void pendingFileActionExpiresWithSession()

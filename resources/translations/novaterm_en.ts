@@ -1931,6 +1931,10 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::HistoryRecordingController</name>
     <message>
+        <source>MCP access changed. Select the file again.</source>
+        <translation>MCP access changed. Select the file again.</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/controllers/HistoryRecordingController.cpp" line="+132"/>
         <source>Current terminal: none</source>
         <translation>Current terminal: none</translation>

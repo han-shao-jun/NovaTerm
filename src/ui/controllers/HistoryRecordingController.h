@@ -114,7 +114,8 @@ public:
     /** @brief captureId 是否仍在当前目录中。 */
     Q_INVOKABLE bool hasCapture(const QString& captureId) const;
     Q_INVOKABLE void applyRetentionLimits(int globalMiB, int captureMiB, int days);
-    Q_INVOKABLE void importLocalLogFile(const QString& localPath);
+    /** @brief 选择文件前锁定共享身份，确认时仅接受同一身份的一次导入。 */
+    Q_INVOKABLE bool beginLogImport();
     Q_INVOKABLE void importLocalLogUrl(const QUrl& url);
     Q_INVOKABLE void clearImportedFiles();
 
@@ -139,6 +140,8 @@ private:
     QString _activeTransport;
     QString _statusMessage;
     QString _shareStatus;
+    QString _importPrincipal;
+    quint64 _importIdentity{0};
 };
 
 } // namespace NovaTerm::Ui

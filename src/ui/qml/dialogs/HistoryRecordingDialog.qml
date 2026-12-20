@@ -366,7 +366,11 @@ Item {
                         Flow {
                             Layout.fillWidth: true
                             spacing: 8
-                            HusButton { text: qsTr("Import local log file…"); onClicked: importLogDialog.open() }
+                            HusButton {
+                                text: qsTr("Import local log file…")
+                                onClicked: if (historyOverlay.controller && historyOverlay.controller.beginLogImport())
+                                    importLogDialog.open()
+                            }
                             HusButton { text: qsTr("Clear imported files"); onClicked: if (historyOverlay.controller) historyOverlay.controller.clearImportedFiles() }
                         }
                         HusText {
@@ -388,5 +392,6 @@ Item {
         id: importLogDialog
         title: qsTr("Import a local log (up to 16 MiB)")
         onAccepted: if (historyOverlay.controller) historyOverlay.controller.importLocalLogUrl(selectedFile)
+        onRejected: if (historyOverlay.controller) historyOverlay.controller.importLocalLogUrl("")
     }
 }

@@ -4,6 +4,9 @@
 #include "mcp/McpService.h"
 #include "resources/ResourceSharingService.h"
 #include "session/TerminalSession.h"
+#include "transport/ITransport.h"
+
+#include <utility>
 
 #include <QDir>
 #include <QFileInfo>
@@ -107,6 +110,7 @@ HistoryRecordingController::HistoryRecordingController(
     });
     connect(_model, &HistoryCaptureModel::settingsChanged, this, [this]() {
         emit settingsChanged();
+        emit targetChanged();
     });
     if (_mcpService) {
         connect(_mcpService, &NovaTerm::Mcp::Service::changed, this, [this]() {
@@ -135,7 +139,16 @@ QString HistoryRecordingController::targetLabel() const
 
 bool HistoryRecordingController::canStart() const noexcept
 {
-    return _activeSession != nullptr && _model != nullptr && !_model->busy();
+    if (!_activeSession || _activeSession->state() != SessionState::Running
+        || !_activeSession->transport() || !_activeSession->transport()->isConnected()
+        || !_model->settingsReady() || _model->busy())
+        return false;
+    for (int row = 0; row < _model->rowCount(); ++row) {
+        const auto cap = _model->capture(row);
+        if (cap && cap->active && cap->sessionId == _activeSession->id())
+            return false;
+    }
+    return true;
 }
 
 int HistoryRecordingController::globalLimitMiB() const noexcept
@@ -172,7 +185,7 @@ void HistoryRecordingController::refreshSharingState()
 
 void HistoryRecordingController::startForCurrentTerminal()
 {
-    if (!_activeSession || !_model)
+    if (!canStart())
         return;
     NovaTerm::Recording::RecordingIntent intent;
     intent.sessionId = _activeSession->id();
@@ -253,30 +266,41 @@ void HistoryRecordingController::applyRetentionLimits(int globalMiB, int capture
     emit settingsChanged();
 }
 
-void HistoryRecordingController::importLocalLogFile(const QString& localPath)
+bool HistoryRecordingController::beginLogImport()
 {
-    if (!_mcpService || !sharingVisible() || localPath.trimmed().isEmpty())
-        return;
-    const auto sharing = _mcpService->resources();
-    if (!sharing)
-        return;
-    const QString principal = _mcpService->access().accessId();
-    const QString cleaned = localPath.trimmed();
-    QPointer<HistoryRecordingController> self(this);
-    sharing->importFile(principal, cleaned, [self, cleaned](NovaTerm::Resources::ImportResult res) {
-        if (!self)
-            return;
-        self->_shareStatus = res.error.isEmpty()
-            ? tr("Imported local log: %1").arg(QFileInfo(cleaned).fileName())
-            : res.error;
-        emit self->sharingChanged();
-    });
+    if (!sharingVisible())
+        return false;
+    _importPrincipal = _mcpService->access().accessId();
+    _importIdentity = _mcpService->access().identityVersion(_importPrincipal);
+    return _importIdentity != 0;
 }
 
 void HistoryRecordingController::importLocalLogUrl(const QUrl& url)
 {
-    if (url.isLocalFile())
-        importLocalLogFile(url.toLocalFile());
+    const auto identity = std::exchange(_importIdentity, 0);
+    const auto principal = std::exchange(_importPrincipal, {});
+    if (!identity || !url.isLocalFile() || !sharingVisible())
+        return;
+    if (_mcpService->access().accessId() != principal
+        || _mcpService->access().identityVersion(principal) != identity) {
+        _shareStatus = tr("MCP access changed. Select the file again.");
+        emit sharingChanged();
+        return;
+    }
+    const auto sharing = _mcpService->resources();
+    if (!sharing)
+        return;
+    const QString path = url.toLocalFile();
+    QPointer<HistoryRecordingController> self(this);
+    sharing->importFile(principal, path, [self, path, principal, identity](NovaTerm::Resources::ImportResult res) {
+        if (!self || !self->sharingVisible() || self->_mcpService->access().accessId() != principal
+            || self->_mcpService->access().identityVersion(principal) != identity)
+            return;
+        self->_shareStatus = res.error.isEmpty()
+            ? tr("Imported local log: %1").arg(QFileInfo(path).fileName())
+            : res.error;
+        emit self->sharingChanged();
+    });
 }
 
 void HistoryRecordingController::clearImportedFiles()

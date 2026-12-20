@@ -1897,6 +1897,10 @@ Fingerprint: %4</source>
 <context>
     <name>NovaTerm::Ui::HistoryRecordingController</name>
     <message>
+        <source>MCP access changed. Select the file again.</source>
+        <translation>MCP 接入身份已变化，请重新选择文件。</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/controllers/HistoryRecordingController.cpp" line="+132"/>
         <source>Current terminal: none</source>
         <translation>当前终端：无</translation>
