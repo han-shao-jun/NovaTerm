@@ -33,3 +33,4 @@ perf.txt
 /tests/**/__pycache__/
 /tests/**/*.pyc
 /tests/**/*.pyo
+build-qml

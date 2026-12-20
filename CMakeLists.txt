@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NovaTerm VERSION 0.3.2 LANGUAGES CXX C)
+project(NovaTerm VERSION 0.3.3 LANGUAGES CXX C)
 
 # ═══════════════════════════════════════════════════════════════════
 #  1. 通用平台编译参数
@@ -72,6 +72,9 @@ if(UNIX AND NOT APPLE)
     list(APPEND _novaterm_secret_service_component DBus)
 endif()
 
+option(NOVATERM_BUILD_QML "Build parallel Qt Quick/QML + HuskarUI target (NovaTermQml)" OFF)
+option(NOVATERM_BUILD_HUSKARUI_GALLERY "Build HuskarUI Gallery target when NOVATERM_BUILD_QML is ON" OFF)
+
 find_package(QT 6.8 NAMES Qt6 REQUIRED COMPONENTS Widgets Svg ShaderTools)
 find_package(Qt${QT_VERSION_MAJOR} 6.8 REQUIRED COMPONENTS
     Widgets
@@ -84,6 +87,19 @@ find_package(Qt${QT_VERSION_MAJOR} 6.8 REQUIRED COMPONENTS
     Sql
     ${_novaterm_secret_service_component}
 )
+if(NOVATERM_BUILD_QML)
+    find_package(Qt${QT_VERSION_MAJOR} 6.8 REQUIRED COMPONENTS
+        Qml
+        Quick
+        QuickControls2
+        QuickTemplates2
+        QuickLayouts
+        LabsQmlModels
+    )
+    if(BUILD_TESTING)
+        find_package(Qt${QT_VERSION_MAJOR} 6.8 REQUIRED COMPONENTS QuickTest)
+    endif()
+endif()
 qt_standard_project_setup(REQUIRES 6.8)
 
 message(STATUS "Using Qt ${QT_VERSION_MAJOR}.${QT_VERSION_MINOR}")
@@ -116,6 +132,33 @@ target_include_directories(ElaWidgetTools SYSTEM INTERFACE
 set(CMAKE_INSTALL_PREFIX "${_novaterm_install_prefix}" CACHE PATH
     "Installation prefix" FORCE)
 unset(_novaterm_install_prefix)
+
+# HuskarUI — Qt Quick / Ant Design UI 组件库（MIT；含 QWindowKit Apache-2.0）。
+# 位于全局严格编译警告之前引入，避免项目 -Werror 传入第三方源码；强制关闭默认安装到
+# Qt SDK 目录并保存恢复 CMAKE_INSTALL_PREFIX，防止污染开发机 Qt 环境。
+if(NOVATERM_BUILD_QML)
+    if(NOT EXISTS "${PROJECT_SOURCE_DIR}/third_party/HuskarUI/CMakeLists.txt")
+        message(FATAL_ERROR "HuskarUI not found at third_party/HuskarUI")
+    endif()
+    set(BUILD_HUSKARUI_STATIC_LIBRARY ON CACHE BOOL "Build HuskarUI as static library" FORCE)
+    set(INSTALL_HUSKARUI_IN_DEFAULT_LOCATION OFF CACHE BOOL "Do not install HuskarUI into Qt SDK" FORCE)
+    set(BUILD_HUSKARUI_GALLERY ${NOVATERM_BUILD_HUSKARUI_GALLERY} CACHE BOOL "Build HuskarUI Gallery" FORCE)
+    set(_novaterm_huskar_install_prefix "${CMAKE_INSTALL_PREFIX}")
+    add_subdirectory(third_party/HuskarUI EXCLUDE_FROM_ALL)
+    # 将 HuskarUI 导出头目录标为 SYSTEM，避免消费方 -Wall -Wextra -Wpedantic -Werror 报错。
+    foreach(_huskar_target IN ITEMS HuskarUIBasic HuskarUIImpl)
+        if(TARGET ${_huskar_target})
+            get_target_property(_huskar_inc ${_huskar_target} INTERFACE_INCLUDE_DIRECTORIES)
+            if(_huskar_inc)
+                set_target_properties(${_huskar_target} PROPERTIES
+                    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_huskar_inc}")
+            endif()
+        endif()
+    endforeach()
+    set(CMAKE_INSTALL_PREFIX "${_novaterm_huskar_install_prefix}" CACHE PATH
+        "Installation prefix" FORCE)
+    unset(_novaterm_huskar_install_prefix)
+endif()
 
 # libvterm — VT/ANSI 终端解析器静态库（纯 C99，无外部依赖）
 if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/libvterm-0.3.3/include/vterm.h")
@@ -362,6 +405,14 @@ list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]resources[/\\\\]")
 list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]filetransfer[/\\\\]")
 list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]session[/\\\\]transfer[/\\\\]")
 list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]SessionDirectory\\.(cpp|h)$")
+# 并行 QML / Scene Graph 重构目录与入口独立编排，禁止混入旧 Widgets NovaTerm 目标。
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]main_qml\\.cpp$")
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]ui[/\\\\]qml[/\\\\]")
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]ui[/\\\\]controllers[/\\\\]")
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]ui[/\\\\]models[/\\\\]SessionHistoryModel\\.(cpp|h)$")
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]ui[/\\\\]terminal[/\\\\]TerminalItem\\.(cpp|h)$")
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]renderer[/\\\\]scenegraph[/\\\\]")
+list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]renderer[/\\\\]engine[/\\\\]")
 # Linux 主程序与私有运行库的安装目录。
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(_novaterm_linux_runtime_root "${CMAKE_INSTALL_LIBDIR}/novaterm")
@@ -390,6 +441,13 @@ function(novaterm_add_scheme_resources target)
         PREFIX "/novaterm"
         BASE "${PROJECT_SOURCE_DIR}/resources"
         FILES "${PROJECT_SOURCE_DIR}/resources/terminal-color-schemes.json"
+    )
+endfunction()
+function(novaterm_add_ui_theme_resources target)
+    qt_add_resources(${target} "${target}_ui_theme_presets"
+        PREFIX "/novaterm"
+        BASE "${PROJECT_SOURCE_DIR}/resources"
+        FILES "${PROJECT_SOURCE_DIR}/resources/ui-themes.json"
     )
 endfunction()
 novaterm_add_scheme_resources(NovaTerm)
@@ -548,6 +606,22 @@ endif()
 
 # 测试、人工检查与性能基准由子目录独立维护。
 add_subdirectory(tests)
+
+if(NOVATERM_BUILD_QML)
+    add_subdirectory(src/ui/qml)
+    # 复用根目录 lrelease 生成的翻译，保持 LanguageManager 的资源路径。
+    foreach(_target IN ITEMS NovaTermQml novaterm_m3_workspace_tests novaterm_qml_dock_drag_tests)
+        if(TARGET ${_target})
+            qt_add_resources(${_target} "${_target}_translations"
+                PREFIX "/i18n"
+                BASE "${CMAKE_CURRENT_BINARY_DIR}"
+                FILES
+                    "${CMAKE_CURRENT_BINARY_DIR}/novaterm_en.qm"
+                    "${CMAKE_CURRENT_BINARY_DIR}/novaterm_zh_CN.qm"
+            )
+        endif()
+    endforeach()
+endif()
 
 # ═══════════════════════════════════════════════════════════════════
 #  3. 编译运行期间需要的运行库

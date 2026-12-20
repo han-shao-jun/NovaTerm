@@ -1,0 +1,948 @@
+/**
+ * @file DockDragTests.cpp
+ * @brief 验证 QML 主窗口中 SFTP（SSH 文件传输）面板与系统资源监视面板的拖拽交互：
+ *   1. 拖拽标题栏抓手可激活四边 DockDropOverlay 并将面板重新停靠至左/右/上/下；
+ *   2. 两个面板停靠至同一边时可自动拆分布局（左右垂直堆叠、上下水平并排）；
+ *   3. 拖拽 SplitView 分隔条可真实调整 Sessions 侧栏、SFTP 面板、系统资源面板宽/高；
+ *   4. 折叠/展开按钮正常收窄为 40px（或 34px）并恢复用户拖拽后的宽/高，且点击按钮不误触发拖动。
+ */
+
+#include "credential/CredentialStore.h"
+#include "husapp.h"
+#include "profile/ProfileStore.h"
+#include "session/RuntimeConfigCodec.h"
+#include "session/SessionTypes.h"
+#include "core/terminal/TerminalCore.h"
+#include "ui/controllers/AppController.h"
+#include "ui/controllers/PromptService.h"
+#include "ui/controllers/SftpPanelController.h"
+#include "ui/controllers/SystemMonitorController.h"
+#include "ui/controllers/TerminalPaneController.h"
+#include "ui/controllers/WorkspaceController.h"
+#include "ui/models/SessionHistoryModel.h"
+#include "ui/terminal/TerminalItem.h"
+
+#include <QDir>
+#include <QImage>
+#include <QMouseEvent>
+#include <QQmlApplicationEngine>
+#include <QQmlComponent>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QtQml/qqmlextensionplugin.h>
+#include <QtTest>
+
+Q_IMPORT_QML_PLUGIN(HuskarUI_ImplPlugin)
+Q_IMPORT_QML_PLUGIN(HuskarUI_BasicPlugin)
+
+using namespace NovaTerm::Ui;
+
+namespace {
+
+QPoint itemCenterInWindow(QQuickItem* item)
+{
+    const QPointF pt = item->mapToScene(QPointF(item->width() * 0.5, item->height() * 0.5));
+    return QPoint(qRound(pt.x()), qRound(pt.y()));
+}
+
+void sendDragMove(QQuickWindow* window, const QPoint& from, const QPoint& to, int steps = 8)
+{
+    for (int i = 1; i <= steps; ++i) {
+        const qreal t = static_cast<qreal>(i) / static_cast<qreal>(steps);
+        const QPointF pos(from.x() + (to.x() - from.x()) * t,
+                          from.y() + (to.y() - from.y()) * t);
+        QMouseEvent moveEv(QEvent::MouseMove, pos, window->mapToGlobal(pos),
+                           Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &moveEv);
+        QCoreApplication::processEvents();
+    }
+}
+
+void dragWindowPoints(QQuickWindow* window,
+                      const QPoint& from,
+                      const QPoint& to,
+                      const std::function<void()>& midDragCheck = {})
+{
+    QMouseEvent pressEv(QEvent::MouseButtonPress, QPointF(from), window->mapToGlobal(QPointF(from)),
+                        Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &pressEv);
+    QCoreApplication::processEvents();
+
+    sendDragMove(window, from, to, 10);
+
+    if (midDragCheck)
+        midDragCheck();
+
+    QMouseEvent releaseEv(QEvent::MouseButtonRelease, QPointF(to), window->mapToGlobal(QPointF(to)),
+                          Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(window, &releaseEv);
+    QCoreApplication::processEvents();
+}
+
+} // namespace
+
+class DockDragTests : public QObject
+{
+    Q_OBJECT
+
+private:
+    std::unique_ptr<QQmlApplicationEngine> _engine;
+    // ConfigManager 是进程级单例且只加载一次，AppController 相关用例必须共用同一配置路径。
+    QTemporaryDir _configDir;
+
+private slots:
+    void initTestCase()
+    {
+        const auto reason = QStringLiteral("由应用提供");
+        qmlRegisterUncreatableType<AppController>("NovaTerm.App", 1, 0, "AppController", reason);
+        qmlRegisterUncreatableType<SessionHistoryModel>("NovaTerm.App", 1, 0, "SessionHistoryModel", reason);
+        qmlRegisterUncreatableType<WorkspaceController>("NovaTerm.App", 1, 0, "WorkspaceController", reason);
+        qmlRegisterUncreatableType<SftpPanelController>("NovaTerm.App", 1, 0, "SftpPanelController", reason);
+        qmlRegisterUncreatableType<TerminalPaneController>("NovaTerm.App", 1, 0, "TerminalPaneController", reason);
+        qmlRegisterType<TerminalItem>("NovaTerm.App", 1, 0, "TerminalItem");
+        qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(NOVATERM_TOKENS_PATH)), "NovaTerm.App", 1, 0, "Tokens");
+
+        _engine = std::make_unique<QQmlApplicationEngine>();
+        HusApp::initialize(_engine.get());
+        _engine->addImportPath(QStringLiteral(HUSKARUI_IMPORT_PATH));
+    }
+
+    void cleanupTestCase()
+    {
+        _engine.reset();
+    }
+
+    void dragDockPanelsAndResizeSplitters()
+    {
+        QVERIFY(_configDir.isValid());
+        QTemporaryDir tempDir;  // 会话历史等其余文件按用例隔离
+        QVERIFY(tempDir.isValid());
+
+        AppController appController;
+        appController.initialize(_configDir.filePath(QStringLiteral("config.json")));
+        // 配置单例跨用例保留上个用例拖拽后的停靠状态，这里恢复默认布局，使用例与顺序无关。
+        appController.setSftpDockArea(QStringLiteral("left"));
+        appController.setSystemMonitorDockArea(QStringLiteral("right"));
+        appController.setSftpPanelCollapsed(false);
+        appController.setSystemMonitorPanelCollapsed(false);
+        appController.setConfirmExit(false);
+        appController.setSftpPanelVisible(true);
+        appController.setSystemMonitorPanelVisible(true);
+
+        MemoryCredentialStore credentials;
+        SessionHistoryModel historyModel(tempDir.filePath(QStringLiteral("sessions.json")));
+        historyModel.setCredentialStore(&credentials);
+        PromptService promptService;
+        WorkspaceController workspace(&promptService, nullptr, {}, &historyModel);
+        SftpPanelController sftpController(&promptService);
+        SystemMonitorController monitorController;
+
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+        std::unique_ptr<QObject> rootObj(component.createWithInitialProperties({
+            {QStringLiteral("initialDark"), true},
+            {QStringLiteral("appController"), QVariant::fromValue<QObject*>(&appController)},
+            {QStringLiteral("historyModel"), QVariant::fromValue<QObject*>(&historyModel)},
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("promptService"), QVariant::fromValue<QObject*>(&promptService)},
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&sftpController)},
+            {QStringLiteral("monitorController"), QVariant::fromValue<QObject*>(&monitorController)},
+        }));
+        QVERIFY2(rootObj, qPrintable(component.errorString()));
+
+        auto* window = qobject_cast<QQuickWindow*>(rootObj.get());
+        QVERIFY(window);
+        window->resize(1280, 800);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+        QTest::qWait(120);
+
+        auto* leftDockSlot = window->findChild<QQuickItem*>(QStringLiteral("leftDockSlot"));
+        auto* rightDockSlot = window->findChild<QQuickItem*>(QStringLiteral("rightDockSlot"));
+        auto* bottomDockSlot = window->findChild<QQuickItem*>(QStringLiteral("bottomDockSlot"));
+        auto* topDockSlot = window->findChild<QQuickItem*>(QStringLiteral("topDockSlot"));
+        auto* sessionsBtn = window->findChild<QQuickItem*>(QStringLiteral("titleBarSessionsButton"));
+        auto* sessionsOverlay = window->findChild<QQuickItem*>(QStringLiteral("sessionsPanelOverlay"));
+        auto* sessionSidebar = window->findChild<QQuickItem*>(QStringLiteral("sessionSidebar"));
+        auto* sftpDragHandle = window->findChild<QQuickItem*>(QStringLiteral("sftpDragHandle"));
+        auto* monitorDragHandle = window->findChild<QQuickItem*>(QStringLiteral("monitorDragHandle"));
+        auto* sftpCollapseButton = window->findChild<QQuickItem*>(QStringLiteral("sftpCollapseButton"));
+        auto* monitorCollapseButton = window->findChild<QQuickItem*>(QStringLiteral("monitorCollapseButton"));
+        auto* dropOverlay = window->findChild<QQuickItem*>(QStringLiteral("dockDropOverlay"));
+
+        QVERIFY(leftDockSlot);
+        QVERIFY(rightDockSlot);
+        QVERIFY(bottomDockSlot);
+        QVERIFY(topDockSlot);
+        QVERIFY(sessionsBtn);
+        QVERIFY(sessionsOverlay);
+        QVERIFY(sessionSidebar);
+        QVERIFY(!sessionsOverlay->isVisible());
+        QVERIFY(leftDockSlot->mapToScene(QPointF(0, 0)).x() <= 2.0);
+        QVERIFY(sftpDragHandle);
+        QVERIFY(monitorDragHandle);
+        QVERIFY(sftpCollapseButton);
+        QVERIFY(monitorCollapseButton);
+        QVERIFY(dropOverlay);
+
+        QTRY_VERIFY(leftDockSlot->isVisible());
+        QTRY_VERIFY(rightDockSlot->isVisible());
+        QVERIFY(!topDockSlot->isVisible());
+        QVERIFY(!bottomDockSlot->isVisible());
+
+        const QString evidenceDir = qEnvironmentVariable("NOVATERM_DOCK_EVIDENCE_DIR");
+        const auto maybeCapture = [&](const QString& name) {
+            if (evidenceDir.isEmpty())
+                return;
+            QDir().mkpath(evidenceDir);
+            QTest::qWait(80);
+            const QImage img = window->grabWindow();
+            if (!img.isNull())
+                img.save(evidenceDir + QLatin1Char('/') + name);
+        };
+
+        // ── 1. 拖拽分隔条调整 SFTP 面板和系统资源面板宽度 ──
+        const qreal initialLeftW = leftDockSlot->width();
+        const qreal initialRightW = rightDockSlot->width();
+        QVERIFY(initialLeftW >= 220.0);
+        QVERIFY(initialRightW >= 220.0);
+
+        const QPointF leftRightEdge = leftDockSlot->mapToScene(
+            QPointF(leftDockSlot->width() + 2.5, leftDockSlot->height() * 0.5));
+        dragWindowPoints(window,
+                         QPoint(qRound(leftRightEdge.x()), qRound(leftRightEdge.y())),
+                         QPoint(qRound(leftRightEdge.x()) + 60, qRound(leftRightEdge.y())));
+        QTRY_VERIFY2(leftDockSlot->width() >= initialLeftW + 45.0,
+                     qPrintable(QStringLiteral("Expected leftDockSlot to grow from %1, got %2")
+                                    .arg(initialLeftW).arg(leftDockSlot->width())));
+        const qreal resizedLeftW = leftDockSlot->width();
+
+        const QPointF rightLeftEdge = rightDockSlot->mapToScene(
+            QPointF(-2.5, rightDockSlot->height() * 0.5));
+        dragWindowPoints(window,
+                         QPoint(qRound(rightLeftEdge.x()), qRound(rightLeftEdge.y())),
+                         QPoint(qRound(rightLeftEdge.x()) - 55, qRound(rightLeftEdge.y())));
+        QTRY_VERIFY2(rightDockSlot->width() >= initialRightW + 40.0,
+                     qPrintable(QStringLiteral("Expected rightDockSlot to grow from %1, got %2")
+                                    .arg(initialRightW).arg(rightDockSlot->width())));
+
+        // ── 2. 折叠并展开 SFTP 面板，验证恢复到用户拖拽后的宽度 ──
+        const QPoint collapsePt = itemCenterInWindow(sftpCollapseButton);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, collapsePt);
+        QTRY_VERIFY(window->property("sftpDockCollapsed").toBool());
+        QTRY_VERIFY(qAbs(leftDockSlot->width() - 40.0) <= 2.0);
+        QVERIFY(!dropOverlay->isVisible());
+        maybeCapture(QStringLiteral("dock_02_sftp_collapsed.png"));
+
+        const QPoint expandPt = itemCenterInWindow(sftpCollapseButton);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, expandPt);
+        QTRY_VERIFY(!window->property("sftpDockCollapsed").toBool());
+        QTRY_VERIFY2(qAbs(leftDockSlot->width() - resizedLeftW) <= 6.0,
+                     qPrintable(QStringLiteral("Expected restored width ~%1, got %2")
+                                    .arg(resizedLeftW).arg(leftDockSlot->width())));
+
+        // ── 3. 拖动 SFTP 面板标题栏到右侧停靠区（与系统资源面板垂直堆叠）──
+        const QPoint sftpStart = itemCenterInWindow(sftpDragHandle);
+        const QPoint rightDropPt(window->width() - 90, window->height() / 2);
+        bool sawOverlayRight = false;
+        dragWindowPoints(window, sftpStart, rightDropPt, [&]() {
+            sawOverlayRight = dropOverlay->isVisible()
+                && dropOverlay->property("activeArea").toString() == QStringLiteral("right");
+            maybeCapture(QStringLiteral("dock_03_drag_overlay_right.png"));
+        });
+        QVERIFY2(sawOverlayRight, "DockDropOverlay did not activate right drop zone during SFTP drag");
+        QVERIFY(!dropOverlay->isVisible());
+        QCOMPARE(window->property("sftpDockArea").toString(), QStringLiteral("right"));
+        QTRY_VERIFY(!leftDockSlot->isVisible());
+        QTRY_VERIFY(rightDockSlot->isVisible());
+        QTRY_VERIFY(itemCenterInWindow(sftpDragHandle).x() > window->width() / 2);
+        QTRY_VERIFY(monitorDragHandle->width() > 40.0 && itemCenterInWindow(monitorDragHandle).y() > 200);
+        QTest::qWait(50);
+        maybeCapture(QStringLiteral("dock_04_sftp_and_monitor_right.png"));
+
+        // ── 4. 拖动系统资源面板标题栏到底部停靠区，并拖动分隔条调整其高度 ──
+        const QPoint monStart = itemCenterInWindow(monitorDragHandle);
+        const QPoint bottomDropPt(window->width() / 2, window->height() - 60);
+        bool sawOverlayBottom = false;
+        dragWindowPoints(window, monStart, bottomDropPt, [&]() {
+            sawOverlayBottom = dropOverlay->isVisible()
+                && dropOverlay->property("activeArea").toString() == QStringLiteral("bottom");
+        });
+        QVERIFY2(sawOverlayBottom, "DockDropOverlay did not activate bottom drop zone during monitor drag");
+        QVERIFY(!dropOverlay->isVisible());
+        QCOMPARE(window->property("monitorDockArea").toString(), QStringLiteral("bottom"));
+        QTRY_VERIFY(bottomDockSlot->isVisible());
+        QTRY_VERIFY(itemCenterInWindow(monitorDragHandle).y() > window->height() / 2);
+        QTRY_VERIFY(itemCenterInWindow(sftpDragHandle).y() < 120);
+        maybeCapture(QStringLiteral("dock_05_monitor_bottom.png"));
+
+        const qreal initialBottomH = bottomDockSlot->height();
+        const QPointF bottomTopEdge = bottomDockSlot->mapToScene(
+            QPointF(bottomDockSlot->width() * 0.5, -2.5));
+        dragWindowPoints(window,
+                         QPoint(qRound(bottomTopEdge.x()), qRound(bottomTopEdge.y())),
+                         QPoint(qRound(bottomTopEdge.x()), qRound(bottomTopEdge.y()) - 60));
+        QTRY_VERIFY2(bottomDockSlot->height() >= initialBottomH + 35.0,
+                     qPrintable(QStringLiteral("Expected bottomDockSlot height to grow from %1, got %2")
+                                    .arg(initialBottomH).arg(bottomDockSlot->height())));
+
+        // ── 5. 拖动 SFTP 面板回左侧，拖动系统资源面板回右侧 ──
+        const QPoint sftpFromRight = itemCenterInWindow(sftpDragHandle);
+        const QPoint leftDropPt(80, window->height() / 2);
+        dragWindowPoints(window, sftpFromRight, leftDropPt);
+        QCOMPARE(window->property("sftpDockArea").toString(), QStringLiteral("left"));
+        QTRY_VERIFY(leftDockSlot->isVisible());
+
+        const QPoint monFromBottom = itemCenterInWindow(monitorDragHandle);
+        dragWindowPoints(window, monFromBottom, rightDropPt);
+        QCOMPARE(window->property("monitorDockArea").toString(), QStringLiteral("right"));
+        QTRY_VERIFY(!bottomDockSlot->isVisible());
+        QTRY_VERIFY(rightDockSlot->isVisible());
+
+        window->close();
+    }
+
+    void clickingActiveTabRestoresTerminalFocus()
+    {
+        PromptService prompts;
+        WorkspaceController workspace(&prompts);
+        const QString paneId = workspace.createLocalShellTab({}, {}, false);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* sessionsBtn = window->findChild<QQuickItem*>(QStringLiteral("titleBarSessionsButton"));
+        auto* sessionsOverlay = window->findChild<QQuickItem*>(QStringLiteral("sessionsPanelOverlay"));
+        auto* search = window->findChild<QQuickItem*>(QStringLiteral("sidebarSearchInput"));
+        auto* tabs = window->findChild<QQuickItem*>(QStringLiteral("workspaceTabBar"));
+        auto* terminal = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        QVERIFY(sessionsBtn && sessionsOverlay && search && tabs && terminal);
+        auto* tab = tabs->property("currentItem").value<QQuickItem*>();
+        QVERIFY(tab);
+
+        // 先通过标题栏右侧图标打开历史会话面板，再点击当前标签应收起浮层并将焦点还给终端。
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(sessionsBtn));
+        QTRY_VERIFY(sessionsOverlay->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(search));
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(search->property("text").toString(), QStringLiteral("l"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(tab));
+        QTRY_VERIFY(!sessionsOverlay->isVisible());
+        QCOMPARE(workspace.activePaneId(), paneId);
+        QVERIFY(terminal->hasActiveFocus());
+    }
+
+    void uiAuditRegressions()
+    {
+        QVERIFY(_configDir.isValid());
+        QTemporaryDir tempDir;  // 会话历史等其余文件按用例隔离
+        QVERIFY(tempDir.isValid());
+
+        AppController appController;
+        appController.initialize(_configDir.filePath(QStringLiteral("config.json")));
+        // 配置单例跨用例保留上个用例拖拽后的停靠状态，这里恢复默认布局，使用例与顺序无关。
+        appController.setSftpDockArea(QStringLiteral("left"));
+        appController.setSystemMonitorDockArea(QStringLiteral("right"));
+        appController.setSftpPanelCollapsed(false);
+        appController.setSystemMonitorPanelCollapsed(false);
+        appController.setUiTheme(QStringLiteral("dark"));
+        appController.setLanguage(QStringLiteral("en"));
+        appController.setConfirmExit(false);
+        appController.setSftpPanelVisible(true);
+        appController.setSystemMonitorPanelVisible(true);
+
+        MemoryCredentialStore credentials;
+        SessionHistoryModel historyModel(tempDir.filePath(QStringLiteral("sessions.json")));
+        historyModel.setCredentialStore(&credentials);
+        PromptService promptService;
+        WorkspaceController workspace(&promptService, nullptr, {}, &historyModel);
+        SftpPanelController sftpController(&promptService);
+        SystemMonitorController monitorController;
+
+        const auto retranslateConn = QObject::connect(
+            &appController, &AppController::languageChanged,
+            _engine.get(), [this, &historyModel, &sftpController, &monitorController]() {
+                _engine->retranslate();
+                historyModel.retranslate();
+                sftpController.retranslate();
+                monitorController.retranslate();
+            });
+
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+        std::unique_ptr<QObject> rootObj(component.createWithInitialProperties({
+            {QStringLiteral("initialDark"), true},
+            {QStringLiteral("appController"), QVariant::fromValue<QObject*>(&appController)},
+            {QStringLiteral("historyModel"), QVariant::fromValue<QObject*>(&historyModel)},
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("promptService"), QVariant::fromValue<QObject*>(&promptService)},
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&sftpController)},
+            {QStringLiteral("monitorController"), QVariant::fromValue<QObject*>(&monitorController)},
+        }));
+        QVERIFY2(rootObj, qPrintable(component.errorString()));
+
+        auto* window = qobject_cast<QQuickWindow*>(rootObj.get());
+        QVERIFY(window);
+        // 1. 最小窗口尺寸 800x520：移除左侧常驻会话栏后双停靠面板全开不发生水平溢出
+        window->resize(800, 520);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+        QTest::qWait(100);
+
+        auto* leftDockSlot = window->findChild<QQuickItem*>(QStringLiteral("leftDockSlot"));
+        auto* rightDockSlot = window->findChild<QQuickItem*>(QStringLiteral("rightDockSlot"));
+        auto* sftpCollapseButton = window->findChild<QQuickItem*>(QStringLiteral("sftpCollapseButton"));
+        auto* sessionsBtn = window->findChild<QQuickItem*>(QStringLiteral("titleBarSessionsButton"));
+        auto* sessionsOverlay = window->findChild<QQuickItem*>(QStringLiteral("sessionsPanelOverlay"));
+        QVERIFY(leftDockSlot && rightDockSlot && sftpCollapseButton && sessionsBtn && sessionsOverlay);
+        QVERIFY(!sessionsOverlay->isVisible());
+        const QPointF rightBottomRight = rightDockSlot->mapToScene(
+            QPointF(rightDockSlot->width(), rightDockSlot->height()));
+        QVERIFY2(rightBottomRight.x() <= window->width() + 2.0,
+                 qPrintable(QStringLiteral("Right dock overflowed minimum window width: %1 > %2")
+                                .arg(rightBottomRight.x()).arg(window->width())));
+
+        // 2. 窄折叠态下，展开按钮必须在 40px 竖条中水平居中
+        window->setProperty("sftpDockCollapsed", true);
+        QTRY_VERIFY(qAbs(leftDockSlot->width() - 40.0) <= 2.0);
+        const qreal slotCenterX = leftDockSlot->mapToScene(QPointF(leftDockSlot->width() * 0.5, 0)).x();
+        const qreal btnCenterX = sftpCollapseButton->mapToScene(QPointF(sftpCollapseButton->width() * 0.5, 0)).x();
+        QVERIFY2(qAbs(slotCenterX - btnCenterX) <= 2.5,
+                 qPrintable(QStringLiteral("Collapsed expand button not centered: slot=%1 btn=%2")
+                                .arg(slotCenterX).arg(btnCenterX)));
+
+        // 2b. 双面板同边堆叠且仅折叠其中一个时，该面板标题抓手仍应可见（不退化成空白窄条）
+        auto* sftpDragHandle = window->findChild<QQuickItem*>(QStringLiteral("sftpDragHandle"));
+        QVERIFY(sftpDragHandle);
+        window->setProperty("sftpDockArea", QStringLiteral("right"));
+        QTRY_VERIFY(rightDockSlot->width() >= 200.0);
+        QTRY_VERIFY2(sftpDragHandle->isVisible(),
+                     "Single collapsed panel in wide stacked dock must keep title/drag handle visible");
+        window->setProperty("sftpDockArea", QStringLiteral("left"));
+        window->setProperty("sftpDockCollapsed", false);
+        QTRY_VERIFY(leftDockSlot->width() >= 200.0);
+
+        // 2c. 标题栏右侧图标打开历史会话浮层，不改变主工作区宽度，按 Esc 可收起
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(sessionsBtn));
+        QTRY_VERIFY(sessionsOverlay->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!sessionsOverlay->isVisible());
+
+        // 3. 弹窗位于 32px 标题栏下方（不遮挡/裁剪），且常规弹窗互斥
+        auto* settingsDlg = window->findChild<QQuickItem*>(QStringLiteral("settingsDialog"));
+        auto* aboutDlg = window->findChild<QQuickItem*>(QStringLiteral("aboutDialog"));
+        auto* exitDlg = window->findChild<QQuickItem*>(QStringLiteral("exitConfirmDialog"));
+        auto* settingsBtn = window->findChild<QQuickItem*>(QStringLiteral("titleBarSettingsButton"));
+        QVERIFY(settingsDlg && aboutDlg && exitDlg && settingsBtn);
+
+        QVERIFY(QMetaObject::invokeMethod(window, "openSettingsModal"));
+        QTRY_VERIFY(settingsDlg->property("open").toBool());
+        QVERIFY2(settingsDlg->mapToScene(QPointF(0, 0)).y() >= 31.0,
+                 "Settings modal overlay should start below 32px caption bar");
+
+        // 4. SettingsDialog 切换语言后：真实中英文译文生效、C++ 控制器文案同步刷新、Theme Mode 下拉框仍保持 Dark(index=1)
+        auto* themeSelect = settingsDlg->findChild<QQuickItem*>(QStringLiteral("settingsThemeSelect"));
+        auto* fontSizeSpin = settingsDlg->findChild<QQuickItem*>(QStringLiteral("settingsFontSizeSpin"));
+        auto* applyBtn = settingsDlg->findChild<QQuickItem*>(QStringLiteral("applyTerminalAppearanceButton"));
+        QVERIFY(themeSelect && fontSizeSpin && applyBtn);
+        QCOMPARE(themeSelect->property("currentIndex").toInt(), 1);
+        QCOMPARE(fontSizeSpin->property("max").toInt(), 96);
+        QCOMPARE(applyBtn->property("text").toString(), QStringLiteral("Save & Apply"));
+        const QString schemeBefore = appController.terminalSchemeName();
+        appController.setLanguage(QStringLiteral("zh_CN"));
+        QCoreApplication::processEvents();
+        QCOMPARE(themeSelect->property("currentIndex").toInt(), 1);
+        QCOMPARE(appController.terminalSchemeName(), schemeBefore);
+        QCOMPARE(applyBtn->property("text").toString(), QStringLiteral("保存并应用"));
+        QCOMPARE(sftpController.statusMessage(), QStringLiteral("请选择 SSH 会话以浏览文件。"));
+        QCOMPARE(monitorController.statusMessage(), QStringLiteral("请选择 SSH 会话以监视系统资源。"));
+        appController.setLanguage(QStringLiteral("en"));
+        QCoreApplication::processEvents();
+        QCOMPARE(themeSelect->property("currentIndex").toInt(), 1);
+        QCOMPARE(applyBtn->property("text").toString(), QStringLiteral("Save & Apply"));
+        QCOMPARE(sftpController.statusMessage(), QStringLiteral("Select an SSH session to browse files."));
+
+        // 打开 AboutDialog 时自动关闭 SettingsDialog（互斥）
+        QVERIFY(QMetaObject::invokeMethod(window, "openRegularModal",
+                                          Q_ARG(QVariant, QVariant::fromValue<QObject*>(aboutDlg))));
+        QTRY_VERIFY(!settingsDlg->property("open").toBool());
+        QTRY_VERIFY(aboutDlg->property("open").toBool());
+
+        // 5. 阻塞提示弹窗（ExitConfirmDialog）打开时，标题栏按钮禁用，且按 Esc 逐层关闭无歧义
+        exitDlg->setProperty("open", true);
+        QTRY_VERIFY(exitDlg->property("open").toBool());
+        QVERIFY(window->property("blockingPromptOpen").toBool());
+        QVERIFY(!settingsBtn->isEnabled());
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!exitDlg->property("open").toBool());
+        QVERIFY(aboutDlg->property("open").toBool());
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!aboutDlg->property("open").toBool());
+        QVERIFY(settingsBtn->isEnabled());
+
+        // 6. SessionChoice 编辑自定义波特率后，再打开新建会话不得残留旧自定义选项
+        auto* connDlg = window->findChild<QQuickItem*>(QStringLiteral("connectionDialog"));
+        QVERIFY(connDlg);
+        SerialConfig customSerial;
+        customSerial.portName = QStringLiteral("ttyCustom0");
+        customSerial.baudRate = 500000;
+        const QString serialId = historyModel.recordSession(
+            NovaTerm::RuntimeConfigCodec::fromSerial(customSerial));
+        const QVariant editData = historyModel.sessionDataForEdit(serialId);
+        QVERIFY(QMetaObject::invokeMethod(window, "openConnectionEdit", Q_ARG(QVariant, editData)));
+        QTRY_VERIFY(connDlg->property("open").toBool());
+        QCOMPARE(connDlg->property("protocolIndex").toInt(), 2);
+
+        auto* baudChoice = window->findChild<QQuickItem*>(QStringLiteral("serialBaudChoice"));
+        QVERIFY(baudChoice);
+        QCOMPARE(baudChoice->property("selectedValue").toInt(), 500000);
+        QVERIFY(!baudChoice->property("customOption").isNull());
+
+        QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 2)));
+        QTRY_VERIFY(connDlg->property("open").toBool());
+        QTRY_VERIFY(baudChoice->property("customOption").isNull());
+        QCOMPARE(baudChoice->property("selectedValue").toInt(), 115200);
+        QCOMPARE(baudChoice->property("model").toList().size(),
+                 baudChoice->property("presetModel").toList().size());
+        // 关闭并确认无异常
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("open").toBool());
+
+        QObject::disconnect(retranslateConn);
+        window->close();
+    }
+
+    void qmlShortcutsMatchLegacyBehavior()
+    {
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+        SessionHistoryModel historyModel(tempDir.filePath(QStringLiteral("sessions.json")));
+        PromptService prompts;
+        WorkspaceController workspace(&prompts, nullptr, {}, &historyModel);
+        SftpPanelController sftpController(&prompts);
+        const QString paneId = workspace.createLocalShellTab({}, {}, false);
+        QVERIFY(!paneId.isEmpty());
+        auto* pane = workspace.activePane();
+        QVERIFY(pane && pane->core());
+
+        const QString savedId = historyModel.recordSession(
+            NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, tempDir.path(), {}));
+        QVERIFY(!savedId.isEmpty());
+
+        QByteArray input;
+        for (int i = 0; i < 80; ++i)
+            input += (i == 10 || i == 30 || i == 50) ? "needle\r\n" : "other\r\n";
+        QVERIFY(pane->core()->writeInput(input).fullyAccepted());
+        QVERIFY(pane->core()->waitForIdle());
+
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("historyModel"), QVariant::fromValue<QObject*>(&historyModel)},
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&sftpController)},
+            {QStringLiteral("promptService"), QVariant::fromValue<QObject*>(&prompts)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* terminal = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        auto* searchBar = window->findChild<QQuickItem*>(QStringLiteral("terminalInlineSearchBar"));
+        auto* searchInput = window->findChild<QQuickItem*>(QStringLiteral("terminalSearchInput"));
+        auto* sidebar = window->findChild<QQuickItem*>(QStringLiteral("sessionSidebar"));
+        auto* sidebarList = window->findChild<QQuickItem*>(QStringLiteral("sidebarSessionList"));
+        auto* sftpPane = window->findChild<QQuickItem*>(QStringLiteral("sftpPane"));
+        auto* sftpList = window->findChild<QQuickItem*>(QStringLiteral("sftpFileList"));
+        QVERIFY(terminal && searchBar && searchInput && sidebar && sidebarList && sftpPane && sftpList);
+
+        // 1. 终端内 Ctrl+F 打开搜索栏，Ctrl+Shift+F 不再打开搜索栏；右键菜单文案含快捷键提示。
+        terminal->forceActiveFocus();
+        QTRY_VERIFY(terminal->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QVERIFY(!searchBar->isVisible());
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(searchBar->isVisible());
+        QTRY_VERIFY(searchInput->hasActiveFocus());
+
+        auto* contextMenu = window->findChild<QObject*>(QStringLiteral("terminalContextMenu"));
+        QVERIFY(contextMenu);
+        const QVariantList menuItems = contextMenu->property("initModel").toList();
+        QString actualFindLabel;
+        for (const QVariant& item : menuItems) {
+            const auto map = item.toMap();
+            if (map.value(QStringLiteral("key")).toString() == QStringLiteral("find"))
+                actualFindLabel = map.value(QStringLiteral("label")).toString();
+        }
+        QCOMPARE(actualFindLabel, QStringLiteral("Find (Ctrl+F)"));
+
+        // 2. 搜索框内 Enter / Shift+Enter（含小键盘）/ F3 / Shift+F3 导航，Ctrl+Shift+Return 不误触发。
+        searchInput->setProperty("text", QStringLiteral("needle"));
+        QTRY_COMPARE(terminal->searchMatchCount(), 3);
+        QCOMPARE(terminal->searchCurrentIndex(), 0);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(terminal->searchCurrentIndex(), 1);
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+        QCOMPARE(terminal->searchCurrentIndex(), 0);
+        QTest::keyClick(window, Qt::Key_Enter, Qt::KeypadModifier);
+        QCOMPARE(terminal->searchCurrentIndex(), 1);
+        QTest::keyClick(window, Qt::Key_Enter, Qt::ShiftModifier | Qt::KeypadModifier);
+        QCOMPARE(terminal->searchCurrentIndex(), 0);
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(terminal->searchCurrentIndex(), 0);
+        QTest::keyClick(window, Qt::Key_F3, Qt::ShiftModifier);
+        QCOMPARE(terminal->searchCurrentIndex(), 2);
+
+        // 3. 焦点回到终端后，搜索栏打开期间 F3 仍导航搜索结果且不发送给终端。
+        QSignalSpy outputSpy(pane->core(), &TerminalCore::outputData);
+        terminal->forceActiveFocus();
+        QTRY_VERIFY(terminal->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_F3);
+        QCOMPARE(terminal->searchCurrentIndex(), 0);
+        QVERIFY(pane->core()->waitForIdle());
+        QCoreApplication::processEvents();
+        QCOMPARE(outputSpy.count(), 0);
+
+        // 4. 搜索框内 Esc 关闭搜索栏并恢复终端焦点；关闭后 F3 恢复透传；再按 Ctrl+F 立即重搜。
+        searchInput->forceActiveFocus();
+        QTRY_VERIFY(searchInput->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!searchBar->isVisible());
+        QTRY_VERIFY(terminal->hasActiveFocus());
+        QCOMPARE(terminal->searchMatchCount(), 0);
+        QTest::keyClick(window, Qt::Key_F3);
+        QTRY_VERIFY(outputSpy.count() > 0);
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(searchBar->isVisible());
+        QTRY_COMPARE(terminal->searchMatchCount(), 3);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!searchBar->isVisible());
+
+        // 5. 打开标题栏历史会话浮层后，验证搜索框 Down 进入列表、Shift 连选、Ctrl+A 全选、
+        //    左右键折叠/展开、Return/Delete 批量操作与忽略 autoRepeat。
+        const QString savedId2 = historyModel.recordSession(
+            NovaTerm::RuntimeConfigCodec::fromLocalShell(1, {}, QStringLiteral("Second Local"), tempDir.path()));
+        SerialConfig serialCfg;
+        serialCfg.portName = QStringLiteral("/dev/ttyUSB0");
+        serialCfg.baudRate = 115200;
+        serialCfg.label = QStringLiteral("Board UART");
+        const QString savedId3 = historyModel.recordSession(
+            NovaTerm::RuntimeConfigCodec::fromSerial(serialCfg));
+        QVERIFY(!savedId2.isEmpty() && !savedId3.isEmpty());
+        const QStringList visibleIds = historyModel.visibleSessionIds();
+        QCOMPARE(visibleIds.size(), 3);
+
+        auto* sessionsBtn = window->findChild<QQuickItem*>(QStringLiteral("titleBarSessionsButton"));
+        auto* sessionsOverlay = window->findChild<QQuickItem*>(QStringLiteral("sessionsPanelOverlay"));
+        auto* sidebarSearch = window->findChild<QQuickItem*>(QStringLiteral("sidebarSearchInput"));
+        QVERIFY(sessionsBtn && sessionsOverlay && sidebarSearch);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(sessionsBtn));
+        QTRY_VERIFY(sessionsOverlay->isVisible());
+        QTRY_VERIFY(sidebarSearch->hasActiveFocus());
+
+        // 搜索框按 Down 进入会话列表并选中第一条可见会话。
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_VERIFY(sidebarList->hasActiveFocus());
+        QCOMPARE(sidebar->property("selectedSessionIds").toStringList(), QStringList{visibleIds.at(0)});
+
+        // Shift+Down 连续选择（含跨分组）与 Shift+Up 收缩选区。
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(sidebar->property("selectedSessionIds").toStringList(),
+                 (QStringList{visibleIds.at(0), visibleIds.at(1)}));
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        QCOMPARE(sidebar->property("selectedSessionIds").toStringList(), visibleIds);
+        QTest::keyClick(window, Qt::Key_Up, Qt::ShiftModifier);
+        QCOMPARE(sidebar->property("selectedSessionIds").toStringList(),
+                 (QStringList{visibleIds.at(0), visibleIds.at(1)}));
+
+        // Ctrl+A 全选全部可见会话，再 Delete 发出批量删除确认。
+        QSignalSpy openBatchSpy(sidebar, SIGNAL(openSessionsRequested(QVariant)));
+        QSignalSpy deleteBatchSpy(sidebar, SIGNAL(deleteSessionsRequested(QVariant)));
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(sidebar->property("selectedSessionIds").toStringList(), visibleIds);
+
+        QKeyEvent repeatDelete(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier, QString(), /*autorep=*/true);
+        QCoreApplication::sendEvent(window, &repeatDelete);
+        QCOMPARE(deleteBatchSpy.count(), 0);
+        QTest::keyClick(window, Qt::Key_Delete);
+        QCOMPARE(deleteBatchSpy.count(), 1);
+        QCOMPARE(deleteBatchSpy.at(0).at(0).toStringList(), visibleIds);
+        QVERIFY(prompts.hasActivePrompt());
+        QVERIFY(prompts.activeMessage().contains(QStringLiteral("3")));
+        prompts.respond(prompts.activeRequestId(), false);
+
+        // 重新打开浮层，验证 Home/End + Shift+Down 连选后 Return 批量打开，且忽略 autoRepeat。
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(sessionsBtn));
+        QTRY_VERIFY(sessionsOverlay->isVisible());
+        sidebarList->forceActiveFocus();
+        QTRY_VERIFY(sidebarList->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Home);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Down, Qt::ShiftModifier);
+        const QStringList firstTwo{visibleIds.at(0), visibleIds.at(1)};
+        QCOMPARE(sidebar->property("selectedSessionIds").toStringList(), firstTwo);
+        QKeyEvent repeatReturn(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), /*autorep=*/true);
+        QCoreApplication::sendEvent(window, &repeatReturn);
+        QCOMPARE(openBatchSpy.count(), 0);
+        const int panesBefore = workspace.rowCount();
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(openBatchSpy.count(), 1);
+        QCOMPARE(openBatchSpy.at(0).at(0).toStringList(), firstTwo);
+        QCOMPARE(workspace.rowCount(), panesBefore + 2);
+        QTRY_VERIFY(!sessionsOverlay->isVisible());
+
+        // Left 跳回所属组头并折叠，Right 展开；折叠后选中会话清空不误删隐藏项。
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(sessionsBtn));
+        QTRY_VERIFY(sessionsOverlay->isVisible());
+        sidebarList->forceActiveFocus();
+        QTRY_VERIFY(sidebarList->hasActiveFocus());
+        sidebar->setProperty("selectedSessionId", visibleIds.at(0));
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_VERIFY(sidebar->property("selectedSessionIds").toStringList().isEmpty());
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(historyModel.visibleSessionIds().size(), 1);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(historyModel.visibleSessionIds().size(), 3);
+        sidebar->setProperty("selectedSessionId", visibleIds.at(0));
+        historyModel.toggleGroup(static_cast<int>(TransportKind::LocalShell));
+        QTRY_VERIFY(sidebar->property("selectedSessionId").toString().isEmpty());
+        QTest::keyClick(window, Qt::Key_Delete);
+        QCOMPARE(deleteBatchSpy.count(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!sessionsOverlay->isVisible());
+
+        // 6. SftpPane 文件列表焦点下 Delete 仅在非行内编辑且无修饰键时被消费。
+        sftpPane->setProperty("selectedPath", QStringLiteral("/tmp/demo.txt"));
+        sftpPane->setProperty("selectedIsDir", false);
+        sftpPane->setProperty("inlinePromptMode", QStringLiteral("rename"));
+        sftpList->forceActiveFocus();
+        QTRY_VERIFY(sftpList->hasActiveFocus());
+        QKeyEvent deleteWhileEditing(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+        deleteWhileEditing.setAccepted(false);
+        QCoreApplication::sendEvent(sftpList, &deleteWhileEditing);
+        QVERIFY(!deleteWhileEditing.isAccepted());
+
+        sftpPane->setProperty("inlinePromptMode", QString());
+        QKeyEvent shiftDelete(QEvent::KeyPress, Qt::Key_Delete, Qt::ShiftModifier);
+        shiftDelete.setAccepted(false);
+        QCoreApplication::sendEvent(sftpList, &shiftDelete);
+        QVERIFY(!shiftDelete.isAccepted());
+
+        QKeyEvent plainDelete(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+        plainDelete.setAccepted(false);
+        QCoreApplication::sendEvent(sftpList, &plainDelete);
+        QVERIFY(plainDelete.isAccepted());
+
+        // 7. 新建会话弹窗：Esc 映射到取消，Enter/Return（含小键盘）映射到确认；
+        //    焦点在 Cancel 按钮上时 Return 触发取消而非提交。
+        auto* connDlg = window->findChild<QQuickItem*>(QStringLiteral("connectionDialog"));
+        auto* connCancelBtn = window->findChild<QQuickItem*>(QStringLiteral("connectionCancelButton"));
+        auto* connError = window->findChild<QQuickItem*>(QStringLiteral("connectionValidationError"));
+        QVERIFY(connDlg && connCancelBtn && connError);
+
+        // Esc 取消
+        QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 0)));
+        QTRY_VERIFY(connDlg->property("open").toBool());
+        const int beforeCancel = workspace.rowCount();
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("open").toBool());
+        QCOMPARE(workspace.rowCount(), beforeCancel);
+
+        // 焦点在 Cancel 按钮时 Enter 取消
+        QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 0)));
+        QTRY_VERIFY(connDlg->property("open").toBool());
+        connCancelBtn->forceActiveFocus();
+        QTRY_VERIFY(connCancelBtn->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!connDlg->property("open").toBool());
+        QCOMPARE(workspace.rowCount(), beforeCancel);
+
+        // SSH 表单空主机按 Enter 触发确认校验并保持打开，再按 Esc 关闭
+        QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 1)));
+        QTRY_VERIFY(connDlg->property("open").toBool());
+        QTest::keyClick(window, Qt::Key_Enter, Qt::KeypadModifier);
+        QTRY_VERIFY(!connError->property("text").toString().isEmpty());
+        QVERIFY(connDlg->property("open").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!connDlg->property("open").toBool());
+
+        // Local Shell 表单打开后直接按 Return 确认创建会话并关闭弹窗
+        QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 0)));
+        QTRY_VERIFY(connDlg->property("open").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!connDlg->property("open").toBool());
+        QCOMPARE(workspace.rowCount(), beforeCancel + 1);
+
+        // 8. HostKeyConfirmation：危险/变更密钥确认时 Enter fail-closed 拒绝；普通确认时 Enter 接受。
+        auto* hostKeyDlg = window->findChild<QQuickItem*>(QStringLiteral("hostKeyConfirmationOverlay"));
+        auto* promptRejectBtn = window->findChild<QQuickItem*>(QStringLiteral("promptRejectButton"));
+        auto* promptAcceptBtn = window->findChild<QQuickItem*>(QStringLiteral("promptAcceptButton"));
+        QVERIFY(hostKeyDlg && promptRejectBtn && promptAcceptBtn);
+        bool dangerAccepted = true;
+        prompts.requestConfirm(
+            QStringLiteral("Danger"), QStringLiteral("Proceed?"),
+            QStringLiteral("Yes"), QStringLiteral("No"), /*danger=*/true,
+            [&](bool ok) { dangerAccepted = ok; });
+        QTRY_VERIFY(hostKeyDlg->isVisible());
+        QTRY_VERIFY(promptRejectBtn->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!hostKeyDlg->isVisible());
+        QCOMPARE(dangerAccepted, false);
+
+        bool normalAccepted = false;
+        prompts.requestConfirm(
+            QStringLiteral("Confirm"), QStringLiteral("Proceed?"),
+            QStringLiteral("Yes"), QStringLiteral("No"), /*danger=*/false,
+            [&](bool ok) { normalAccepted = ok; });
+        QTRY_VERIFY(hostKeyDlg->isVisible());
+        QTRY_VERIFY(promptAcceptBtn->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!hostKeyDlg->isVisible());
+        QCOMPARE(normalAccepted, true);
+
+        // 9. Esc 分层关闭：SettingsDialog 下拉框展开时先关下拉框再关弹窗；右键菜单打开时先关菜单。
+        auto* settingsDlg = window->findChild<QQuickItem*>(QStringLiteral("settingsDialog"));
+        auto* langSelect = window->findChild<QQuickItem*>(QStringLiteral("settingsLanguageSelect"));
+        QVERIFY(settingsDlg && langSelect);
+        QVERIFY(QMetaObject::invokeMethod(window, "openSettingsModal"));
+        QTRY_VERIFY(settingsDlg->property("open").toBool());
+        settingsDlg->setProperty("activeCategory", QStringLiteral("general"));
+        auto* langPopup = langSelect->property("popup").value<QObject*>();
+        QVERIFY(langPopup);
+        QVERIFY(QMetaObject::invokeMethod(langPopup, "open"));
+        QTRY_VERIFY(langPopup->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!langPopup->property("opened").toBool());
+        QVERIFY(settingsDlg->property("open").toBool());
+        QTRY_VERIFY(!langPopup->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settingsDlg->property("open").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(contextMenu, "open"));
+        QTRY_VERIFY(contextMenu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!contextMenu->property("opened").toBool());
+
+        // 10. SftpPane 键盘操作：未连接 SFTP 时 F2 / Ctrl+Shift+N 不误弹。
+        sftpPane->setProperty("selectedPath", QStringLiteral("/tmp/demo.txt"));
+        sftpPane->setProperty("selectedName", QStringLiteral("demo.txt"));
+        sftpPane->setProperty("selectedIsDir", false);
+        sftpList->forceActiveFocus();
+        QTRY_VERIFY(sftpList->hasActiveFocus());
+        QKeyEvent f2Event(QEvent::KeyPress, Qt::Key_F2, Qt::NoModifier);
+        f2Event.setAccepted(false);
+        QCoreApplication::sendEvent(sftpList, &f2Event);
+        QCOMPARE(sftpPane->property("inlinePromptMode").toString(), QString());
+        QKeyEvent mkdirEvent(QEvent::KeyPress, Qt::Key_N, Qt::ControlModifier | Qt::ShiftModifier);
+        mkdirEvent.setAccepted(false);
+        QCoreApplication::sendEvent(sftpList, &mkdirEvent);
+        QCOMPARE(sftpPane->property("inlinePromptMode").toString(), QString());
+
+        // 11. ExitConfirmDialog（置于末尾，避免 confirmExit 调用 root.close() 后影响后续窗口级 Shortcut）：
+        //     Cancel 聚焦时 Return 取消，Esc 取消，默认焦点时 Return 确认退出。
+        auto* exitDlg = window->findChild<QQuickItem*>(QStringLiteral("exitConfirmDialog"));
+        auto* exitCancelBtn = window->findChild<QQuickItem*>(QStringLiteral("exitCancelButton"));
+        QVERIFY(exitDlg && exitCancelBtn);
+        QSignalSpy exitSpy(exitDlg, SIGNAL(exitConfirmed(bool)));
+        exitDlg->setProperty("open", true);
+        QTRY_VERIFY(exitDlg->property("open").toBool());
+        exitCancelBtn->forceActiveFocus();
+        QTRY_VERIFY(exitCancelBtn->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!exitDlg->property("open").toBool());
+        QCOMPARE(exitSpy.count(), 0);
+
+        exitDlg->setProperty("open", true);
+        QTRY_VERIFY(exitDlg->property("open").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!exitDlg->property("open").toBool());
+        QCOMPARE(exitSpy.count(), 0);
+
+        exitDlg->setProperty("open", true);
+        QTRY_VERIFY(exitDlg->property("open").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!exitDlg->property("open").toBool());
+        QCOMPARE(exitSpy.count(), 1);
+
+        window->close();
+    }
+
+    void multiTabTitleBarLayout()
+    {
+        PromptService prompts;
+        WorkspaceController workspace(&prompts);
+        const QString firstId = workspace.createLocalShellTab(
+            QStringLiteral("检查QML终端主界面Bug | 远程调试与分析"), {}, false);
+        const QString secondId = workspace.createLocalShellTab(QStringLiteral("Bash"), {}, false);
+        const QString thirdId = workspace.createLocalShellTab(QStringLiteral("Bash"), {}, false);
+        QVERIFY(!firstId.isEmpty() && !secondId.isEmpty() && !thirdId.isEmpty());
+        QCOMPARE(workspace.data(workspace.index(0, 0), WorkspaceController::TransportKindRole).toInt(),
+                 static_cast<int>(TransportKind::LocalShell));
+        QCOMPARE(workspace.activePaneId(), thirdId);
+
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("initialDark"), true},
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        window->resize(1280, 720);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+        QTest::qWait(80);
+
+        auto* tabList = window->findChild<QQuickItem*>(QStringLiteral("workspaceTabBar"));
+        auto* newBtn = window->findChild<QQuickItem*>(QStringLiteral("titleBarNewSessionButton"));
+        auto* captionBar = window->findChild<QQuickItem*>(QStringLiteral("__HusCaptionBar__"));
+        QVERIFY(tabList && newBtn && captionBar);
+        QCOMPARE(qRound(captionBar->height()), 36);
+        QVERIFY(tabList->property("contentWidth").toReal() > 400.0);
+
+        // “+”按钮紧随最后一个标签末尾（非溢出状态下不贴到右侧工具栏）
+        const qreal newBtnLeft = newBtn->mapToScene(QPointF(0, 0)).x();
+        const qreal stripRight = tabList->mapToScene(QPointF(tabList->property("contentWidth").toReal(), 0)).x();
+        QVERIFY2(qAbs(newBtnLeft - (stripRight + 4.0)) <= 2.0,
+                 qPrintable(QStringLiteral("New button left=%1 stripRight=%2").arg(newBtnLeft).arg(stripRight)));
+
+        // 标签底边与标题栏底边平齐（无底边间隙/指示条），顶部保留 8px 拖拽区
+        const qreal tabBottom = newBtn->mapToScene(QPointF(0, newBtn->height())).y();
+        const qreal tabTop = newBtn->mapToScene(QPointF(0, 0)).y();
+        QVERIFY(qAbs(tabBottom - captionBar->height()) <= 1.0);
+        QVERIFY(qAbs(tabTop - 8.0) <= 1.0);
+
+        const QString previewPath = qEnvironmentVariable("NOVATERM_TITLEBAR_PREVIEW_PNG");
+        if (!previewPath.isEmpty()) {
+            const QImage img = window->grabWindow();
+            QVERIFY(!img.isNull() && img.save(previewPath));
+        }
+
+        // 切换至第 1 个标签并验证 activeIndex 更新
+        workspace.activatePane(firstId);
+        QTRY_COMPARE(workspace.activeIndex(), 0);
+        QTRY_COMPARE(tabList->property("currentIndex").toInt(), 0);
+
+        // 800px 窄窗下标签条裁剪宽度不得盖住右侧工具按钮
+        window->resize(800, 520);
+        QTest::qWait(80);
+        auto* sftpToggle = window->findChild<QQuickItem*>(QStringLiteral("titleBarSftpToggle"));
+        QVERIFY(sftpToggle);
+        const qreal newBtnRight = newBtn->mapToScene(QPointF(newBtn->width(), 0)).x();
+        const qreal sftpLeft = sftpToggle->mapToScene(QPointF(0, 0)).x();
+        QVERIFY2(newBtnRight <= sftpLeft + 1.0,
+                 qPrintable(QStringLiteral("New button overlapped right toolbar: %1 > %2")
+                                .arg(newBtnRight).arg(sftpLeft)));
+
+        window->close();
+    }
+};
+
+QTEST_MAIN(DockDragTests)
+#include "DockDragTests.moc"

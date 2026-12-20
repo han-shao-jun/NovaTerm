@@ -1,0 +1,401 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import HuskarUI.Basic
+import NovaTerm.App
+
+// Netcatty 风格顶部标题栏标签条：
+// - 底部对齐、顶部圆角（bottom flush），选中标签使用与终端/主体容器协调的深色表面，无底边指示条；
+// - 标签内容顺序：[协议图标] [标题(ElideRight)] [状态圆点] ... [断连时重连] [× 关闭]；
+// - 紧跟最后一个标签显示“+”新建按钮；仅对实际标签条与“+”按钮注册 QWK 命中测试，
+//   顶部留白与右侧空白均保留原生窗口拖拽与双击最大化能力。
+Item {
+    id: tabsRoot
+
+    property WorkspaceController workspaceController: null
+    property var captionBar: null
+    property bool actionsEnabled: true
+    property int tabHeight: 28
+
+    // 默认值与 AppShell 标题栏一致，均派生自当前 UI 主题。
+    property color barColor: HusTheme.Primary.colorFillQuaternary
+    property color activeTabColor: HusTheme.Primary.colorBgContainer
+    property color inactiveHoverColor: Tokens.alpha(activeTabColor, 0.5)
+    property color activeTextColor: HusTheme.Primary.colorTextPrimary
+    property color mutedTextColor: HusTheme.Primary.colorTextSecondary
+    property color connectedActiveColor: Tokens.colorSuccess
+    property color connectedInactiveColor: Tokens.alpha(connectedActiveColor, 0.68)
+    property color disconnectedColor: Tokens.colorWarning
+    property color toolHoverColor: Tokens.alpha(activeTextColor, 0.10)
+    property color closeHoverBg: Tokens.alpha(Tokens.colorDanger, 0.16)
+    property color closeHoverIcon: Tokens.colorDanger
+
+    readonly property alias newSessionButton: newSessionBtn
+    readonly property int tabCount: workspaceController ? workspaceController.count : 0
+    readonly property real maxTabsWidth: Math.max(0, width - newSessionBtn.width - (tabCount > 0 ? 4 : 0))
+
+    signal newSessionClicked(Item anchorItem)
+    signal tabActivated()
+    signal tabContextMenuRequested(string paneId, bool connected, bool canReconnect, real sceneX, real sceneY)
+
+    function registerInteractionItems() {
+        if (!captionBar)
+            return;
+        captionBar.addInteractionItem(tabStripHost);
+        captionBar.addInteractionItem(newSessionBtn);
+    }
+
+    function iconForTransport(kind: int): int {
+        if (kind === 1)
+            return HusIcon.CloudServerOutlined;
+        if (kind === 2)
+            return HusIcon.UsbOutlined;
+        if (kind === 3)
+            return HusIcon.GlobalOutlined;
+        return HusIcon.CodeOutlined;
+    }
+
+    function positionActiveTab() {
+        if (workspaceController && workspaceController.activeIndex >= 0)
+            tabListView.positionViewAtIndex(workspaceController.activeIndex, ListView.Contain);
+    }
+
+    Component.onCompleted: registerInteractionItems()
+    onCaptionBarChanged: registerInteractionItems()
+
+    Connections {
+        target: tabsRoot.captionBar
+        function onWindowAgentChanged() {
+            tabsRoot.registerInteractionItems();
+        }
+    }
+
+    // 仅包裹实际可见标签宽度，避免右侧空白吞掉窗口拖拽与双击最大化。
+    Item {
+        id: tabStripHost
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        width: tabsRoot.tabCount > 0
+            ? Math.max(0, Math.min(tabsRoot.maxTabsWidth, tabListView.contentWidth))
+            : 0
+        height: tabsRoot.tabHeight
+        visible: tabsRoot.tabCount > 0
+        clip: true
+
+        ListView {
+            id: tabListView
+            objectName: "workspaceTabBar"
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            // 保持列表视口始终为最大可用宽度，确保所有标签即时布局并避免 contentWidth 与裁剪宽度的循环依赖。
+            width: tabsRoot.maxTabsWidth
+            orientation: ListView.Horizontal
+            spacing: 2
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: tabsRoot.workspaceController
+
+            readonly property bool canScrollLeft: contentX > 1
+            readonly property bool canScrollRight: contentWidth > tabStripHost.width + 1 && contentX < contentWidth - tabStripHost.width - 1
+
+            WheelHandler {
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: function(event) {
+                    if (tabListView.contentWidth <= tabStripHost.width)
+                        return;
+                    const delta = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x;
+                    const maxX = Math.max(0, tabListView.contentWidth - tabStripHost.width);
+                    tabListView.contentX = Math.max(0, Math.min(maxX, tabListView.contentX - delta * 0.5));
+                    event.accepted = true;
+                }
+            }
+
+            Connections {
+                target: tabsRoot.workspaceController
+                function onActivePaneChanged() {
+                    tabsRoot.positionActiveTab();
+                }
+                function onCountChanged() {
+                    Qt.callLater(tabsRoot.positionActiveTab);
+                }
+            }
+
+            delegate: Rectangle {
+                id: tabChip
+                required property int index
+                required property string paneId
+                required property string title
+                required property bool connected
+                required property bool canReconnect
+                required property int transportKind
+                required property bool hasActivity
+
+                readonly property bool active: tabsRoot.workspaceController !== null
+                    && tabsRoot.workspaceController.activeIndex === index
+                readonly property bool showReconnectBtn: !connected && canReconnect
+                readonly property bool highlighted: active || tabHoverHandler.hovered
+                readonly property color fgColor: highlighted ? tabsRoot.activeTextColor : tabsRoot.mutedTextColor
+                readonly property real maxTitleWidth: Math.max(
+                    24,
+                    width - 16 - tabIcon.width - statusDot.width - tabCloseBtn.width
+                        - (showReconnectBtn ? (tabConnBtn.width + 6) : 0) - 24
+                )
+
+                width: Math.max(136, Math.min(240, tabLabel.implicitWidth + (showReconnectBtn ? 107 : 81)))
+                height: tabListView.height
+                topLeftRadius: 7
+                topRightRadius: 7
+                bottomLeftRadius: 0
+                bottomRightRadius: 0
+                color: active
+                    ? tabsRoot.activeTabColor
+                    : (tabHoverHandler.hovered ? tabsRoot.inactiveHoverColor : "transparent")
+
+                Behavior on color {
+                    ColorAnimation { duration: Tokens.durationFast }
+                }
+
+                HoverHandler {
+                    id: tabHoverHandler
+                }
+
+                MouseArea {
+                    id: tabMouseArea
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: function(mouse) {
+                        if (mouse.button === Qt.MiddleButton) {
+                            if (tabsRoot.workspaceController)
+                                tabsRoot.workspaceController.closePane(tabChip.paneId);
+                            return;
+                        }
+                        if (mouse.button === Qt.RightButton) {
+                            const pt = tabChip.mapToItem(null, mouse.x, mouse.y);
+                            tabsRoot.tabContextMenuRequested(
+                                tabChip.paneId, tabChip.connected, tabChip.canReconnect, pt.x, pt.y);
+                            return;
+                        }
+                        if (tabChip.active)
+                            tabsRoot.tabActivated();
+                        else if (tabsRoot.workspaceController)
+                            tabsRoot.workspaceController.activatePane(tabChip.paneId);
+                    }
+                }
+
+                RowLayout {
+                    id: tabContentRow
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 6
+                    spacing: 6
+
+                    HusIconText {
+                        id: tabIcon
+                        Layout.alignment: Qt.AlignVCenter
+                        iconSource: tabsRoot.iconForTransport(tabChip.transportKind)
+                        iconSize: 13
+                        colorIcon: tabChip.fgColor
+                    }
+
+                    HusText {
+                        id: tabLabel
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.maximumWidth: tabChip.maxTitleWidth
+                        text: tabChip.title
+                        elide: Text.ElideRight
+                        font.pixelSize: Tokens.fontBody
+                        font.weight: tabChip.active ? Font.DemiBold : Font.Medium
+                        color: tabChip.fgColor
+                    }
+
+                    // 状态圆点紧随标题文本右侧；非当前标签有新输出时按 Netcatty 节奏呼吸闪烁。
+                    Rectangle {
+                        id: statusDot
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: 8
+                        Layout.preferredHeight: 8
+                        radius: Tokens.radiusSmall
+                        color: tabChip.connected
+                            ? ((tabChip.active || tabChip.hasActivity)
+                                ? tabsRoot.connectedActiveColor
+                                : tabsRoot.connectedInactiveColor)
+                            : tabsRoot.disconnectedColor
+
+                        ParallelAnimation {
+                            running: !tabChip.active && tabChip.hasActivity
+                            loops: Animation.Infinite
+                            onRunningChanged: {
+                                if (!running) {
+                                    statusDot.opacity = 1.0;
+                                    statusDot.scale = 1.0;
+                                }
+                            }
+
+                            SequentialAnimation {
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    target: statusDot
+                                    property: "opacity"
+                                    from: 1.0
+                                    to: 0.18
+                                    duration: 700
+                                    easing.type: Easing.InOutSine
+                                }
+                                NumberAnimation {
+                                    target: statusDot
+                                    property: "opacity"
+                                    from: 0.18
+                                    to: 1.0
+                                    duration: 700
+                                    easing.type: Easing.InOutSine
+                                }
+                            }
+
+                            SequentialAnimation {
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    target: statusDot
+                                    property: "scale"
+                                    from: 1.0
+                                    to: 1.1
+                                    duration: 700
+                                    easing.type: Easing.InOutSine
+                                }
+                                NumberAnimation {
+                                    target: statusDot
+                                    property: "scale"
+                                    from: 1.1
+                                    to: 1.0
+                                    duration: 700
+                                    easing.type: Easing.InOutSine
+                                }
+                            }
+                        }
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                    }
+
+                    HusIconButton {
+                        id: tabConnBtn
+                        visible: tabChip.showReconnectBtn
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        leftPadding: 0
+                        rightPadding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        focusPolicy: Qt.TabFocus
+                        iconSource: HusIcon.ReloadOutlined
+                        iconSize: 11
+                        radiusBg.all: 10
+                        type: HusButton.Type_Text
+                        colorIcon: hovered ? tabsRoot.activeTextColor : tabChip.fgColor
+                        colorBg: hovered ? tabsRoot.toolHoverColor : "transparent"
+                        Accessible.name: qsTr("Reconnect")
+                        onClicked: {
+                            if (tabsRoot.workspaceController)
+                                tabsRoot.workspaceController.reconnectPane(tabChip.paneId);
+                        }
+                        HusToolTip {
+                            visible: tabConnBtn.hovered
+                            text: qsTr("Reconnect")
+                            position: HusToolTip.Position_Bottom
+                        }
+                    }
+
+                    HusIconButton {
+                        id: tabCloseBtn
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        leftPadding: 0
+                        rightPadding: 0
+                        topPadding: 0
+                        bottomPadding: 0
+                        // 关闭后台标签时活动窗格不变，鼠标点击不应抢走终端焦点。
+                        focusPolicy: Qt.TabFocus
+                        iconSource: HusIcon.CloseOutlined
+                        iconSize: 10
+                        radiusBg.all: 10
+                        type: HusButton.Type_Text
+                        colorIcon: hovered ? tabsRoot.closeHoverIcon : tabChip.fgColor
+                        colorBg: hovered ? tabsRoot.closeHoverBg : "transparent"
+                        Accessible.name: qsTr("Close")
+                        onClicked: {
+                            if (tabsRoot.workspaceController)
+                                tabsRoot.workspaceController.closePane(tabChip.paneId);
+                        }
+                        HusToolTip {
+                            visible: tabCloseBtn.hovered
+                            text: qsTr("Close")
+                            position: HusToolTip.Position_Bottom
+                        }
+                    }
+                }
+            }
+        }
+
+        // 左右滚动渐隐遮罩
+        Rectangle {
+            visible: tabListView.canScrollLeft
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 24
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: tabsRoot.barColor }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+
+        Rectangle {
+            visible: tabListView.canScrollRight
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: 24
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 1.0; color: tabsRoot.barColor }
+            }
+        }
+    }
+
+    // 紧随标签末尾的新建会话“+”按钮（溢出时固定在裁剪区域右缘）
+    HusIconButton {
+        id: newSessionBtn
+        objectName: "titleBarNewSessionButton"
+        anchors.left: tabStripHost.visible ? tabStripHost.right : parent.left
+        anchors.leftMargin: tabStripHost.visible ? 4 : 0
+        anchors.bottom: parent.bottom
+        width: tabsRoot.tabHeight
+        height: tabsRoot.tabHeight
+        leftPadding: 0
+        rightPadding: 0
+        topPadding: 0
+        bottomPadding: 0
+        iconSource: HusIcon.PlusOutlined
+        iconSize: 14
+        radiusBg.all: Tokens.radiusSmall
+        type: HusButton.Type_Text
+        enabled: tabsRoot.actionsEnabled
+        colorIcon: hovered ? tabsRoot.activeTextColor : tabsRoot.mutedTextColor
+        colorBg: hovered ? tabsRoot.toolHoverColor : "transparent"
+        Accessible.name: qsTr("New Session")
+        onClicked: tabsRoot.newSessionClicked(newSessionBtn)
+        HusToolTip {
+            visible: newSessionBtn.hovered
+            text: qsTr("New Session")
+            position: HusToolTip.Position_Bottom
+        }
+    }
+}
