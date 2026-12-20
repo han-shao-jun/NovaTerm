@@ -13,16 +13,17 @@ void LanguageManager::install(const QString& preferredLocale)
     loadTranslations();
 
     // 选择启动语言：首选语言 > zh_CN > en
+    QString targetLocale;
     if (!preferredLocale.isEmpty() && _translators.contains(preferredLocale)) {
-        _currentLocale = preferredLocale;
+        targetLocale = preferredLocale;
     } else if (_translators.contains("zh_CN")) {
-        _currentLocale = "zh_CN";
+        targetLocale = "zh_CN";
     } else {
-        _currentLocale = "en";
+        targetLocale = "en";
     }
 
-    // 安装当前语言整套翻译器（qtbase + 应用）并发射信号
-    applyLocale(_currentLocale);
+    // 移除旧翻译器并安装当前语言整套翻译器（qtbase + 应用），并发射信号
+    applyLocale(targetLocale);
     emit languageChanged(_currentLocale);
 }
 
@@ -43,6 +44,9 @@ QStringList LanguageManager::availableLocales() const
 
 void LanguageManager::loadTranslations()
 {
+    if (!_translators.isEmpty())
+        return;
+
     // 从 Qt 资源文件（通过 .qrc 嵌入）加载 .qm
     struct LocaleInfo { QString name; QString label; };
     const QList<LocaleInfo> locales = {

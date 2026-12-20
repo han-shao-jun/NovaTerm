@@ -158,6 +158,14 @@ bool validateKnownValueRanges(QJsonObject& root,
         window, QStringLiteral("sessionPanelExpandedWidth"), 190, 4096,
         defaultWindow.value(
             QStringLiteral("sessionPanelExpandedWidth")).toInt());
+    for (const auto& areaKey : {QStringLiteral("sftpDockArea"), QStringLiteral("systemMonitorDockArea")}) {
+        const QString area = window.value(areaKey).toString();
+        if (area != QStringLiteral("left") && area != QStringLiteral("right")
+            && area != QStringLiteral("top") && area != QStringLiteral("bottom")) {
+            window[areaKey] = defaultWindow.value(areaKey);
+            repaired = true;
+        }
+    }
     if (window.value(QStringLiteral("dockState")).toString().size()
         > MaximumDockStateTextSize) {
         window[QStringLiteral("dockState")] = QString{};
@@ -256,6 +264,10 @@ QJsonObject ConfigManager::defaults()
         {"ui", QJsonObject{
             {"language", "zh_CN"},
             {"theme", "auto"},
+            {"lightUiThemeId", "snow"},
+            {"darkUiThemeId", "midnight"},
+            {"accentMode", "theme"},
+            {"customAccent", "221.2 83.2% 53.3%"},
             {"animation", true}
         }},
         {"terminal", QJsonObject{
@@ -283,7 +295,13 @@ QJsonObject ConfigManager::defaults()
             {"confirmExit", true},
             {"dockState", ""},
             {"sessionPanelCollapsed", false},
-            {"sessionPanelExpandedWidth", 260}
+            {"sessionPanelExpandedWidth", 260},
+            {"sftpPanelVisible", true},
+            {"systemMonitorPanelVisible", true},
+            {"sftpPanelCollapsed", false},
+            {"systemMonitorPanelCollapsed", false},
+            {"sftpDockArea", "left"},
+            {"systemMonitorDockArea", "right"}
         }}
     };
 }

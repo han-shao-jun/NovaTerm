@@ -1,0 +1,7 @@
+{
+    "screens": [
+        {"name": "HD", "width": 1920, "height": 1080, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1},
+        {"name": "UHD", "x": 1920, "width": 3840, "height": 2160, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1.82},
+        {"name": "QHD", "x": 5760, "width": 2560, "height": 1440, "logicalDpi": 120, "logicalBaseDpi": 120, "dpr": 1.25}
+    ]
+}
