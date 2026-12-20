@@ -598,17 +598,17 @@ void SessionPage::initSshUi()
     auto* authGrid = addSectionCard(pageLayout, ElaIconType::Key, tr("Authentication"), page);
     auto* authCard = authGrid->parentWidget();
 
-    addFormLabel(authGrid, 0, tr("User Name"), authCard);
-    _sshUserName = new ElaLineEdit(authCard);
-    _sshUserName->setPlaceholderText(tr("User name"));
-    _sshUserName->setClearButtonEnabled(true);
-    addFormField(authGrid, 0, _sshUserName);
-
-    addFormLabel(authGrid, 1, tr("Authentication"), authCard);
+    addFormLabel(authGrid, 0, tr("Authentication"), authCard);
     _sshAuthMethod = new ElaComboBox(authCard);
     _sshAuthMethod->addItem(tr("Password"), QStringLiteral("password"));
     _sshAuthMethod->addItem(tr("Private Key"), QStringLiteral("publickey"));
-    authGrid->addWidget(_sshAuthMethod, 1, 1);
+    authGrid->addWidget(_sshAuthMethod, 0, 1);
+
+    addFormLabel(authGrid, 1, tr("User Name"), authCard);
+    _sshUserName = new ElaLineEdit(authCard);
+    _sshUserName->setPlaceholderText(tr("User name"));
+    _sshUserName->setClearButtonEnabled(true);
+    addFormField(authGrid, 1, _sshUserName);
 
     auto* passwordLabel = addFormLabel(authGrid, 2, tr("Password"), authCard);
     _sshPassword = new ElaLineEdit(authCard);

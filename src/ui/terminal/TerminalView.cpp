@@ -885,13 +885,13 @@ void TerminalView::setupContextMenu(const QPoint& pos)
 
     if (_session && _session->canTransferFiles()) {
         menu->addSeparator();
-        connect(menu->addElaIconAction(ElaIconType::FileArrowUp, tr("Serial File Transfer…")),
+        connect(menu->addElaIconAction(ElaIconType::FileArrowUp, tr("Serial File Transfer")),
                 &QAction::triggered, this, &TerminalView::showFileTransfer);
     }
 
     menu->addSeparator();
 
-    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlass, tr("Find...")),
+    connect(menu->addElaIconAction(ElaIconType::MagnifyingGlass, tr("Find")),
             &QAction::triggered, this, &TerminalView::showSearch);
 
     menu->addSeparator();
