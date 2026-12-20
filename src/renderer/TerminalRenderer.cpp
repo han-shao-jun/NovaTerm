@@ -3,10 +3,7 @@
 #include "core/terminal/TerminalCore.h"
 #include <QPainter>
 #include <QFutureWatcher>
-#include <QPromise>
-#include <QThreadPool>
-#include <stdexcept>
-#include "core/ThreadNaming.h"
+#include "TerminalDocument.h"
 #include <QKeyEvent>
 #include <QInputMethodEvent>
 #include <QLabel>
@@ -788,12 +785,8 @@ void TerminalRenderer::copySelection()
     const auto history = start.row < 0 ? _core->scrollbackSnapshot() : NovaTerm::ScrollbackSnapshot{};
     const bool hasCold = history.requiresBackgroundRead();
     if (!hasCold) { QApplication::clipboard()->setText(selectedText()); return; }
-    const auto layout = _historyLayout;
-    const auto screen = _core->snapshot();
-    std::vector<bool> continuation(std::size_t(screen.rows));
-    for (int row = 0; row < screen.rows; ++row) continuation[std::size_t(row)] = _core->rowContinuation(row);
-    auto promise = std::make_shared<QPromise<QPair<QString, QString>>>();
-    promise->start(); _copyFuture = promise->future(); _copyInFlight = true;
+    _copyFuture = NovaTerm::copyDocument(*_core, history, _historyLayout, start, end, true);
+    _copyInFlight = true;
     auto* watcher = new QFutureWatcher<QPair<QString, QString>>(this);
     connect(watcher, &QFutureWatcher<QPair<QString, QString>>::finished, this, [this, watcher] {
         _copyInFlight = false;
@@ -806,46 +799,6 @@ void TerminalRenderer::copySelection()
     });
     watcher->setFuture(_copyFuture);
     emit historyReadMessage(tr("Loading selected history…"));
-    QThreadPool::globalInstance()->start([promise, history, layout, screen, continuation, start, end] {
-        NovaTerm::setCurrentThreadName("nvterm-copy");
-        QString text, error;
-        try {
-            NovaTerm::HistoryReadCursor cursor(history, [&] { return promise->isCanceled(); });
-            for (int row = start.row; row <= end.row && !promise->isCanceled(); ++row) {
-                const auto displayIndex = layout.size() + row;
-                const NovaTerm::DisplayLine* display = row < 0 && displayIndex >= 0 && displayIndex < layout.size() ? &layout[displayIndex] : nullptr;
-                const bool continued = row < 0 ? display && display->wrapIndex > 0
-                    : row < screen.rows && continuation[std::size_t(row)];
-                if (row > start.row && !continued) text += QLatin1Char('\n');
-                NovaTerm::PinnedHistoryLine logical;
-                if (display) {
-                    const auto documentRow = history.rowForLineId(display->lineId);
-                    logical = cursor.lineAt(documentRow);
-                    if (!logical && !promise->isCanceled()) throw std::runtime_error(logical.error().empty() ? "history is unavailable" : logical.error());
-                }
-                const int first = row == start.row ? start.col : 0;
-                const int last = row == end.row ? end.col : screen.columns - 1;
-                for (int col = first; col <= last; ++col) {
-                    if ((col & 255) == 0 && promise->isCanceled()) break;
-                    const NovaTerm::Cell* cell = nullptr;
-                    if (row < 0) {
-                        if (!display || !logical) continue;
-                        const auto index = display->startCell + col;
-                        if (index < 0 || index >= display->endCell || index >= NovaTerm::isize(logical->cells.size())) continue;
-                        cell = &logical->cells[std::size_t(index)];
-                    } else cell = screen.cellAt(row, col);
-                    if (!cell || cell->isWideContinuation()) continue;
-                    if (!cell->chars[0]) text += QLatin1Char(' ');
-                    else appendCellChars(text, cell->chars.data(), NovaTerm::MaxCharsPerCell);
-                    // 超额明确失败，不能把截断文本写成成功复制。
-                    if (text.size() > 32 * 1024 * 1024) throw std::runtime_error("selection exceeds 64 MiB text limit");
-                }
-            }
-        } catch (const std::exception& e) { error = QString::fromUtf8(e.what()); }
-          catch (...) { error = QStringLiteral("history copy failed"); }
-        if (!promise->isCanceled()) promise->addResult(qMakePair(text, error));
-        promise->finish();
-    });
 }
 
 void TerminalRenderer::clearSelection()
@@ -1582,34 +1535,7 @@ void TerminalRenderer::updateHistoryLayout()
         return;
     }
 
-    // ── 头部淘汰：首行 ID 前移说明老行已被逐出，删掉它们的显示行 ──
-    qsizetype evicted = 0;
-    while (evicted < _historyLayout.size()
-           && _historyLayout[evicted].lineId < tail.firstLineId) {
-        ++evicted;
-    }
-    if (evicted > 0)
-        _historyLayout.remove(0, evicted);
-
-    // ── 尾部对齐 + 重折：删掉 lineId >= fromLineId 的显示行，再对 tail.lines
-    //    逐条重折追加。这一步统一覆盖两种尾部变化：
-    //    ① 尾条被 appendContinuation/sb_popline 原地改写（fromLineId ==
-    //       lastLaidOut），丢弃旧显示行后按新内容重折；
-    //    ② 尾行被 sb_popline 整条取回活动屏幕（屏幕变高）——被取回行的 id 全
-    //       大于 fromLineId，会在此删除且不在 tail.lines 中，不会被重新加回。
-    //    因此屏幕变高（行数变化）只做增量修正、不触发重排，与列宽变化区分开。──
-    qsizetype tailStart = _historyLayout.size();
-    while (tailStart > 0
-           && _historyLayout[tailStart - 1].lineId >= tail.fromLineId) {
-        --tailStart;
-    }
-    _historyLayout.remove(tailStart, _historyLayout.size() - tailStart);
-
-    for (const NovaTerm::LogicalLine& line : tail.lines) {
-        for (const NovaTerm::DisplayLine& displayLine :
-             NovaTerm::LineLayout::wrapLine(line, columns))
-            _historyLayout.push_back(displayLine);
-    }
+    _historyLayout.applyTail(tail, columns);
     ++_renderStatistics.historyLayoutTailUpdates;
     _layoutColumns = columns;
 }
@@ -1803,47 +1729,7 @@ QVariant TerminalRenderer::inputMethodQuery(
 
 NovaTerm::TerminalLink TerminalRenderer::networkLinkAt(const QPoint& target) const
 {
-    const auto snapshot = _core->logicalRowSnapshot(target.y());
-    NovaTerm::TerminalLinkDetector detector(target);
-    bool includeLive = target.y() >= 0;
-    if (target.y() < 0 || snapshot.joinsHistory) {
-        const qsizetype count = _historyLayout.size();
-        const qsizetype index = count + std::min(-1, target.y());
-        if (index < 0 || _layoutColumns != snapshot.columns)
-            return {};
-        const auto& display = _historyLayout[index];
-        const auto line = snapshot.history.lineById(display.lineId);
-        if (!line)
-            return {};
-        const bool joinsLive = snapshot.joinsHistory && !line->hardBreak
-            && display.lineId == snapshot.history.lastLineId();
-        if (includeLive && !joinsLive)
-            return {};
-        // 按实际重排切片恢复列号，历史末行可与活动屏首行属于同一逻辑行。
-        for (auto i = index - display.wrapIndex; i < count && i >= 0; ++i) {
-            const auto& part = _historyLayout[i];
-            if (part.lineId != display.lineId)
-                break;
-            if (part.endCell > qsizetype(line->cells.size()))
-                return {};
-            for (auto j = part.startCell; j < part.endCell; ++j)
-                detector.append(line->cells[j], int(i - count), int(j - part.startCell));
-        }
-        includeLive = joinsLive;
-    }
-    if (includeLive) {
-        int row = snapshot.firstRow;
-        int col = 0;
-        for (const auto& cell : snapshot.cells) {
-            detector.append(cell, row, col);
-            if (++col == snapshot.columns) {
-                col = 0;
-                ++row;
-            }
-        }
-    }
-    const auto id = detector.linkId();
-    return detector.resolve(id ? _core->linkTarget(id) : QString{});
+    return NovaTerm::documentLink(*_core, _historyLayout, _layoutColumns, target);
 }
 
 QString TerminalRenderer::linkAtPosition(const QPointF& position) const

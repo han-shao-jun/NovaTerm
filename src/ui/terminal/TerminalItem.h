@@ -11,9 +11,11 @@
 #pragma once
 
 #include "renderer/TerminalColorScheme.h"
+#include "renderer/HistoryLayout.h"
 #include "renderer/engine/FrameHandoffCoordinator.h"
 
 #include <QColor>
+#include <QFuture>
 #include <QFont>
 #include <QPointer>
 #include <QQuickItem>
@@ -156,7 +158,10 @@ private:
     void handleReceipt(const NovaTerm::SgFrameReceipt& receipt);
     void requestScheduledFrame();
     QPoint itemPosToCell(const QPointF& pos) const;
-    QString extractSelectedText() const;
+    void projectSelection();
+    void refreshLayout();
+    void applyScroll(int offset);
+    void acceptReflow(const NovaTerm::ReflowBatch& batch);
     bool jumpToSearchMatch(int matchIndex);
 
     /**
@@ -196,6 +201,16 @@ private:
     quint64 _fontGeneration{1};
     quint64 _schemeGeneration{1};
 
+    HistoryLayout _layout;
+    QVector<NovaTerm::DisplayLine> _pendingLayout;
+    NovaTerm::u64 _reflowGeneration{0};
+    bool _reflowPending{false};
+    bool _layoutQueued{false};
+    int _layoutColumns{0};
+    NovaTerm::isize _anchorCell{0};
+    bool _selectAllPending{false};
+    bool _copyPending{false};
+    QFuture<QPair<QString, QString>> _copyFuture;
     int _scrollOffset{0};
     int _maximumScrollOffset{0};
     int _emittedMaximumScrollOffset{-1};
@@ -207,7 +222,7 @@ private:
     QString _preeditText;
     bool _selecting{false};
     bool _activeGestureIsVtMouse{false};
-    NovaTerm::SgSelectionRange _selection;
+    NovaTerm::SgSelectionRange _selection; ///< 文档坐标，历史显示行以活动屏首行为零点。
     QString _hoveredLink;
     QPoint _linkHoverCell{-1, -1};
     bool _linkHoverCacheValid{false};

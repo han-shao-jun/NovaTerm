@@ -374,6 +374,71 @@ private slots:
     }
 
     // 回看历史时新输出不推动视口：偏移随历史增长，选区复制内容保持不变。
+    void hoverReportsOnlyInAllMotionMode()
+    {
+        TerminalCore core(80, 24);
+        TerminalItem item;
+        item.setSize(QSizeF(640, 400));
+        item.setCore(&core);
+        QSignalSpy output(&core, &TerminalCore::outputData);
+        QVERIFY(core.writeInput("\x1b[?1003h\x1b[?1006h").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        const QPointF pos(35, 35);
+        QHoverEvent event(QEvent::HoverMove, pos, pos, QPointF(), Qt::NoModifier);
+        QCoreApplication::sendEvent(&item, &event);
+        QTRY_VERIFY(!output.isEmpty());
+        output.clear();
+        item.setInputGate([] { return true; });
+        const QPointF moved(65, 65);
+        QHoverEvent blocked(QEvent::HoverMove, moved, moved, pos, Qt::NoModifier);
+        QCoreApplication::sendEvent(&item, &blocked);
+        QVERIFY(core.waitForIdle());
+        QCoreApplication::processEvents();
+        QVERIFY(output.isEmpty());
+    }
+
+    void explicitLinkAndWrappedAddress()
+    {
+        TerminalItem item;
+        item.setSize(QSizeF(480, 260));
+        TerminalCore core(item.gridColumns(), item.gridRows());
+        item.setCore(&core);
+        QVERIFY(core.writeInput("\x1b]8;;https://example.org/\x1b\\label\x1b]8;;\x1b\\").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QCOMPARE(item.linkAt(1, 1), QStringLiteral("https://example.org/"));
+        const QByteArray address = "https://example.org/" + QByteArray(item.gridColumns(), 'a');
+        QVERIFY(core.writeInput("\r\n" + address).fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QCOMPARE(item.linkAt(1, item.height() * 2.5 / item.gridRows()), QString::fromLatin1(address));
+    }
+
+    void reflowAndWholeDocumentCopy()
+    {
+        TerminalItem item;
+        item.setSize(QSizeF(420, 210));
+        const int cols = item.gridColumns();
+        const int rows = item.gridRows();
+        TerminalCore core(cols * 2, rows);
+        const QByteArray line = QByteArray(cols, 'A') + "needle";
+        QVERIFY(core.writeInput(line + QByteArray(rows, '\n') + "end").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        core.resize(cols, rows);
+        QVERIFY(core.waitForIdle());
+        item.setCore(&core);
+        QTRY_COMPARE(item.maximumScrollOffset(), core.scrollbackLineCount() + 1);
+        item.scrollToTop();
+        item.selectAll();
+        item.copySelection();
+        const auto copied = QGuiApplication::clipboard()->text();
+        QVERIFY(copied.contains(QString::fromLatin1(line)));
+        QVERIFY(copied.contains(QStringLiteral("end")));
+        item.findText(QStringLiteral("needle"), true);
+        QTRY_COMPARE(item.searchMatchCount(), 1);
+        item.scrollToBottom();
+        item.copySelection();
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("needle"));
+    }
+
     void scrolledViewStaysPinnedWhileOutputArrives()
     {
         QQmlEngine engine;

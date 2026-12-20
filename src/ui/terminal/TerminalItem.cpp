@@ -2,7 +2,8 @@
 
 #include "core/terminal/TerminalCore.h"
 #include "renderer/RenderScheduler.h"
-#include "renderer/TerminalLinkDetector.h"
+#include "renderer/TerminalDocument.h"
+#include <QFutureWatcher>
 #include "renderer/scenegraph/TerminalRenderNode.h"
 #include "core/search/SearchEngine.h"
 
@@ -24,6 +25,8 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <utility>
 
 namespace {
 
@@ -162,7 +165,12 @@ TerminalItem::TerminalItem(QQuickItem* parent)
     });
 }
 
-TerminalItem::~TerminalItem() = default;
+TerminalItem::~TerminalItem()
+{
+    _copyFuture.cancel();
+    if (_core && _reflowPending)
+        _core->cancelScrollbackReflow(_reflowGeneration);
+}
 
 TerminalCore* TerminalItem::core() const noexcept
 {
@@ -178,9 +186,18 @@ void TerminalItem::setCore(TerminalCore* core)
         disconnect(conn);
     _coreConnections.clear();
 
+    if (_core && _reflowPending)
+        _core->cancelScrollbackReflow(_reflowGeneration);
+    _copyFuture.cancel();
+    _layoutQueued = false;
+    _reflowPending = false;
+    _layout.clear();
+    _pendingLayout.clear();
+    _layoutColumns = 0;
     _core = core;
     _scrollOffset = 0;
     _scrollAnchorLine = 0;
+    _anchorCell = 0;
     _handoff.recordScroll(0, 0, 0);
     invalidateLinkHoverCache();
     clearSearch();
@@ -200,6 +217,8 @@ void TerminalItem::setCore(TerminalCore* core)
         _coreConnections.push_back(connect(
             _core, &TerminalCore::damage, this,
             [this](NovaTerm::DirtyRegion region, NovaTerm::u64 revision) {
+                if (_core && _layoutColumns != _core->columns())
+                    refreshLayout();
                 // damage 是活动屏幕行号；回看时活动屏幕位于视口历史行之下。
                 if (_scrollOffset > 0) {
                     const int shift = std::min(_scrollOffset, _gridRows);
@@ -219,27 +238,25 @@ void TerminalItem::setCore(TerminalCore* core)
                 updateInputMethod(Qt::ImCursorRectangle);
             }));
         _coreConnections.push_back(connect(
-            _core, &TerminalCore::scrollbackChanged, this, [this]() {
-                const int previousMaximum = _maximumScrollOffset;
-                refreshMaximumScrollOffset();
-                if (_scrollOffset > 0) {
-                    // 回看时保持停在原内容：历史增长多少行，偏移就增加多少行。
-                    const int grown = std::max(0, _maximumScrollOffset - previousMaximum);
-                    const int previousOffset = _scrollOffset;
-                    const int nextOffset = std::clamp(previousOffset + grown, 0, _maximumScrollOffset);
-                    if (nextOffset != previousOffset) {
-                        _scrollOffset = nextOffset;
-                        invalidateLinkHoverCache();
-                        if (_scrollAnchorLine != 0 && previousOffset >= _gridRows && nextOffset >= _gridRows) {
-                            // 锚点已锁定且整屏均为历史：可见内容不变，无需重建。
-                            _handoff.rebaseScrollOffset(nextOffset);
-                        } else {
-                            _handoff.recordScroll(nextOffset, _scrollAnchorLine, 0);
-                            requestScheduledFrame();
-                        }
-                    }
+            _core, &TerminalCore::scrollbackChanged, this, [this] {
+                // 合并同轮解析发布，避免为每个输入批次重复复制、折算历史尾部。
+                if (_layoutQueued)
+                    return;
+                _layoutQueued = true;
+                QMetaObject::invokeMethod(this, [this, source = _core] {
+                    if (_layoutQueued && source && source == _core)
+                        refreshLayout();
+                }, Qt::QueuedConnection);
+            }));
+        _coreConnections.push_back(connect(
+            _core, &TerminalCore::reflowBatchReady, this, &TerminalItem::acceptReflow));
+        _coreConnections.push_back(connect(
+            _core, &TerminalCore::screenScrolled, this, [this](int rows) {
+                if (_selection.active && rows > 0) {
+                    _selection.startRow -= rows;
+                    _selection.endRow -= rows;
+                    projectSelection();
                 }
-                emitScrollStateIfChanged();
             }));
         _coreConnections.push_back(connect(
             _core, &TerminalCore::historyDataReady, this, [this]() {
@@ -253,8 +270,7 @@ void TerminalItem::setCore(TerminalCore* core)
                 clearSelection();
                 invalidateLinkHoverCache();
                 _handoff.recordScroll(0, 0, 0);
-                refreshMaximumScrollOffset();
-                emitScrollStateIfChanged();
+                refreshLayout();
                 requestScheduledFrame();
             }));
         _coreConnections.push_back(connect(
@@ -266,8 +282,7 @@ void TerminalItem::setCore(TerminalCore* core)
         // 解绑后节点在下一次 sync 丢弃已应用行，只画背景。
         update();
     }
-    refreshMaximumScrollOffset();
-    emitScrollStateIfChanged();
+    refreshLayout();
 }
 
 void TerminalItem::setInputGate(std::function<bool()> isBlocked)
@@ -353,8 +368,95 @@ void TerminalItem::setBackgroundColor(const QColor& color)
 
 void TerminalItem::refreshMaximumScrollOffset()
 {
-    _maximumScrollOffset = (!_core || _core->isAlternateScreen())
-        ? 0 : std::max(0, _core->scrollbackLineCount());
+    _maximumScrollOffset = (!_core || _core->isAlternateScreen()) ? 0
+        : (_layout.isEmpty() ? _core->scrollbackLineCount() : int(_layout.size()));
+}
+
+void TerminalItem::refreshLayout()
+{
+    _layoutQueued = false;
+    const int columns = _core ? _core->columns() : 0;
+    const int previous = _maximumScrollOffset;
+    // 已有同列宽布局时尾部增量本身包含行数，避免每次发布重复获取模型锁。
+    const bool empty = !_core || _core->isAlternateScreen()
+        || ((_layout.isEmpty() || columns != _layoutColumns) && !_core->scrollbackLineCount());
+    if (empty || columns != _layoutColumns) {
+        if (_reflowPending && _core)
+            _core->cancelScrollbackReflow(_reflowGeneration);
+        _reflowPending = false;
+        _pendingLayout.clear();
+        _layout.clear();
+        if (columns != _layoutColumns)
+            clearSelection();
+        _layoutColumns = columns;
+    }
+    if (!empty && !_reflowPending) {
+        if (!_layout.isEmpty()) {
+            const auto tail = _core->scrollbackTail(_layout.constLast().lineId, 4096);
+            if (!tail.lineCount) {
+                _layout.clear();
+                _maximumScrollOffset = 0;
+                clearSelection();
+                applyScroll(0);
+                return;
+            }
+            if (tail.resync)
+                _layout.clear();
+            else
+                _layout.applyTail(tail, columns);
+        }
+        if (_layout.isEmpty()) {
+            // 核心可能在多个窗格之间换绑；提交代际在 GUI 线程跨视图递增。
+            static NovaTerm::u64 nextGeneration = 0;
+            _reflowGeneration = ++nextGeneration;
+            _reflowPending = true;
+            _core->requestScrollbackReflow(columns, _reflowGeneration, 256);
+        }
+    }
+    refreshMaximumScrollOffset();
+    int next = _scrollOffset;
+    if (next && !_reflowPending && !_layout.isEmpty()) {
+        const auto row = _layout.findCell(_scrollAnchorLine, _anchorCell);
+        next = row >= 0 ? int(_layout.size() - row)
+                        : (_scrollAnchorLine || next == previous ? _maximumScrollOffset : next);
+    }
+    if (_selection.active && std::min(_selection.startRow, _selection.endRow) < -_maximumScrollOffset)
+        clearSelection();
+    applyScroll(std::clamp(next, 0, _maximumScrollOffset));
+}
+
+void TerminalItem::acceptReflow(const NovaTerm::ReflowBatch& batch)
+{
+    if (!_reflowPending || batch.generation != _reflowGeneration || batch.cancelled)
+        return;
+    for (const auto& row : batch.rows)
+        _pendingLayout.append(row);
+    if (!batch.completed)
+        return;
+    _reflowPending = false;
+    if (!batch.error.empty()) {
+        qWarning() << "TerminalItem: reflow failed" << QString::fromStdString(batch.error);
+        _pendingLayout.clear();
+        return;
+    }
+    _layout = std::move(_pendingLayout);
+    invalidateLinkHoverCache();
+    // 将后台快照之后新写入的尾部接上，避免连续输出时反复取消全量重排。
+    refreshLayout();
+    if (_reflowPending)
+        return;
+    if (_scrollOffset > 0) {
+        _handoff.recordFullRebuild();
+        requestScheduledFrame();
+    }
+    if (_selectAllPending) {
+        _selectAllPending = false;
+        selectAll();
+        if (std::exchange(_copyPending, false))
+            copySelection();
+    } else if (_searchCurrentIndex >= 0) {
+        jumpToSearchMatch(_searchCurrentIndex);
+    }
 }
 
 void TerminalItem::emitScrollStateIfChanged()
@@ -371,19 +473,51 @@ void TerminalItem::emitScrollStateIfChanged()
 
 void TerminalItem::scrollToLine(int line)
 {
-    refreshMaximumScrollOffset();
-    const int clamped = std::clamp(line, 0, _maximumScrollOffset);
-    if (_scrollOffset == clamped) {
-        emitScrollStateIfChanged();
-        return;
+    if (_layoutQueued)
+        refreshLayout();
+    else
+        refreshMaximumScrollOffset();
+    applyScroll(std::clamp(line, 0, _maximumScrollOffset));
+}
+
+void TerminalItem::applyScroll(int offset)
+{
+    const int previous = _scrollOffset;
+    const auto oldAnchor = _scrollAnchorLine;
+    const auto oldCell = _anchorCell;
+    _scrollOffset = offset;
+    NovaTerm::isize wrap = 0;
+    if (!offset) {
+        _scrollAnchorLine = 0;
+        _anchorCell = 0;
+    } else if (offset <= _layout.size()) {
+        const auto& row = _layout[_layout.size() - offset];
+        _scrollAnchorLine = row.lineId;
+        _anchorCell = row.startCell;
+        wrap = row.wrapIndex;
+    } else if (offset != previous) {
+        _scrollAnchorLine = 0;
     }
-    _scrollOffset = clamped;
-    // 新位置首帧按偏移定位，回执确认后锁定首个可见历史行作为锚点。
-    _scrollAnchorLine = 0;
-    _handoff.recordScroll(_scrollOffset, 0, 0);
-    invalidateLinkHoverCache();
+    if (!_reflowPending && offset >= _gridRows && previous >= _gridRows && oldAnchor
+        && oldAnchor == _scrollAnchorLine && oldCell == _anchorCell && previous != offset) {
+        _handoff.rebaseScrollOffset(offset);
+        projectSelection();
+        requestScheduledFrame();
+    } else if (previous != offset || oldAnchor != _scrollAnchorLine || oldCell != _anchorCell) {
+        invalidateLinkHoverCache();
+        _handoff.recordScroll(offset, _scrollAnchorLine, wrap);
+        projectSelection();
+        requestScheduledFrame();
+    } else if (offset > 0 && !_reflowPending) {
+        // 列宽变化时首格可能不变，但折行序号已变化。
+        _handoff.recordScroll(offset, _scrollAnchorLine, wrap);
+    }
+    if (offset > 0 && _core && _core->historyCompressionAvailable() && offset <= _layout.size()) {
+        const auto first = _layout.size() - offset;
+        const auto count = std::min(offset, _gridRows);
+        _core->prepareHistoryRange(_layout[first].lineId, _layout[first + count - 1].lineId, count);
+    }
     emitScrollStateIfChanged();
-    requestScheduledFrame();
 }
 
 void TerminalItem::scrollLines(int delta)
@@ -393,8 +527,7 @@ void TerminalItem::scrollLines(int delta)
 
 void TerminalItem::scrollToTop()
 {
-    refreshMaximumScrollOffset();
-    scrollToLine(_maximumScrollOffset);
+    scrollToLine(std::numeric_limits<int>::max());
 }
 
 void TerminalItem::scrollToBottom()
@@ -404,61 +537,60 @@ void TerminalItem::scrollToBottom()
 
 void TerminalItem::clearSelection()
 {
+    _selectAllPending = false;
+    _copyPending = false;
+    _selecting = false;
     if (!_selection.active)
         return;
     _selection.active = false;
-    _handoff.setSelection(_selection);
+    projectSelection();
     update();
 }
 
-QString TerminalItem::extractSelectedText() const
+void TerminalItem::projectSelection()
 {
-    if (!_core || !_selection.active)
-        return {};
-
-    int r0 = _selection.startRow;
-    int c0 = _selection.startCol;
-    int r1 = _selection.endRow;
-    int c1 = _selection.endCol;
-    if (r0 > r1 || (r0 == r1 && c0 > c1)) {
-        std::swap(r0, r1);
-        std::swap(c0, c1);
-    }
-
-    const auto [cols, rows] = _core->screenSize();
-    std::vector<bool> dirty(static_cast<std::size_t>(std::max(1, rows)), true);
-    const auto snap = _core->rendererSnapshot(dirty, _scrollOffset, _scrollAnchorLine, 0, 0, cols);
-
-    QString out;
-    for (int r = std::max(0, r0); r <= std::min(snap.rows - 1, r1); ++r) {
-        if (r > r0)
-            out.append(u'\n');
-        const int startC = (r == r0) ? std::max(0, c0) : 0;
-        const int endC = (r == r1) ? std::min(snap.columns - 1, c1) : (snap.columns - 1);
-        QString line;
-        for (int c = startC; c <= endC; ++c) {
-            const NovaTerm::Cell* cell = snap.cellAt(r, c);
-            if (!cell || cell->isWideContinuation())
-                continue;
-            if (cell->chars[0] == 0) {
-                line.append(u' ');
-            } else {
-                for (int k = 0; k < NovaTerm::MaxCharsPerCell && cell->chars[static_cast<std::size_t>(k)] != 0; ++k)
-                    line.append(QChar::fromUcs4(cell->chars[static_cast<std::size_t>(k)]));
-            }
-        }
-        while (line.endsWith(u' '))
-            line.chop(1);
-        out.append(line);
-    }
-    return out;
+    auto visible = _selection;
+    visible.startRow += _scrollOffset;
+    visible.endRow += _scrollOffset;
+    _handoff.setSelection(visible);
 }
 
 void TerminalItem::copySelection()
 {
-    const QString text = extractSelectedText();
-    if (!text.isEmpty() && QGuiApplication::clipboard())
-        QGuiApplication::clipboard()->setText(text);
+    if (_layoutQueued)
+        refreshLayout();
+    if (_selectAllPending) {
+        _copyPending = true;
+        return;
+    }
+    if (!_core || !_selection.active || _copyFuture.isRunning())
+        return;
+    NovaTerm::Position first{_selection.startRow, _selection.startCol};
+    NovaTerm::Position last{_selection.endRow, _selection.endCol};
+    if (last < first)
+        std::swap(first, last);
+    const auto history = first.row < 0 ? _core->scrollbackSnapshot() : NovaTerm::ScrollbackSnapshot{};
+    const bool background = history.requiresBackgroundRead() || last.row - first.row > 4096;
+    _copyFuture = NovaTerm::copyDocument(*_core, history, _layout, first, last, background);
+    const auto finish = [this, future = _copyFuture] {
+        if (future.isCanceled() || !future.resultCount())
+            return;
+        const auto result = future.result();
+        if (result.second.isEmpty())
+            copyText(result.first);
+        else
+            qWarning() << "TerminalItem: copy failed" << result.second;
+    };
+    if (!background) {
+        finish();
+        return;
+    }
+    auto* watcher = new QFutureWatcher<QPair<QString, QString>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [watcher, finish] {
+        watcher->deleteLater();
+        finish();
+    });
+    watcher->setFuture(_copyFuture);
 }
 
 void TerminalItem::pasteFromClipboard()
@@ -477,8 +609,31 @@ void TerminalItem::selectAll()
 {
     if (!_core)
         return;
-    _selection = {true, 0, 0, std::max(0, _gridRows - 1), std::max(0, _gridColumns - 1)};
-    _handoff.setSelection(_selection);
+    if (_layoutQueued || (_layout.isEmpty() && !_reflowPending && _core->scrollbackLineCount() && !_core->isAlternateScreen()))
+        refreshLayout();
+    if (_reflowPending) {
+        _selectAllPending = true;
+        return;
+    }
+    // 终点固定到已有内容，避免新的输出落入原本空白的末行。
+    const auto screen = _core->snapshot();
+    int endRow = screen.rows - 1;
+    int endCol = screen.columns - 1;
+    while (endRow >= 0) {
+        const auto* cell = screen.cellAt(endRow, endCol);
+        if (cell && (cell->chars[0] || cell->isWideContinuation()))
+            break;
+        if (--endCol < 0) {
+            --endRow;
+            endCol = screen.columns - 1;
+        }
+    }
+    if (endRow < 0 && _layout.isEmpty()) {
+        clearSelection();
+        return;
+    }
+    _selection = {true, -int(_layout.size()), 0, endRow, endCol};
+    projectSelection();
     update();
 }
 
@@ -561,33 +716,8 @@ QString TerminalItem::linkAt(qreal x, qreal y) const
     if (!_core || width() <= 0.0 || height() <= 0.0)
         return {};
     const QPoint cell = itemPosToCell(QPointF(x, y));
-    const int scrollbackCount = _core->scrollbackLineCount();
-    const int docRow = scrollbackCount - _scrollOffset + cell.y();
-    if (docRow < 0)
-        return {};
-
-    NovaTerm::TerminalLinkDetector detector(QPoint(cell.x(), docRow));
-    if (docRow < scrollbackCount) {
-        for (int c = 0; c < _gridColumns; ++c) {
-            NovaTerm::Cell cellData;
-            if (_core->getScrollbackCell(docRow, c, cellData))
-                detector.append(cellData, docRow, c);
-        }
-    } else {
-        const int screenRow = docRow - scrollbackCount;
-        std::vector<bool> dirty(static_cast<size_t>(_gridRows), false);
-        if (screenRow >= 0 && screenRow < _gridRows)
-            dirty[static_cast<size_t>(screenRow)] = true;
-        const auto snap = _core->rendererSnapshot(dirty, 0, -1, 0, 0, _gridColumns);
-        if (screenRow >= 0 && screenRow < static_cast<int>(snap.visibleRows.size())
-            && snap.visibleRows[static_cast<size_t>(screenRow)]) {
-            const auto& rowCells = *snap.visibleRows[static_cast<size_t>(screenRow)];
-            for (int c = 0; c < static_cast<int>(rowCells.size()); ++c)
-                detector.append(rowCells[static_cast<size_t>(c)], docRow, c);
-        }
-    }
-    const auto resolved = detector.resolve();
-    return resolved.address;
+    return NovaTerm::documentLink(*_core, _layout, _layoutColumns,
+                                  QPoint(cell.x(), cell.y() - _scrollOffset)).address;
 }
 
 bool TerminalItem::openLink(const QString& url) const
@@ -785,44 +915,33 @@ bool TerminalItem::jumpToSearchMatch(int matchIndex)
 {
     if (!_core || matchIndex < 0 || matchIndex >= _searchMatches.size())
         return false;
+    if (_layoutQueued)
+        refreshLayout();
     const SearchHit& hit = _searchMatches.at(matchIndex);
-
-    int docLine = hit.docLine;
-    int startCol = hit.startCol;
-    int endCol = hit.endCol;
-    int wrapRows = 0;
-    if (hit.lineId != 0) {
-        // 历史命中按行 ID 换算当前行号；已淘汰的命中跳过。
-        const auto history = _core->scrollbackSnapshot();
-        const NovaTerm::isize row = history.rowForLineId(hit.lineId);
-        if (row < 0)
+    int row = hit.docLine - _core->scrollbackLineCount();
+    int endRow = row;
+    int first = hit.startCol;
+    int last = hit.endCol;
+    if (hit.lineId) {
+        if (_reflowPending) {
+            _searchCurrentIndex = matchIndex;
+            emit searchStateChanged();
+            return true;
+        }
+        const auto begin = _layout.findCell(hit.lineId, first);
+        const auto end = _layout.findCell(hit.lineId, last);
+        if (begin < 0 || end < 0 || last >= _layout[end].endCell)
             return false;
-        docLine = static_cast<int>(row);
-        // 逻辑行按列宽折行显示：命中所在的折行行号叠加到视口行。
-        const int cols = std::max(1, _gridColumns);
-        wrapRows = startCol / cols;
-        startCol %= cols;
-        endCol = std::max(startCol, endCol - wrapRows * cols);
+        row = int(begin - _layout.size());
+        endRow = int(end - _layout.size());
+        first -= int(_layout[begin].startCell);
+        last -= int(_layout[end].startCell);
     }
-
     _searchCurrentIndex = matchIndex;
-    const int scrollbackCount = _core->scrollbackLineCount();
-    refreshMaximumScrollOffset();
-
-    // 计算滚动偏移使命中行位于视口中间区域。
-    const int targetTopDoc = std::clamp(docLine - _gridRows / 2, 0, scrollbackCount);
-    const int desiredOffset = std::clamp(scrollbackCount - targetTopDoc, 0, _maximumScrollOffset);
-    scrollToLine(desiredOffset);
-
-    const int viewportRow = docLine - (scrollbackCount - _scrollOffset) + wrapRows;
-    if (viewportRow >= 0 && viewportRow < _gridRows) {
-        const int lastCol = std::max(0, _gridColumns - 1);
-        const int endRow = std::min(_gridRows - 1, viewportRow + endCol / std::max(1, _gridColumns));
-        _selection = {true, viewportRow, std::min(startCol, lastCol), endRow,
-                      std::min(endCol % std::max(1, _gridColumns), lastCol)};
-        _handoff.setSelection(_selection);
-        update();
-    }
+    scrollToLine(_gridRows / 2 - row);
+    _selection = {true, row, first, endRow, last};
+    projectSelection();
+    update();
     emit searchStateChanged();
     return true;
 }
@@ -1231,9 +1350,10 @@ void TerminalItem::mousePressEvent(QMouseEvent* event)
 
     if (event->button() == Qt::LeftButton) {
         _activeGestureIsVtMouse = false;
+        clearSelection();
         _selecting = true;
-        _selection = {true, cell.y(), cell.x(), cell.y(), cell.x()};
-        _handoff.setSelection(_selection);
+        _selection = {true, cell.y() - _scrollOffset, cell.x(), cell.y() - _scrollOffset, cell.x()};
+        projectSelection();
         update();
         event->accept();
         return;
@@ -1252,9 +1372,9 @@ void TerminalItem::mouseMoveEvent(QMouseEvent* event)
         return;
     }
     if (_selecting) {
-        _selection.endRow = cell.y();
+        _selection.endRow = cell.y() - _scrollOffset;
         _selection.endCol = cell.x();
-        _handoff.setSelection(_selection);
+        projectSelection();
         update();
         event->accept();
         return;
@@ -1280,11 +1400,11 @@ void TerminalItem::mouseReleaseEvent(QMouseEvent* event)
     }
     if (_selecting && event->button() == Qt::LeftButton) {
         _selecting = false;
-        _selection.endRow = cell.y();
+        _selection.endRow = cell.y() - _scrollOffset;
         _selection.endCol = cell.x();
         if (_selection.startRow == _selection.endRow && _selection.startCol == _selection.endCol)
             _selection.active = false;
-        _handoff.setSelection(_selection);
+        projectSelection();
         update();
         event->accept();
         return;
@@ -1329,7 +1449,14 @@ void TerminalItem::hoverMoveEvent(QHoverEvent* event)
         return;
     _pointerInside = true;
     _lastPointerPos = event->position();
-    updateLinkHover(_lastPointerPos, QGuiApplication::keyboardModifiers());
+    updateLinkHover(_lastPointerPos, event->modifiers());
+    if (_core && !_scrollOffset && !isInputBlocked() && !event->modifiers().testFlag(Qt::ShiftModifier)
+        && _core->mouseTrackingMode() == NovaTerm::MouseTrackingMode::Move) {
+        const auto cell = itemPosToCell(_lastPointerPos);
+        QMouseEvent move(QEvent::MouseMove, _lastPointerPos, event->globalPosition(),
+                         Qt::NoButton, Qt::NoButton, event->modifiers());
+        _core->processMouseMove(&move, cell.y(), cell.x());
+    }
 }
 
 void TerminalItem::hoverLeaveEvent(QHoverEvent* /*event*/)

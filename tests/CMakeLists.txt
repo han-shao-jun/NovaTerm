@@ -1703,6 +1703,13 @@ if(BUILD_TESTING)
             ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
             ${_pane_platform_sources}
         )
+        qt_add_shaders(novaterm_qml_dock_drag_tests novaterm_dock_sg_shaders
+            BASE ${PROJECT_SOURCE_DIR}
+            PREFIX "/shaders"
+            FILES
+                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
+                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
+        )
         novaterm_add_scheme_resources(novaterm_qml_dock_drag_tests)
         novaterm_add_ui_theme_resources(novaterm_qml_dock_drag_tests)
         qt_add_resources(novaterm_qml_dock_drag_tests "novaterm_dock_test_icons"
