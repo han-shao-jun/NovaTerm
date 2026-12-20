@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NovaTerm QML
+Comment=A modern terminal emulator
+Exec=novaterm-qml
+Icon=novaterm-qml
+Categories=System;TerminalEmulator;
+Terminal=false
+StartupNotify=true

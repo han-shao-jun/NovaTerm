@@ -181,7 +181,8 @@ target_include_directories(NovaTermQml PRIVATE
 
 target_compile_definitions(NovaTermQml PRIVATE
     BUILD_HUSKARUI_STATIC_LIBRARY
-    HUSKARUI_IMPORT_PATH="${CMAKE_BINARY_DIR}/HuskarUI/qml"
+    # 静态 HuskarUI 模块嵌入资源根目录，发行包不依赖构建机路径。
+    HUSKARUI_IMPORT_PATH="qrc:/"
     NOVATERM_VERSION="${PROJECT_VERSION}"
 )
 
@@ -209,8 +210,19 @@ target_link_libraries(NovaTermQml PRIVATE
     OpenSSL::SSL
 )
 
+# 与 QWidget 版一致，历史索引仅需 SQLite，避免引入其他数据库的客户端依赖。
+qt_import_plugins(NovaTermQml INCLUDE_BY_TYPE sqldrivers Qt6::QSQLiteDriverPlugin)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_target_properties(NovaTermQml PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
     target_link_libraries(NovaTermQml PRIVATE util)
+elseif(APPLE)
+    set_target_properties(NovaTermQml PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "NovaTerm QML"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.novaterm.qml"
+    )
 elseif(WIN32)
     target_link_libraries(NovaTermQml PRIVATE ws2_32 crypt32 user32 advapi32 cfgmgr32)
 endif()

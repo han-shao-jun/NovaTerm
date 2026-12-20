@@ -157,30 +157,34 @@ cmake --build build-vs --config Release
 
 ## 打包与安装
 
-先完成对应配置的构建，再从仓库根目录执行：
+QWidget 和 QML 版共用项目版本号，分别打包。默认只启用 QWidget 版。需要 QML 版时，
+在上面的 CMake 配置命令中加入 `-DNOVATERM_BUILD_QML=ON`，然后按需执行以下命令。
+每条命令会构建对应的主程序及其依赖，产物写入构建目录。
 
 ```bash
-cpack --config build/CPackConfig.cmake -C Release -B build/packages
+cmake --build build --config Release --target package-widgets
+cmake --build build --config Release --target package-qml
 ```
 
-默认生成器按平台选择：
+| 版本 | 包名前缀 | 仅打包 ZIP | CPack 配置 | Linux 启动命令 |
+| --- | --- | --- | --- | --- |
+| QWidget | `novaterm-` | `package-zip` | `CPackConfig.cmake` | `novaterm` |
+| QML | `novaterm-qml-` | `package-qml-zip` | `CPackQmlConfig.cmake` | `novaterm-qml` |
 
-| 平台 | 产物 | 安装方式 |
-| --- | --- | --- |
-| Linux | DEB、ZIP | 安装 DEB，或解压 ZIP 后运行包内启动程序 |
-| Windows | NSIS 安装程序、ZIP | 运行安装程序，或解压便携包；生成安装程序需安装 NSIS |
-| macOS | DMG、ZIP | 打开 DMG 安装应用，或使用解压后的应用包 |
-
-若使用 `build-vs` 等其他构建目录，将命令中的配置文件路径一并替换。
-也可用 `-G ZIP` 只生成压缩包，Linux 可用 `-G DEB` 只生成安装包。
-产物名称包含版本、平台和架构，保存在指定的输出目录。
-
-Debian / Ubuntu 安装示例，将文件名替换为实际 DEB 产物：
+原有 `package` 目标仍打包 QWidget 版。Linux 生成 DEB 和 ZIP，Windows 生成 ZIP，macOS 生成 DMG 和 ZIP。
+文件名包含版本、平台和架构。若已构建对应主程序，可直接用 CPack 指定生成器和输出目录，
+例如仅生成 QML 版 DEB，也可用安装组件将单个版本部署到临时目录。
 
 ```bash
-sudo apt install ./build/packages/实际文件名.deb
-novaterm
+cpack --config build/CPackQmlConfig.cmake -C Release -G DEB -B build/packages
+cmake --install build --config Release --component Qml --prefix build/stage-qml
+cmake --install build --config Release --component Widgets --prefix build/stage-widgets
 ```
+
+若使用 `build-qml` 或 `build-vs` 等构建目录，请相应替换命令中的 `build`。
+Debian / Ubuntu 可用 `sudo apt install ./实际文件名.deb` 安装。两个 DEB 可并存，
+各自使用独立的桌面入口和运行库目录，默认仍共用用户配置。解压 ZIP 后，从包内 `bin/`
+运行对应启动程序，Windows 下分别为 `NovaTerm.exe` 和 `NovaTermQml.exe`。macOS 直接打开对应的 `.app`。
 
 更新安装不会自动重启已有实例；保存当前工作后重新启动以加载新程序。
 便携包需要完整解压，不能只拷贝单个可执行文件。Linux 包包含输入法及桌面主题插件，

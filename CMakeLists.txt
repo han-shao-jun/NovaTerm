@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NovaTerm VERSION 0.3.13 LANGUAGES CXX C)
+project(NovaTerm VERSION 0.3.14 LANGUAGES CXX C)
 
 # ═══════════════════════════════════════════════════════════════════
 #  1. 通用平台编译参数
@@ -413,13 +413,6 @@ list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]ui[/\\\\]models[/\\\\]Sessio
 list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]ui[/\\\\]terminal[/\\\\]TerminalItem\\.(cpp|h)$")
 list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]renderer[/\\\\]scenegraph[/\\\\]")
 list(FILTER SOURCES EXCLUDE REGEX "[/\\\\]src[/\\\\]renderer[/\\\\]engine[/\\\\]")
-# Linux 主程序与私有运行库的安装目录。
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    set(_novaterm_linux_runtime_root "${CMAKE_INSTALL_LIBDIR}/novaterm")
-    set(_novaterm_linux_bindir "${_novaterm_linux_runtime_root}/bin")
-    set(_novaterm_linux_libdir "${_novaterm_linux_runtime_root}/lib")
-    set(_novaterm_linux_pluginsdir "${_novaterm_linux_runtime_root}/plugins")
-endif()
 add_subdirectory(src/capabilities)
 add_subdirectory(src/resources)
 add_subdirectory(src/mcp)
@@ -527,7 +520,6 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}"
         MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.novaterm"
-        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/cmake/Info.plist.in"
     )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Debian 可执行文件使用小写名称，与包名及 desktop 文件中的 Exec 一致。
@@ -720,41 +712,6 @@ endif()
 #  4. 通用平台安装规则
 # ═══════════════════════════════════════════════════════════════════
 
-# Linux 的真实程序和 qt.conf 同处私有 bin，公共 bin 只放启动器，避免其他
-# Qt 程序读取 NovaTerm 的 qt.conf。启动器使用相对路径，支持 DEB 和 ZIP。
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    install(TARGETS NovaTerm RUNTIME DESTINATION "${_novaterm_linux_bindir}")
-    file(RELATIVE_PATH _novaterm_linux_launcher_target
-        "/${CMAKE_INSTALL_BINDIR}"
-        "/${_novaterm_linux_bindir}/novaterm"
-    )
-    set(_novaterm_linux_launcher_content [=[#!/bin/sh
-set -eu
-launcher_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-exec "$launcher_dir/@_novaterm_linux_launcher_target@" "$@"
-]=])
-    string(CONFIGURE "${_novaterm_linux_launcher_content}"
-        _novaterm_linux_launcher_content @ONLY)
-    set(_novaterm_linux_launcher "${CMAKE_CURRENT_BINARY_DIR}/novaterm-launcher")
-    file(GENERATE OUTPUT "${_novaterm_linux_launcher}"
-        CONTENT "${_novaterm_linux_launcher_content}")
-    install(PROGRAMS "${_novaterm_linux_launcher}"
-        DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME novaterm)
-else()
-    install(TARGETS NovaTerm
-        BUNDLE DESTINATION .
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-endif()
-
-# 在安装阶段收集 Qt 库、插件和平台运行时。Windows/macOS 底层分别调用
-# windeployqt/macdeployqt，Linux 使用 CMake 的运行时依赖扫描。
-# _deploy_tool_options 已在上方构建后部署处定义，此处直接复用。
-qt_generate_deploy_app_script(
-    TARGET NovaTerm
-    OUTPUT_SCRIPT _novaterm_deploy_script
-    NO_TRANSLATIONS
-    DEPLOY_TOOL_OPTIONS ${_deploy_tool_options}
-)
 # ── 通用元数据 ─────────────────────────────────────────────────
 set(CPACK_PACKAGE_NAME "novaterm")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
@@ -805,87 +762,6 @@ set(CPACK_PACKAGE_FILE_NAME
 #  5. 跨平台安装规则
 # ═══════════════════════════════════════════════════════════════════
 
-# ElaWidgetTools 是项目自带的动态库。Windows/macOS 的 Qt 部署工具只保证部署
-# Qt 运行时，因此显式安装该目标；Linux 将其放入 NovaTerm 的私有库目录。
-if(APPLE)
-    install(
-        TARGETS ElaWidgetTools
-        LIBRARY DESTINATION "NovaTerm.app/Contents/Frameworks"
-    )
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    install(
-        TARGETS ElaWidgetTools
-        LIBRARY DESTINATION "${_novaterm_linux_libdir}"
-    )
-else()
-    install(
-        TARGETS ElaWidgetTools
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    )
-endif()
-
-# Clink 是 Windows cmd 会话的运行时工具，不参与链接，需作为数据文件显式安装。
-if(WIN32 AND EXISTS "${CLINK_SRC_DIR}/clink_x64.exe")
-    install(
-        FILES
-            "${CLINK_SRC_DIR}/clink_x64.exe"
-            "${CLINK_SRC_DIR}/clink_dll_x64.dll"
-            "${CLINK_SRC_DIR}/clink.html"
-            "${CLINK_SRC_DIR}/clink.bat"
-        DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
-    install(FILES "${CMAKE_SOURCE_DIR}/resources/clink/novaterm_prompt.lua"
-        DESTINATION "${CMAKE_INSTALL_BINDIR}/clink-scripts")
-endif()
-
-# 随包 ConPTY 与 NovaTerm.exe 同目录安装，MIT 许可随发行包保留。
-if(WIN32 AND NOVATERM_CONPTY_FILES)
-    install(FILES ${NOVATERM_CONPTY_FILES} DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(FILES "${NOVATERM_CONPTY_DIR}/LICENSE"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/novaterm" RENAME LICENSE.conpty)
-endif()
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # Qt 生成的 qt.conf 放进主程序私有 bin，并指向私有库和插件目录。
-    install(CODE "
-        set(QT_DEPLOY_BIN_DIR \"${_novaterm_linux_bindir}\")
-        set(QT_DEPLOY_LIB_DIR \"${_novaterm_linux_libdir}\")
-        set(QT_DEPLOY_PLUGINS_DIR \"${_novaterm_linux_pluginsdir}\")
-        include(\"${_novaterm_deploy_script}\")
-    ")
-else()
-    install(SCRIPT ${_novaterm_deploy_script})
-endif()
-
-# ── Qt 运行时按需加载、部署 API 收集不到的插件 ─────────────────────
-# Qt 的 CMake 部署 API 只搬运能从模块依赖图收集到 imported target 的插件
-# （见构建目录下的 .qt/NovaTerm-plugins.cmake）。输入平台与平台主题插件不在
-# 其中：fcitx5 插件在本项目的 Qt 安装里没有 imported target，ibus/compose
-# 插件虽有 target 也未被收集。结果是安装包缺少 platforminputcontexts，
-# 用户设了 QT_IM_MODULE=fcitx 也无法输入中文；platformthemes 缺失还会让
-# 原生控件不跟随 GTK 主题。开发环境从 Qt 安装前缀解析插件，所以看不出来。
-# 这里按目录显式安装，缺失时只告警不报错。
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    # Qt 安装目录变量可能相对于 QT6_INSTALL_PREFIX，不能直接按绝对路径使用。
-    get_filename_component(_novaterm_qt_pluginsdir "${QT6_INSTALL_PLUGINS}"
-        ABSOLUTE BASE_DIR "${QT6_INSTALL_PREFIX}")
-    foreach(_plugin_kind platforminputcontexts platformthemes)
-        if(IS_DIRECTORY "${_novaterm_qt_pluginsdir}/${_plugin_kind}")
-            install(
-                DIRECTORY "${_novaterm_qt_pluginsdir}/${_plugin_kind}/"
-                DESTINATION "${_novaterm_linux_pluginsdir}/${_plugin_kind}"
-                FILES_MATCHING
-                    PATTERN "*.so"
-            )
-        else()
-            message(WARNING
-                "Qt 插件目录缺失：${_novaterm_qt_pluginsdir}/${_plugin_kind} —— "
-                "安装包将无法使用该类插件")
-        endif()
-    endforeach()
-endif()
-
 # 便携式 Windows ZIP 使用 App-local MSVC Runtime。Qt 的
 # NO_COMPILER_RUNTIME 只会停止部署 vc_redist 安装器，不会自动复制 CRT DLL。
 # 从当前 cl.exe 对应的工具集和目标架构定位 Redist，避免绑定具体 VS 版本。
@@ -920,10 +796,6 @@ if(MSVC)
         message(FATAL_ERROR "No MSVC runtime DLLs found in ${_msvc_crt_dir}")
     endif()
 
-    install(
-        FILES ${_msvc_runtime_dlls}
-        DESTINATION ${CMAKE_INSTALL_BINDIR}
-    )
     message(STATUS "MSVC App-local runtime: ${_msvc_crt_dir}")
 
     # Qt RHI 会使用 Windows SDK 随附的 DirectX Shader Compiler。显式安装可确保
@@ -942,47 +814,12 @@ if(MSVC)
             )
         endif()
     endforeach()
-    if(_directx_runtime_dlls)
-        install(
-            FILES ${_directx_runtime_dlls}
-            DESTINATION ${CMAKE_INSTALL_BINDIR}
-        )
-    endif()
 endif()
 
-# ── Linux: 桌面入口与图标 ───────────────────────────────────────
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    install(
-        FILES resources/novaterm.desktop
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
-    )
-    install(
-        FILES resources/icons/app_logo.svg
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps"
-        RENAME novaterm.svg
-    )
-    install(
-        FILES LICENSE README.md
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/novaterm"
-    )
-endif()
-
-install(FILES LICENSE.GPL3 DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/novaterm")
-# Qt 官方基础翻译跟随真实程序的运行目录安装。
-if(_NOVATERM_QTBASE_ZH_QM)
-    if(APPLE)
-        install(FILES "${_NOVATERM_QTBASE_ZH_QM}"
-            DESTINATION "NovaTerm.app/Contents/MacOS/translations"
-        )
-    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        install(FILES "${_NOVATERM_QTBASE_ZH_QM}"
-            DESTINATION "${_novaterm_linux_bindir}/translations"
-        )
-    else()
-        install(FILES "${_NOVATERM_QTBASE_ZH_QM}"
-            DESTINATION "${CMAKE_INSTALL_BINDIR}/translations"
-        )
-    endif()
+include(cmake/InstallNovaTerm.cmake)
+novaterm_install_app(NovaTerm Widgets novaterm)
+if(NOVATERM_BUILD_QML)
+    novaterm_install_app(NovaTermQml Qml novaterm-qml)
 endif()
 
 # ── 按目标平台选择 CPack 生成器 ─────────────────────────────────
@@ -1032,21 +869,23 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     endif()
 endif()
 
-# ── 启用 CPack ─────────────────────────────────────────────────
+# 默认 CPack 入口保持 QWidget 版。指定组件还可排除第三方开发文件。
+set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};Widgets;/")
 include(CPack)
 
-# ── 跨平台打包辅助目标 ─────────────────────────────────────────
-# cmake --build . --target package     → CPack 默认组合（DEB+ZIP / ZIP / DMG+ZIP）
-# cmake --build . --target package-zip  → 仅产 ZIP（跨平台通用，便于分发）
-if(NOT TARGET package-zip)
-    add_custom_target(package-zip
-        COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target all --config $<CONFIG>
-        COMMAND ${CMAKE_CPACK_COMMAND} -G ZIP -C $<CONFIG>
-        WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
-        COMMENT "Building NovaTerm and packaging as ZIP archive"
+# 显式打包目标只构建所选前端及其依赖，两个版本可在同一构建树中分别出包。
+function(novaterm_package_target name app config)
+    add_custom_target(${name}
+        COMMAND "${CMAKE_CPACK_COMMAND}" --config "${CMAKE_BINARY_DIR}/${config}" -C "$<CONFIG>" ${ARGN}
+        DEPENDS ${app}
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        VERBATIM
     )
+endfunction()
+novaterm_package_target(package-widgets NovaTerm CPackConfig.cmake)
+novaterm_package_target(package-zip NovaTerm CPackConfig.cmake -G ZIP)
+if(NOVATERM_BUILD_QML)
+    configure_file(cmake/CPackQmlConfig.cmake.in CPackQmlConfig.cmake @ONLY)
+    novaterm_package_target(package-qml NovaTermQml CPackQmlConfig.cmake)
+    novaterm_package_target(package-qml-zip NovaTermQml CPackQmlConfig.cmake -G ZIP)
 endif()
-
-# LZ4 基础块库的 BSD-2-Clause 许可随发行包保留。
-install(FILES third_party/lz4-1.10.0/lib/LICENSE
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/novaterm" RENAME LICENSE.lz4)
