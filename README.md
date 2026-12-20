@@ -122,7 +122,10 @@ cmake --build build --parallel 4
 与本机一致时可以省略该参数。已有构建目录应继续使用原生成器；切换生成器请新建目录。
 
 QML 版 `NovaTermQml` 默认不构建。配置时加 `-DNOVATERM_BUILD_QML=ON` 启用，需要 Qt Quick、Quick Controls 2
-与 Qt Labs QmlModels 模块；界面库 HuskarUI 已随仓库提供于 `third_party/HuskarUI`。
+与 Qt Labs QmlModels 模块。界面库 HuskarUI 已随仓库提供于 `third_party/HuskarUI`。
+
+QML 版使用 `--no-mcp` 可禁用 MCP 接入并启用临时预览存储。传入 `--config`、`--sessions-file`、
+`--capture-png` 或 `--smoke-exit-ms` 也会进入预览模式，显式指定的配置和会话文件仍会保存。
 
 ### Windows
 

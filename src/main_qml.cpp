@@ -45,6 +45,7 @@
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QtQml/qqmlextensionplugin.h>
 #include <cstdio>
@@ -240,7 +241,7 @@ int main(int argc, char* argv[])
         QStringLiteral("path"));
     QCommandLineOption noMcpOption(
         QStringLiteral("no-mcp"),
-        QStringLiteral("Run MCP on ephemeral port 0 (isolated preview/test mode)."));
+        QStringLiteral("Disable MCP access and use temporary preview storage."));
     parser.addOption(smokeExitOption);
     parser.addOption(capturePngOption);
     parser.addOption(darkOption);
@@ -266,11 +267,25 @@ int main(int argc, char* argv[])
     const QString initialCmd = parser.value(sendCmdOption);
     const bool isolatedPreview = parser.isSet(noMcpOption)
         || parser.isSet(configFileOption)
+        || parser.isSet(sessionsFileOption)
         || !capturePngPath.isEmpty()
         || smokeExitMs >= 0;
 
+    // 预览目录的生命周期覆盖控制器、录制工作线程和 MCP 服务。创建失败时不能回退到正式目录。
+    std::unique_ptr<QTemporaryDir> preview;
+    if (isolatedPreview) {
+        preview = std::make_unique<QTemporaryDir>();
+        if (!preview->isValid()) {
+            qCritical("Cannot create isolated preview directory");
+            return 1;
+        }
+    }
+    const auto previewPath = [&preview](const QString& path) {
+        return preview ? preview->filePath(path) : QString{};
+    };
     NovaTerm::Ui::AppController appController;
-    appController.initialize(parser.value(configFileOption));
+    appController.initialize(parser.isSet(configFileOption) ? parser.value(configFileOption)
+                                                            : previewPath(QStringLiteral("config.json")));
     if (parser.isSet(darkOption))
         appController.setUiTheme(QStringLiteral("dark"));
     else if (parser.isSet(lightOption))
@@ -292,18 +307,21 @@ int main(int argc, char* argv[])
     std::unique_ptr<CredentialStore> mcpCreds = isolatedPreview
         ? std::make_unique<MemoryCredentialStore>() : nullptr;
     auto mcpService = std::make_unique<NovaTerm::Mcp::Service>(
-        QString{}, QString{}, std::move(mcpCreds), nullptr, mcpPort, mcpListenAddress);
+        previewPath(QStringLiteral("mcp")), previewPath(QStringLiteral("instances")),
+        std::move(mcpCreds), nullptr, mcpPort, mcpListenAddress);
     auto resourceSharing = mcpService->resources();
     auto historyRuntime = std::make_shared<NovaTerm::HistoryCompressionService>();
     auto historyRecording = std::make_unique<NovaTerm::Recording::HistoryService>(
-        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/history"));
+        preview ? previewPath(QStringLiteral("history"))
+                : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/history"));
     if (resourceSharing)
         resourceSharing->setHistorySource(NovaTerm::Recording::recordingReadPort(historyRecording.get()));
 
     // ── QML 业务控制器 ────────────────────────────────────────
-    std::unique_ptr<CredentialStore> historyCredentials = isolatedPreview || parser.isSet(sessionsFileOption)
+    std::unique_ptr<CredentialStore> historyCredentials = isolatedPreview
         ? std::make_unique<MemoryCredentialStore>() : createCredentialStore();
-    NovaTerm::Ui::SessionHistoryModel historyModel(parser.value(sessionsFileOption));
+    NovaTerm::Ui::SessionHistoryModel historyModel(parser.isSet(sessionsFileOption)
+        ? parser.value(sessionsFileOption) : previewPath(QStringLiteral("sessions.json")));
     historyModel.setCredentialStore(historyCredentials.get());
     NovaTerm::Ui::PromptService promptService;
     appController.setPromptService(&promptService);
@@ -312,7 +330,7 @@ int main(int argc, char* argv[])
     NovaTerm::Ui::SerialTransferBridge serialTransferBridge;
     NovaTerm::Ui::HistoryRecordingController historyRecordingController(
         historyRecording.get(), mcpService.get(), &promptService);
-    NovaTerm::Ui::McpAccessController mcpAccessController(mcpService.get());
+    NovaTerm::Ui::McpAccessController mcpAccessController(parser.isSet(noMcpOption) ? nullptr : mcpService.get());
     NovaTerm::Ui::WorkspaceController workspaceController(
         &promptService, &mcpService->directory(), historyRuntime, &historyModel);
 

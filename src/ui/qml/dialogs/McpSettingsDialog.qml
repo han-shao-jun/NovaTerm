@@ -166,6 +166,7 @@ Item {
 
                         // 顶部控制栏：总开关、局域网开关、监听地址选择（窄窗自动折行）
                         Flow {
+                            enabled: mcpOverlay.controller !== null && mcpOverlay.controller.serviceAvailable
                             Layout.fillWidth: true
                             spacing: 12
 
