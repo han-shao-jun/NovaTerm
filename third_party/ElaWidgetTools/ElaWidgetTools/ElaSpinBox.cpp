@@ -19,7 +19,6 @@ ElaSpinBox::ElaSpinBox(QWidget* parent)
     d->_style = new ElaSpinBoxStyle(style());
     setStyle(d->_style);
     lineEdit()->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    lineEdit()->setStyleSheet("background-color:transparent;padding-left:10px;padding-bottom:3px;");
     d->onThemeChanged(eTheme->getThemeMode());
     connect(eTheme, &ElaTheme::themeModeChanged, d, &ElaSpinBoxPrivate::onThemeChanged);
 }
@@ -43,7 +42,6 @@ void ElaSpinBox::setButtonMode(ElaSpinBoxType::ButtonMode buttonMode)
     case ElaSpinBoxType::Inline:
     {
         lineEdit()->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-        lineEdit()->setStyleSheet("background-color:transparent;padding-left:10px;padding-bottom:3px;");
         break;
     }
     case ElaSpinBoxType::Compact:
@@ -51,7 +49,6 @@ void ElaSpinBox::setButtonMode(ElaSpinBoxType::ButtonMode buttonMode)
     case ElaSpinBoxType::PMSide:
     {
         lineEdit()->setAlignment(Qt::AlignCenter);
-        lineEdit()->setStyleSheet("background-color:transparent;padding-bottom:3px;");
         break;
     }
     }
@@ -105,10 +102,6 @@ void ElaSpinBox::focusOutEvent(QFocusEvent* event)
 void ElaSpinBox::paintEvent(QPaintEvent* event)
 {
     Q_D(ElaSpinBox);
-    if (palette().color(QPalette::Text) != ElaThemeColor(d->_themeMode, BasicText))
-    {
-        d->onThemeChanged(d->_themeMode);
-    }
     QSpinBox::paintEvent(event);
     QPainter painter(this);
     painter.save();
