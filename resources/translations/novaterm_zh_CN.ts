@@ -6836,6 +6836,14 @@ Overwrite it?</source>
         <source>Bright white</source>
         <translation>亮白色</translation>
     </message>
+    <message>
+        <source>Delete color scheme</source>
+        <translation>删除配色方案</translation>
+    </message>
+    <message>
+        <source>Delete the color scheme &quot;%1&quot;? This cannot be undone.</source>
+        <translation>确定要删除配色方案“%1”吗？此操作无法撤销。</translation>
+    </message>
 </context>
 <context>
     <name>TerminalSession</name>

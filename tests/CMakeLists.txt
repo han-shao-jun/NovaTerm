@@ -828,6 +828,8 @@ add_subdirectory(resources)
         ${CMAKE_CURRENT_SOURCE_DIR}/ui/SystemInformationDialogLayoutTests.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/TerminalSchemeSettings.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/TerminalSchemeSettings.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.h
         ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
         ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
         ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
@@ -880,6 +882,8 @@ add_subdirectory(resources)
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/SessionPanel.h
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/TerminalSchemeSettings.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/TerminalSchemeSettings.h
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/widgets/MessagePrompts.h
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/TitleBarTabStrip.cpp
         ${PROJECT_SOURCE_DIR}/src/ui/widgets/TitleBarTabStrip.h
         ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp

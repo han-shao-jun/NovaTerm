@@ -4,6 +4,7 @@
  */
 #include "TerminalSchemeSettings.h"
 #include "DialogThemeHelper.h"
+#include "MessagePrompts.h"
 
 #include "ElaColorDialog.h"
 #include "ElaComboBox.h"
@@ -367,6 +368,14 @@ void TerminalSchemeSettings::duplicateScheme()
 
 void TerminalSchemeSettings::deleteScheme()
 {
+    if (TerminalSchemeStore::isBuiltin(_editingName))
+        return;
+    if (!NovaTerm::Ui::confirm(
+            this,
+            tr("Delete color scheme"),
+            tr("Delete the color scheme \"%1\"? This cannot be undone.").arg(_editingName))) {
+        return;
+    }
     if (!TerminalSchemeStore::remove(_draft, _editingName))
         return;
     refreshLists(TerminalSchemeStore::resolve(_draft, _mode->currentIndex() == 0).name);
