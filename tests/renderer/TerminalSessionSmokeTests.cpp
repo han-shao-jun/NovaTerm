@@ -77,6 +77,7 @@ private slots:
     void workingDirectoryProbeSurvivesPromptTitle_data();
     void workingDirectoryProbeSurvivesPromptTitle();
     void historyPolicyAppliesToEveryTransportAndExternalCore();
+    void activityFollowsReceivedOutput();
     void transportWarningsRemainVisibleInConnectedSerialSessions();
     void automaticReconnectRebuildsWaitingPromptAfterParserReset();
     void terminalColorsAreIndependentOfApplicationTheme();
@@ -349,6 +350,23 @@ void TerminalSessionSmokeTests::terminalSearchBarKeepsCompactHeight()
         QCOMPARE(renderer->height(), baselineRendererHeight);
         QCOMPARE(renderer->y(), baselineRendererY);
     }
+}
+
+void TerminalSessionSmokeTests::activityFollowsReceivedOutput()
+{
+    RuntimeConfig runtime;
+    runtime.transportKind = TransportKind::Serial;
+    WarningTestTransport transport;
+    TerminalSession session(runtime);
+    session.attach(&transport, TerminalSession::Ownership::Borrowed);
+    TerminalView view(&session);
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+    QSignalSpy activity(&view, &TerminalView::activityDetected);
+    QTest::keyClick(view.renderer(), Qt::Key_Shift);
+    QCOMPARE(activity.count(), 0);
+    emit transport.readyRead(QByteArrayLiteral("background output"));
+    QTRY_COMPARE(activity.count(), 1);
 }
 
 void TerminalSessionSmokeTests::transportWarningsRemainVisibleInConnectedSerialSessions()

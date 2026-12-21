@@ -1639,7 +1639,6 @@ void TerminalRenderer::keyPressEvent(QKeyEvent* event)
         updateLinkHover(mapFromGlobal(QCursor::pos()), event->modifiers() | Qt::ControlModifier);
     else if (event->key() == Qt::Key_Shift)
         clearLinkHover();
-    emit activityDetected();
 
     if (!isModifierOnlyKey(event->key()))
         clearSelection();
@@ -1659,7 +1658,6 @@ void TerminalRenderer::inputMethodEvent(QInputMethodEvent* event)
     if (!event)
         return;
 
-    emit activityDetected();
     if (_scrollLine > 0)
         scrollToBottom();
 
@@ -1808,7 +1806,6 @@ void TerminalRenderer::mousePressEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton)
         _selectAllPending = false;
-    emit activityDetected();
     setFocus();
 
     if (event->button() == Qt::LeftButton) {

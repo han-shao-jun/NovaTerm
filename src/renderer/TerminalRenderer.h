@@ -217,7 +217,6 @@ signals:
     /** @brief 重排完成前目标被淘汰，通知视图继续查找有效命中。 */
     void searchMatchUnavailable(const NovaTerm::SearchMatch& match);
     void searchJumpFailed(const QString& error);
-    void activityDetected();
     void terminalSizeChanged(int columns, int rows);
     /**
      * @brief 滚动量程或当前偏移发生变化。

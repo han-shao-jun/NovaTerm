@@ -28,6 +28,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QPaintEvent>
 #include <QStackedWidget>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -40,6 +41,7 @@ private slots:
     void initTestCase();
     void uiThemeApplierLoadsPresetsAndKeepsTerminalSchemeSeparate();
     void titleBarTabStripLayoutHitTestAndLifecycle();
+    void titleBarActivityPaint();
     void settingsPageTwoColumnSearchAndPersistence();
     void sessionPanelPopoverModeAndEmptyState();
     void dockDropOverlayHitsAllFourEdges();
@@ -120,7 +122,7 @@ void QWidgetUiRefactorTests::titleBarTabStripLayoutHitTestAndLifecycle()
     QVERIFY(strip.isInteractiveAt(strip.mapToGlobal(strip.newSessionButtonRect().center())));
 
     // 非当前标签活动状态切换至当前标签后自动清除。
-    strip.setTabActivity(&pageB, true);
+    strip.markTabActivity(&pageB);
     strip.setCurrentPage(&pageB);
     QCOMPARE(strip.currentPage(), &pageB);
 
@@ -129,6 +131,62 @@ void QWidgetUiRefactorTests::titleBarTabStripLayoutHitTestAndLifecycle()
     strip.removeTab(&pageB);
     QCOMPARE(strip.count(), 1);
     QCOMPARE(strip.currentPage(), &pageA);
+}
+
+void QWidgetUiRefactorTests::titleBarActivityPaint()
+{
+    struct PaintProbe final : QObject {
+        int pulses = 0;
+        QPoint center;
+        bool eventFilter(QObject*, QEvent* event) override
+        {
+            if (event->type() == QEvent::Paint) {
+                const QRect area = static_cast<QPaintEvent*>(event)->rect();
+                if (area.width() <= 12 && area.height() <= 12) {
+                    center = area.center();
+                    ++pulses;
+                }
+            }
+            return false;
+        }
+    } probe;
+    QWidget first, second;
+    TitleBarTabStrip strip;
+    strip.resize(600, 36);
+    strip.addTab(&first, QStringLiteral("first"));
+    strip.addTab(&second, QStringLiteral("second"));
+    strip.installEventFilter(&probe);
+    strip.show();
+    QApplication::processEvents();
+    strip.markTabActivity(&second);
+    QTRY_VERIFY_WITH_TIMEOUT(probe.pulses >= 3, 1000);
+    strip.setTabConnectionState(&second, false, false);
+    QApplication::processEvents();
+    probe.pulses = 0;
+    QTest::qWait(160);
+    QCOMPARE(probe.pulses, 0);
+    const QPixmap image = strip.grab();
+    const QColor dot = image.toImage().pixelColor(probe.center * image.devicePixelRatio());
+    QCOMPARE(dot.rgb(), ElaThemeColor(eTheme->getThemeMode(), StatusDanger).rgb());
+    strip.setTabConnectionState(&second, true, false);
+    QTRY_VERIFY_WITH_TIMEOUT(probe.pulses >= 2, 1000);
+    strip.hide();
+    strip.show();
+    probe.pulses = 0;
+    QTRY_VERIFY_WITH_TIMEOUT(probe.pulses >= 2, 1000);
+    strip.resize(160, 36);
+    QApplication::processEvents();
+    probe.pulses = 0;
+    QTest::qWait(160);
+    QCOMPARE(probe.pulses, 0);
+    strip.resize(600, 36);
+    QTRY_VERIFY_WITH_TIMEOUT(probe.pulses >= 2, 1000);
+    strip.setCurrentPage(&second);
+    strip.setCurrentPage(&first);
+    QApplication::processEvents();
+    probe.pulses = 0;
+    QTest::qWait(160);
+    QCOMPARE(probe.pulses, 0);
 }
 
 void QWidgetUiRefactorTests::settingsPageTwoColumnSearchAndPersistence()

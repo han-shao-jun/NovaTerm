@@ -13,6 +13,8 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QRect>
+#include <QRegion>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QVector>
@@ -37,7 +39,8 @@ public:
     void setTabTitle(QWidget* page, const QString& title);
     void setTabTransportKind(QWidget* page, TransportKind kind);
     void setTabConnectionState(QWidget* page, bool connected, bool canReconnect);
-    void setTabActivity(QWidget* page, bool hasActivity);
+    /** @brief 标记非当前标签有未读输出；切换到该标签时清除。page 必须非空。 */
+    void markTabActivity(QWidget* page);
     void setWindowActive(bool active);
 
     [[nodiscard]] QString uniqueTabTitle(const QString& baseTitle,
@@ -68,6 +71,7 @@ protected:
     void leaveEvent(QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
     bool event(QEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     struct TabItem
@@ -77,7 +81,6 @@ private:
         TransportKind kind{TransportKind::LocalShell};
         bool connected{true};
         bool canReconnect{false};
-        bool hasActivity{false};
     };
 
     struct TabGeometry
@@ -106,8 +109,6 @@ private:
     void showTabContextMenu(int index, const QPoint& globalPos);
     [[nodiscard]] int tabIndexAt(const QPoint& pos) const;
     [[nodiscard]] int tabWidthFor(const TabItem& item) const;
-    [[nodiscard]] qreal activityPulseOpacity() const;
-    [[nodiscard]] qreal activityPulseScale() const;
 
     QVector<TabItem> _tabs;
     QVector<TabGeometry> _geometries;
@@ -129,6 +130,10 @@ private:
     bool _dragging{false};
 
     // 非当前标签呼吸动画：仅当存在活跃非当前标签时运行，空闲时停止。
+    QSet<QWidget*> _unreadPages;
+    QRegion _pulseRegion;
     QTimer _pulseTimer;
     QElapsedTimer _pulseClock;
+    /// 监听其最小化/还原的顶层窗口；子控件收不到 WindowStateChange。
+    QPointer<QWidget> _watchedWindow;
 };

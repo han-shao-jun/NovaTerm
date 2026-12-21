@@ -11,6 +11,7 @@
 #include <QHelpEvent>
 #include <QLinearGradient>
 #include <QMouseEvent>
+#include <QPaintEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QToolTip>
@@ -59,9 +60,9 @@ TitleBarTabStrip::TitleBarTabStrip(QWidget* parent)
     setMouseTracking(true);
     setAttribute(Qt::WA_Hover, true);
 
-    _pulseTimer.setInterval(33);
+    _pulseTimer.setInterval(50);
     connect(&_pulseTimer, &QTimer::timeout, this, [this]() {
-        update();
+        update(_pulseRegion);
     });
 
     connect(eTheme, &ElaTheme::themeModeChanged, this, [this](ElaThemeType::ThemeMode) {
@@ -95,8 +96,11 @@ int TitleBarTabStrip::addTab(QWidget* page, const QString& title, TransportKind 
     item.kind = kind;
     item.connected = true;
     item.canReconnect = false;
-    item.hasActivity = false;
     _tabs.append(std::move(item));
+    connect(page, &QObject::destroyed, this, [this, page] {
+        if (_unreadPages.remove(page))
+            updateActivityTimer();
+    });
     const int newIndex = _tabs.size() - 1;
     if (_currentIndex < 0)
         _currentIndex = newIndex;
@@ -111,6 +115,7 @@ void TitleBarTabStrip::removeTab(QWidget* page)
     const int idx = indexOf(page);
     if (idx < 0)
         return;
+    _unreadPages.remove(page);
     _tabs.removeAt(idx);
     if (_tabs.isEmpty()) {
         _currentIndex = -1;
@@ -119,13 +124,13 @@ void TitleBarTabStrip::removeTab(QWidget* page)
     } else if (_currentIndex > idx) {
         --_currentIndex;
     }
+    _unreadPages.remove(currentPage());
     if (_hoveredTab >= _tabs.size())
         _hoveredTab = -1;
     _dragIndex = -1;
     _dragging = false;
     relayout();
     ensureCurrentTabVisible();
-    updateActivityTimer();
     update();
     emit currentPageChanged(currentPage());
 }
@@ -137,10 +142,9 @@ void TitleBarTabStrip::setCurrentPage(QWidget* page)
         return;
     const bool changed = (_currentIndex != idx);
     _currentIndex = idx;
-    _tabs[idx].hasActivity = false;
+    _unreadPages.remove(page);
     relayout();
     ensureCurrentTabVisible();
-    updateActivityTimer();
     update();
     if (changed)
         emit currentPageChanged(page);
@@ -203,17 +207,17 @@ void TitleBarTabStrip::setTabConnectionState(QWidget* page, bool connected, bool
     update();
 }
 
-void TitleBarTabStrip::setTabActivity(QWidget* page, bool hasActivity)
+void TitleBarTabStrip::markTabActivity(QWidget* page)
 {
+    Q_ASSERT(page);
+    if (page == currentPage() || _unreadPages.contains(page))
+        return;
     const int idx = indexOf(page);
     if (idx < 0)
         return;
-    const bool effective = hasActivity && (idx != _currentIndex);
-    if (_tabs[idx].hasActivity == effective)
-        return;
-    _tabs[idx].hasActivity = effective;
+    _unreadPages.insert(page);
     updateActivityTimer();
-    update();
+    update(_geometries.at(idx).dotRect.adjusted(-2, -2, 2, 2));
 }
 
 void TitleBarTabStrip::setWindowActive(bool active)
@@ -331,6 +335,7 @@ void TitleBarTabStrip::relayout()
         g.dotRect = QRect(g.textRect.right() + 6, centerY - 4, 8, 8);
         _geometries[i] = g;
     }
+    updateActivityTimer();
 }
 
 void TitleBarTabStrip::ensureCurrentTabVisible()
@@ -349,39 +354,23 @@ void TitleBarTabStrip::ensureCurrentTabVisible()
 
 void TitleBarTabStrip::updateActivityTimer()
 {
-    bool needPulse = false;
-    for (int i = 0; i < _tabs.size(); ++i) {
-        if (i != _currentIndex && _tabs.at(i).hasActivity) {
-            needPulse = true;
-            break;
+    // 布局、可见性或未读状态变化时重算圆点区域，动画帧直接复用。
+    _pulseRegion = {};
+    if (isVisible() && !window()->isMinimized() && !_unreadPages.isEmpty()) {
+        for (int i = 0; i < _tabs.size(); ++i) {
+            const auto& tab = _tabs.at(i);
+            if (tab.connected && _unreadPages.contains(tab.page.data())) {
+                const QRect dot = _geometries.at(i).dotRect.adjusted(-2, -2, 2, 2);
+                _pulseRegion += dot.intersected(_stripClipRect);
+            }
         }
     }
-    if (needPulse) {
-        if (!_pulseTimer.isActive()) {
-            _pulseClock.start();
-            _pulseTimer.start();
-        }
-    } else if (_pulseTimer.isActive()) {
+    if (_pulseRegion.isEmpty()) {
         _pulseTimer.stop();
+    } else if (!_pulseTimer.isActive()) {
+        _pulseClock.start();
+        _pulseTimer.start();
     }
-}
-
-qreal TitleBarTabStrip::activityPulseOpacity() const
-{
-    if (!_pulseTimer.isActive())
-        return 1.0;
-    const double phase = std::fmod(static_cast<double>(_pulseClock.elapsed()), 1400.0) / 1400.0;
-    const double wave = 0.5 + 0.5 * std::cos(phase * 2.0 * kPi);
-    return 0.18 + 0.82 * wave;
-}
-
-qreal TitleBarTabStrip::activityPulseScale() const
-{
-    if (!_pulseTimer.isActive())
-        return 1.0;
-    const double phase = std::fmod(static_cast<double>(_pulseClock.elapsed()), 1400.0) / 1400.0;
-    const double wave = 0.5 - 0.5 * std::cos(phase * 2.0 * kPi);
-    return 1.0 + 0.12 * wave;
 }
 
 int TitleBarTabStrip::tabIndexAt(const QPoint& pos) const
@@ -397,7 +386,9 @@ int TitleBarTabStrip::tabIndexAt(const QPoint& pos) const
 
 void TitleBarTabStrip::paintEvent(QPaintEvent* event)
 {
-    Q_UNUSED(event);
+    const auto& dirty = event->region();
+    const double wave = _pulseTimer.isActive()
+        ? 0.5 - 0.5 * std::cos((_pulseClock.elapsed() % 1400) * (2.0 * kPi / 1400.0)) : 0.0;
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing, true);
 
@@ -416,7 +407,6 @@ void TitleBarTabStrip::paintEvent(QPaintEvent* event)
     const QColor successBase = NovaTerm::Ui::successColor(mode);
     const QColor connectedActive = _windowActive ? successBase : NovaTerm::Ui::withAlpha(successBase, 0.55);
     const QColor connectedInactive = NovaTerm::Ui::withAlpha(connectedActive, isDark ? 0.65 : 0.72);
-    const QColor disconnectedColor = NovaTerm::Ui::UiThemeApplier::instance().current().warning;
 
     if (!_tabs.isEmpty()) {
         painter.save();
@@ -425,7 +415,7 @@ void TitleBarTabStrip::paintEvent(QPaintEvent* event)
         for (int i = 0; i < _tabs.size(); ++i) {
             const TabItem& item = _tabs.at(i);
             const TabGeometry& g = _geometries.at(i);
-            if (!g.chipRect.intersects(_stripClipRect))
+            if (!g.chipRect.intersects(_stripClipRect) || !dirty.intersects(g.chipRect))
                 continue;
 
             const bool isActive = (i == _currentIndex);
@@ -440,32 +430,31 @@ void TitleBarTabStrip::paintEvent(QPaintEvent* event)
                 painter.drawPath(topRoundedRectPath(g.chipRect, 7.0));
             }
 
-            // 2. 协议图标
-            painter.setFont(iconFont(13));
-            painter.setPen(fg);
-            painter.drawText(
-                g.iconRect, Qt::AlignCenter,
-                iconGlyph(NovaTerm::Ui::protocolIcon(static_cast<int>(item.kind), true)));
+            if (dirty.intersects(g.iconRect) || dirty.intersects(g.textRect)) {
+                // 2. 协议图标
+                painter.setFont(iconFont(13));
+                painter.setPen(fg);
+                painter.drawText(
+                    g.iconRect, Qt::AlignCenter,
+                    iconGlyph(NovaTerm::Ui::protocolIcon(static_cast<int>(item.kind), true)));
 
-            // 3. 标题（ElideRight）
-            QFont titleFont = font();
-            titleFont.setPixelSize(12);
-            titleFont.setWeight(isActive ? QFont::DemiBold : QFont::Medium);
-            painter.setFont(titleFont);
-            painter.setPen(fg);
-            const QString elided = QFontMetrics(titleFont).elidedText(
-                item.title, Qt::ElideRight, g.textRect.width());
-            painter.drawText(g.textRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
-
-            // 4. 8×8 状态圆点（非当前标签有新输出时呼吸闪烁）
-            QColor dotColor = item.connected
-                ? ((isActive || item.hasActivity) ? connectedActive : connectedInactive)
-                : disconnectedColor;
-            qreal dotScale = 1.0;
-            if (!isActive && item.hasActivity) {
-                dotColor.setAlphaF(dotColor.alphaF() * activityPulseOpacity());
-                dotScale = activityPulseScale();
+                // 3. 标题（ElideRight）
+                QFont titleFont = font();
+                titleFont.setPixelSize(12);
+                titleFont.setWeight(isActive ? QFont::DemiBold : QFont::Medium);
+                painter.setFont(titleFont);
+                painter.setPen(fg);
+                const QString elided = QFontMetrics(titleFont).elidedText(
+                    item.title, Qt::ElideRight, g.textRect.width());
+                painter.drawText(g.textRect, Qt::AlignLeft | Qt::AlignVCenter, elided);
             }
+            // 4. 8×8 状态圆点（非当前标签有新输出时呼吸闪烁）
+            const bool pulse = item.connected && _unreadPages.contains(item.page.data());
+            QColor dotColor = item.connected
+                ? ((isActive || pulse) ? connectedActive : connectedInactive) : dangerColor;
+            if (pulse)
+                dotColor.setAlphaF(dotColor.alphaF() * (1.0 - 0.82 * wave));
+            const qreal dotScale = pulse ? 1.0 + 0.12 * wave : 1.0;
             painter.setPen(Qt::NoPen);
             painter.setBrush(dotColor);
             const QPointF dotCenter = QRectF(g.dotRect).center();
@@ -473,7 +462,7 @@ void TitleBarTabStrip::paintEvent(QPaintEvent* event)
             painter.drawEllipse(dotCenter, r, r);
 
             // 5. 断连重连按钮（仅 !connected && canReconnect 时显示）
-            if (g.showReconnect) {
+            if (g.showReconnect && dirty.intersects(g.reconnectRect)) {
                 const bool recHover = isHovered && _hoveredReconnect;
                 if (recHover) {
                     painter.setPen(Qt::NoPen);
@@ -487,6 +476,8 @@ void TitleBarTabStrip::paintEvent(QPaintEvent* event)
             }
 
             // 6. 关闭按钮（×）
+            if (!dirty.intersects(g.closeRect))
+                continue;
             const bool closeHover = isHovered && _hoveredClose;
             if (closeHover) {
                 painter.setPen(Qt::NoPen);
@@ -520,6 +511,8 @@ void TitleBarTabStrip::paintEvent(QPaintEvent* event)
     }
 
     // 紧跟标签条末尾的“+”新建按钮（28×28 圆角 6px）
+    if (!dirty.intersects(_newButtonRect))
+        return;
     if (_hoveredNewButton || _pressedNewButton) {
         painter.setPen(Qt::NoPen);
         painter.setBrush(toolHoverBg);
@@ -683,8 +676,28 @@ void TitleBarTabStrip::wheelEvent(QWheelEvent* event)
     event->accept();
 }
 
+bool TitleBarTabStrip::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == _watchedWindow && event->type() == QEvent::WindowStateChange)
+        updateActivityTimer();
+    return QWidget::eventFilter(watched, event);
+}
+
 bool TitleBarTabStrip::event(QEvent* event)
 {
+    if (event->type() == QEvent::Hide) {
+        _pulseTimer.stop();
+    } else if (event->type() == QEvent::Show) {
+        // 最小化/还原只通知顶层窗口，显示时挂到当前顶层窗口上监听。
+        QWidget* top = window();
+        if (top != this && top != _watchedWindow) {
+            if (_watchedWindow)
+                _watchedWindow->removeEventFilter(this);
+            _watchedWindow = top;
+            top->installEventFilter(this);
+        }
+        updateActivityTimer();
+    }
     if (event->type() == QEvent::ToolTip) {
         const auto* help = static_cast<const QHelpEvent*>(event);
         const QPoint pos = help->pos();

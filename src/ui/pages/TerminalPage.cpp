@@ -531,8 +531,8 @@ void TerminalPage::registerTerminalView(TerminalView* terminalView, SessionId hi
             _tabStrip->removeTab(terminalView);
     });
     connect(terminalView, &TerminalView::activityDetected, this, [this, terminalView]() {
-        if (!_shuttingDown && _tabStrip && terminalView != currentTerminal())
-            _tabStrip->setTabActivity(terminalView, true);
+        if (!_shuttingDown && _tabStrip)
+            _tabStrip->markTabActivity(terminalView);
     });
     connect(terminalView, &TerminalView::workingDirectoryReported,
             this, [this, terminalView](const QString& path) {

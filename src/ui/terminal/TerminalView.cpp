@@ -436,7 +436,7 @@ void TerminalView::connectSessionSignals()
         _lastTerminalTitle = title;
         emit titleChanged(title);
     });
-    connect(_renderer, &TerminalRenderer::activityDetected,
+    connect(_session, &TerminalSession::receiveObserved,
             this, &TerminalView::activityDetected);
     connect(_renderer, &TerminalRenderer::linkOpenFailed, this,
             [this](const QString& link) {
@@ -1156,7 +1156,6 @@ bool TerminalView::handleKeyPress(QObject* source, const QKeyEvent& event, bool 
     }
     if (ctrlShift && key == Qt::Key_V) {
         pasteFromClipboard();
-        emit activityDetected();
         return true;
     }
     // 部分键盘布局需要 Shift 才能输入加号。
@@ -1233,7 +1232,6 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
             if (event->type() != QEvent::MouseButtonRelease) {
                 pasteFromClipboard();
                 _renderer->setFocus(Qt::MouseFocusReason);
-                emit activityDetected();
             }
             event->accept();
             return true;
