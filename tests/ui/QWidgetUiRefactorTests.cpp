@@ -44,6 +44,8 @@ private slots:
     void sessionPanelPopoverModeAndEmptyState();
     void dockDropOverlayHitsAllFourEdges();
     void qwidgetTranslationsAndDynamicSwitch();
+    void elaSpinBoxUpdatesTextColorOnLiveThemeSwitch();
+    void disabledSpinBoxPaintDoesNotRestyleEditor();
 
 private:
     QTemporaryDir _configDir;
@@ -286,6 +288,76 @@ void QWidgetUiRefactorTests::qwidgetTranslationsAndDynamicSwitch()
     QCOMPARE(closeBtn->toolTip(), QStringLiteral("关闭面板"));
     QCOMPARE(collapseBtn->toolTip(), QStringLiteral("收起面板"));
     QCOMPARE(settingsSearch->placeholderText(), QStringLiteral("搜索设置…"));
+}
+
+void QWidgetUiRefactorTests::elaSpinBoxUpdatesTextColorOnLiveThemeSwitch()
+{
+    auto& applier = NovaTerm::Ui::UiThemeApplier::instance();
+    applier.applyTheme(QStringLiteral("dark"),
+                       QStringLiteral("snow"),
+                       QStringLiteral("midnight"),
+                       QStringLiteral("theme"),
+                       QStringLiteral("221.2 83.2% 53.3%"),
+                       /*emitThemeMode=*/true);
+
+    SettingsPage settings;
+    auto* fontSpin = settings.findChild<ElaSpinBox*>();
+    QVERIFY(fontSpin);
+    auto* edit = fontSpin->findChild<QLineEdit*>();
+    QVERIFY(edit);
+
+    // 实时由深色切浅色（模拟设置弹窗打开期间切换色彩模式）
+    applier.applyTheme(QStringLiteral("light"),
+                       QStringLiteral("snow"),
+                       QStringLiteral("midnight"),
+                       QStringLiteral("theme"),
+                       QStringLiteral("221.2 83.2% 53.3%"),
+                       /*emitThemeMode=*/true);
+
+    const QColor expectedLight = ElaThemeColor(ElaThemeType::Light, BasicText);
+    QCOMPARE(fontSpin->palette().color(QPalette::Text), expectedLight);
+    QCOMPARE(edit->palette().color(QPalette::Text), expectedLight);
+    QVERIFY(edit->styleSheet().contains(expectedLight.name(QColor::HexRgb), Qt::CaseInsensitive));
+    QVERIFY(expectedLight.lightness() < 128);
+
+    // 再切回深色，确认双向刷新正常
+    applier.applyTheme(QStringLiteral("dark"),
+                       QStringLiteral("snow"),
+                       QStringLiteral("midnight"),
+                       QStringLiteral("theme"),
+                       QStringLiteral("221.2 83.2% 53.3%"),
+                       /*emitThemeMode=*/true);
+
+    const QColor expectedDark = ElaThemeColor(ElaThemeType::Dark, BasicText);
+    QCOMPARE(fontSpin->palette().color(QPalette::Text), expectedDark);
+    QCOMPARE(edit->palette().color(QPalette::Text), expectedDark);
+    QVERIFY(edit->styleSheet().contains(expectedDark.name(QColor::HexRgb), Qt::CaseInsensitive));
+    QVERIFY(expectedDark.lightness() > 128);
+}
+
+void QWidgetUiRefactorTests::disabledSpinBoxPaintDoesNotRestyleEditor()
+{
+    struct StyleObserver final : QObject {
+        int changes{0};
+        bool eventFilter(QObject*, QEvent* event) override
+        {
+            if (event->type() == QEvent::StyleChange)
+                ++changes;
+            return false;
+        }
+    } observer;
+
+    ElaSpinBox spin;
+    auto* edit = spin.findChild<QLineEdit*>();
+    QVERIFY(edit);
+    spin.setEnabled(false);
+    spin.ensurePolished();
+    const QColor disabled = ElaThemeColor(eTheme->getThemeMode(), BasicTextDisable);
+    QCOMPARE(spin.palette().color(QPalette::Disabled, QPalette::Text), disabled);
+    edit->installEventFilter(&observer);
+    // 同步触发绘制，避免依赖窗口系统的帧率或等待时间。
+    QVERIFY(!spin.grab().isNull());
+    QCOMPARE(observer.changes, 0);
 }
 
 QTEST_MAIN(QWidgetUiRefactorTests)
