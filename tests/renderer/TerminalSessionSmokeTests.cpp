@@ -12,10 +12,13 @@
 #include <ElaScrollBar.h>
 #include <ElaTheme.h>
 
+#include <QClipboard>
 #include <QElapsedTimer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QKeyEvent>
 #include <QLayout>
 #include <QLabel>
 #include <QSignalSpy>
@@ -40,7 +43,7 @@ public:
         _connected = false;
         emit disconnected();
     }
-    void write(const QByteArray&) override {}
+    void write(const QByteArray& data) override { _written.append(data); }
     void resizeTerminal(int, int) override {}
     bool isConnected() const override { return _connected; }
     QString errorString() const override { return {}; }
@@ -49,8 +52,11 @@ public:
     {
         return TransportCapability::Reconnect | TransportCapability::PauseReads;
     }
+    QByteArray written() const { return _written; }
+    void clearWritten() { _written.clear(); }
 private:
     bool _connected{false};
+    QByteArray _written;
 };
 
 class TestComboBox final : public ElaComboBox
@@ -75,11 +81,14 @@ private slots:
     void automaticReconnectRebuildsWaitingPromptAfterParserReset();
     void terminalColorsAreIndependentOfApplicationTheme();
     void savedSchemeRepaintsExistingTerminalPixels();
+#ifdef Q_OS_WIN
     void conPtyStartupKeepsUiResponsive();
     void terminalViewStartupKeepsUiResponsive();
     void terminalViewRepeatedStartStop();
     void terminalViewStartupPreservesPendingSize();
+#endif
     void terminalViewScrollBarDrivesHistoryScrollback();
+    void terminalViewNormalModeScrollAndClipboardShortcuts();
     void terminalSearchNavigatesAndReopens();
     void terminalSearchCoalescesTypingAndCancelsPendingQueries();
     void terminalSearchBarKeepsCompactHeight();
@@ -512,6 +521,7 @@ void TerminalSessionSmokeTests::terminalColorsAreIndependentOfApplicationTheme()
     eTheme->setThemeMode(originalTheme);
 }
 
+#ifdef Q_OS_WIN
 void TerminalSessionSmokeTests::terminalViewStartupPreservesPendingSize()
 {
     TerminalView view;
@@ -542,6 +552,7 @@ void TerminalSessionSmokeTests::terminalViewStartupPreservesPendingSize()
     QTRY_VERIFY_WITH_TIMEOUT(output.contains(expected), 5000);
     view.stopLocalShell();
 }
+#endif
 
 // 终端右侧滚动条：渲染器是唯一滚动状态来源，滚动条既要跟随它（滚轮、
 // 历史增长），也要能反向驱动它（拖动滑块回看历史）。坐标方向相反 ——
@@ -601,6 +612,7 @@ void TerminalSessionSmokeTests::terminalViewScrollBarDrivesHistoryScrollback()
     QCOMPARE(bar->value(), bar->maximum());
 }
 
+#ifdef Q_OS_WIN
 void TerminalSessionSmokeTests::conPtyStartupKeepsUiResponsive()
 {
     TerminalCore core(100, 30);
@@ -720,6 +732,8 @@ void TerminalSessionSmokeTests::terminalViewRepeatedStartStop()
     }
 }
 
+#endif
+
 void TerminalSessionSmokeTests::comboBoxAnimationTeardownIsSafe()
 {
     for (int iteration = 0; iteration < 200; ++iteration) {
@@ -776,6 +790,68 @@ void TerminalSessionSmokeTests::ownedDependenciesAreDestroyedBeforeCore()
              QStringList({QStringLiteral("renderer"),
                           QStringLiteral("session"),
                           QStringLiteral("core")}));
+}
+
+void TerminalSessionSmokeTests::terminalViewNormalModeScrollAndClipboardShortcuts()
+{
+    if (QGuiApplication::platformName() != QStringLiteral("offscreen"))
+        QSKIP("请通过 novaterm_terminal_shortcut_tests 运行，避免改写桌面剪贴板");
+
+    RuntimeConfig runtime;
+    runtime.transportKind = TransportKind::Ssh;
+    TerminalSession session(runtime);
+    auto* transport = new WarningTestTransport;
+    session.attach(transport);
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+
+    TerminalView view(&session);
+    view.resize(640, 320);
+    view.layout()->activate();
+
+    auto* core = session.core();
+    auto* renderer = view.renderer();
+    QVERIFY(core && renderer);
+
+    QByteArray lines;
+    for (int i = 1; i <= 160; ++i)
+        lines.append(QStringLiteral("HISTORY-LINE-%1\r\n").arg(i).toUtf8());
+    QVERIFY(core->writeInput(lines).fullyAccepted());
+    QVERIFY(core->waitForIdle());
+    QTRY_VERIFY(renderer->maximumScrollOffset() > 0);
+    QCOMPARE(renderer->scrollOffset(), 0);
+
+    transport->clearWritten();
+
+    // Shift+PageUp / Shift+Home / Shift+PageDown / Shift+End 在正常模式下滚动历史且不向远端泄露转义序列。
+    QKeyEvent pageUp(QEvent::KeyPress, Qt::Key_PageUp, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(renderer, &pageUp);
+    QVERIFY(renderer->scrollOffset() > 0);
+
+    QKeyEvent home(QEvent::KeyPress, Qt::Key_Home, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(renderer, &home);
+    QCOMPARE(renderer->scrollOffset(), renderer->maximumScrollOffset());
+
+    QKeyEvent pageDown(QEvent::KeyPress, Qt::Key_PageDown, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(renderer, &pageDown);
+    QVERIFY(renderer->scrollOffset() < renderer->maximumScrollOffset());
+
+    QKeyEvent end(QEvent::KeyPress, Qt::Key_End, Qt::ShiftModifier);
+    QCoreApplication::sendEvent(renderer, &end);
+    QCOMPARE(renderer->scrollOffset(), 0);
+    // 等解析线程处理完按键，再投递回到主线程的出站数据。
+    QVERIFY(core->waitForIdle());
+    QCoreApplication::processEvents();
+    QVERIFY2(transport->written().isEmpty(),
+             qPrintable(QStringLiteral("Unexpected bytes leaked to transport: %1")
+                            .arg(QString::fromLatin1(transport->written().toHex()))));
+
+    // Ctrl+Shift+V 在正常模式下粘贴剪贴板内容，而非发送原始 ^V (0x16)。
+    QGuiApplication::clipboard()->setText(QStringLiteral("PASTE_OK_42"));
+    QKeyEvent pasteKey(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
+    QCoreApplication::sendEvent(renderer, &pasteKey);
+    QVERIFY(core->waitForIdle());
+    QTRY_COMPARE(transport->written(), QByteArrayLiteral("PASTE_OK_42"));
 }
 
 QTEST_MAIN(TerminalSessionSmokeTests)

@@ -626,8 +626,10 @@ add_subdirectory(resources)
             TIMEOUT 240
         )
         add_dependencies(check novaterm_conpty_tests)
+    endif()
 
-        add_executable(novaterm_terminal_session_tests
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        qt_add_executable(novaterm_terminal_session_tests
             ${CMAKE_CURRENT_SOURCE_DIR}/renderer/TerminalSessionSmokeTests.cpp
             ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
             ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
@@ -645,11 +647,6 @@ add_subdirectory(resources)
             ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
             ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
             ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.h
-            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.cpp
-            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.h
-            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.cpp
-            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.h
-            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/WinHandle.h
             ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
             ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
             ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
@@ -682,6 +679,7 @@ add_subdirectory(resources)
             ${PROJECT_SOURCE_DIR}/src/ui/widgets/SshHostKeyDialog.h
         )
         novaterm_add_scheme_resources(novaterm_terminal_session_tests)
+        set_target_properties(novaterm_terminal_session_tests PROPERTIES WIN32_EXECUTABLE FALSE)
         target_include_directories(novaterm_terminal_session_tests PRIVATE
             ${PROJECT_SOURCE_DIR}/src
             "${CMAKE_PREFIX_PATH}/include/QtGui/${Qt6_VERSION}/QtGui"
@@ -700,8 +698,17 @@ add_subdirectory(resources)
                 OpenSSL::SSL
         )
         if(WIN32)
+            target_sources(novaterm_terminal_session_tests PRIVATE
+                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.cpp
+                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.cpp
+            )
             target_link_libraries(novaterm_terminal_session_tests
                 PRIVATE ws2_32 crypt32 user32)
+        else()
+            target_sources(novaterm_terminal_session_tests PRIVATE
+                ${PROJECT_SOURCE_DIR}/src/platform/linux/pty/PtySession.cpp
+            )
+            target_link_libraries(novaterm_terminal_session_tests PRIVATE util)
         endif()
         qt_add_shaders(novaterm_terminal_session_tests
             novaterm_terminal_session_test_shaders
@@ -711,24 +718,32 @@ add_subdirectory(resources)
                 ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
                 ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
         )
-        add_custom_command(TARGET novaterm_terminal_session_tests POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${_novaterm_clink_src_dir}/clink.bat"
-                "${_novaterm_clink_src_dir}/clink.lua"
-                "${_novaterm_clink_src_dir}/clink_x64.exe"
-                "${_novaterm_clink_src_dir}/clink_dll_x64.dll"
-                $<TARGET_FILE_DIR:novaterm_terminal_session_tests>
+        if(WIN32)
+            add_custom_command(TARGET novaterm_terminal_session_tests POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "${_novaterm_clink_src_dir}/clink.bat"
+                    "${_novaterm_clink_src_dir}/clink.lua"
+                    "${_novaterm_clink_src_dir}/clink_x64.exe"
+                    "${_novaterm_clink_src_dir}/clink_dll_x64.dll"
+                    $<TARGET_FILE_DIR:novaterm_terminal_session_tests>
+            )
+            add_dependencies(novaterm_terminal_session_tests novaterm_conpty_test_child)
+            add_test(NAME novaterm_terminal_session_tests COMMAND novaterm_terminal_session_tests)
+            set_tests_properties(novaterm_terminal_session_tests PROPERTIES
+                WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+                LABELS "integration;terminal-session" TIMEOUT 120)
+        endif()
+        # 仅快捷键用例使用进程内剪贴板，保留 Windows 集成测试的原生窗口和 GPU 后端。
+        add_test(NAME novaterm_terminal_shortcut_tests
+            COMMAND novaterm_terminal_session_tests -platform offscreen
+                terminalViewNormalModeScrollAndClipboardShortcuts
         )
-        add_dependencies(novaterm_terminal_session_tests
-            novaterm_conpty_test_child
-        )
-        add_test(NAME novaterm_terminal_session_tests
-                 COMMAND novaterm_terminal_session_tests)
-        set_tests_properties(novaterm_terminal_session_tests
-                             PROPERTIES
-        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-                                 LABELS "integration;terminal-session"
-                                 TIMEOUT 120)
+        set_tests_properties(novaterm_terminal_shortcut_tests PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+            LABELS "ui;terminal-session" TIMEOUT 30)
+        if(TARGET novaterm_deploy_offscreen_plugin)
+            add_dependencies(novaterm_terminal_session_tests novaterm_deploy_offscreen_plugin)
+        endif()
         add_dependencies(check novaterm_terminal_session_tests)
     endif()
 

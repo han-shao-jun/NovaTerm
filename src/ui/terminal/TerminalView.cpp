@@ -1138,20 +1138,27 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
         }
         if (event->type() == QEvent::KeyPress) {
             auto* key = static_cast<QKeyEvent*>(event);
+            auto mods = key->modifiers();
+            mods.setFlag(Qt::KeypadModifier, false);
             if (key->matches(QKeySequence::Find)) {
                 showSearch();
             } else if (key->key() == Qt::Key_Menu
                        || (key->key() == Qt::Key_F10
-                           && key->modifiers() == Qt::ShiftModifier)) {
+                           && mods == Qt::ShiftModifier)) {
                 setupContextMenu(_renderer->mapTo(this, _renderer->rect().center()));
             } else if (key->matches(QKeySequence::Copy)
                 || (key->key() == Qt::Key_C
-                    && key->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier))) {
+                    && mods == (Qt::ControlModifier | Qt::ShiftModifier))) {
                 _renderer->copySelection();
-            } else if (key->modifiers() == Qt::ShiftModifier
-                       && (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown)) {
-                _renderer->scrollLines(key->key() == Qt::Key_PageUp
-                    ? _core->rows() : -_core->rows());
+            } else if (mods == Qt::ShiftModifier) {
+                if (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown) {
+                    _renderer->scrollLines(key->key() == Qt::Key_PageUp
+                        ? _core->rows() : -_core->rows());
+                } else if (key->key() == Qt::Key_Home) {
+                    _renderer->scrollToTop();
+                } else if (key->key() == Qt::Key_End) {
+                    _renderer->scrollToBottom();
+                }
             }
             event->accept();
             return true;
@@ -1216,13 +1223,53 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
     }
     if (obj == _renderer && event->type() == QEvent::KeyPress) {
         auto* key = static_cast<QKeyEvent*>(event);
+        auto mods = key->modifiers();
+        mods.setFlag(Qt::KeypadModifier, false);
         if (key->matches(QKeySequence::Find)) {
             showSearch();
             return true;
         }
-        if (key->modifiers() == Qt::ControlModifier && key->key() == Qt::Key_0) {
-            applyFontFromConfig();
-            return true;
+        if (mods == Qt::ShiftModifier) {
+            if (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown) {
+                _renderer->scrollLines(key->key() == Qt::Key_PageUp
+                    ? _core->rows() : -_core->rows());
+                return true;
+            }
+            if (key->key() == Qt::Key_Home) {
+                _renderer->scrollToTop();
+                return true;
+            }
+            if (key->key() == Qt::Key_End) {
+                _renderer->scrollToBottom();
+                return true;
+            }
+        }
+        if (mods == (Qt::ControlModifier | Qt::ShiftModifier)) {
+            if (key->key() == Qt::Key_C) {
+                _renderer->copySelection();
+                return true;
+            }
+            if (key->key() == Qt::Key_V) {
+                pasteFromClipboard();
+                emit activityDetected();
+                return true;
+            }
+        }
+        // 部分键盘布局需要 Shift 才能输入加号，严格排除 Alt/Meta 组合。
+        if ((mods & Qt::ControlModifier) && !(mods & Qt::AltModifier) && !(mods & Qt::MetaModifier)
+            && (!(mods & Qt::ShiftModifier) || key->key() == Qt::Key_Plus)) {
+            if (key->key() == Qt::Key_Plus || key->key() == Qt::Key_Equal) {
+                _renderer->zoomIn();
+                return true;
+            }
+            if (key->key() == Qt::Key_Minus) {
+                _renderer->zoomOut();
+                return true;
+            }
+            if (key->key() == Qt::Key_0 && !(mods & Qt::ShiftModifier)) {
+                applyFontFromConfig();
+                return true;
+            }
         }
     }
     if (obj == _renderer && event->type() == QEvent::Resize) {
