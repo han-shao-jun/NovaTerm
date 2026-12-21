@@ -185,9 +185,8 @@ bool TerminalPaneController::isFileTransferInputBlocked() const
 
 void TerminalPaneController::setDisplayTitle(const QString& title, bool lockCustomTitle)
 {
-    if (lockCustomTitle)
-        _customTitleLocked = true;
-    if (title.isEmpty() || _title == title)
+    _customTitleLocked = lockCustomTitle;
+    if (_title == title)
         return;
     _title = title;
     if (_directory && _session)
@@ -323,8 +322,9 @@ bool TerminalPaneController::startLocalShell(const LocalShellConfig& config)
             resolved.profile.environment.contains(QStringLiteral("CLINK_PATH")));
     }
 
-    _title = QStringLiteral("Local Shell");
-    emit titleChanged();
+    // 独立使用时没有工作区分配标题，已有标签（含重名后缀）保持不变。
+    if (_title.isEmpty())
+        setDisplayTitle(QStringLiteral("Local Shell"), false);
 
     return attachTransport(localTransport, /*lfImpliesCr=*/false, &runtime);
 }

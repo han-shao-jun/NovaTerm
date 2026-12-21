@@ -211,8 +211,9 @@ void WorkspaceController::requestActiveSshWorkingDirectory()
 
 QString WorkspaceController::deduplicateDisplayTitle(const QString& baseTitle) const
 {
-    const QString trimmed = baseTitle.trimmed().isEmpty()
-        ? QStringLiteral("Terminal") : baseTitle.trimmed();
+    QString trimmed = baseTitle.trimmed();
+    if (trimmed.isEmpty())
+        trimmed = QStringLiteral("Terminal");
 
     QSet<QString> existing;
     for (const TerminalPaneController* pane : _panes) {
@@ -282,14 +283,15 @@ void WorkspaceController::emitActivePanelContexts()
     emit activeRecordingTargetChanged(pane->session(), pane->title(), transportName);
 }
 
-TerminalPaneController* WorkspaceController::allocatePane(const QString& baseTitle)
+TerminalPaneController* WorkspaceController::allocatePane(const QString& label, const QString& defaultTitle)
 {
-    const QString uniqueTitle = deduplicateDisplayTitle(baseTitle);
+    const bool custom = !label.isEmpty();
+    const QString uniqueTitle = deduplicateDisplayTitle(custom ? label : defaultTitle);
     auto* pane = new TerminalPaneController(this, _promptService, _directory, _historyRuntime);
     pane->applyHistoryPolicy(_historyCompressionEnabled);
     if (_hasAppearance)
         pane->applyAppearance(_scheme, _font);
-    pane->setDisplayTitle(uniqueTitle);
+    pane->setDisplayTitle(uniqueTitle, custom);
 
     if (pane->session())
         emit sessionCreated(pane->session());
@@ -350,14 +352,10 @@ QString WorkspaceController::createLocalShellTab(const QString& label,
             shellType, trimmedDistro, trimmedLabel, cfg.workingDirectory);
         historyId = _historyModel->recordSession(rt);
     }
-    const QString baseTitle = trimmedLabel.isEmpty()
-        ? (cfg.profile.name.isEmpty() ? QStringLiteral("Local Shell") : cfg.profile.name)
-        : trimmedLabel;
-    TerminalPaneController* pane = allocatePane(baseTitle);
-    const QString assignedTitle = pane->title();
+    TerminalPaneController* pane = allocatePane(trimmedLabel,
+        cfg.profile.name.isEmpty() ? QStringLiteral("Local Shell") : cfg.profile.name);
     bindHistory(pane, historyId);
     pane->startLocalShell(cfg);
-    pane->setDisplayTitle(assignedTitle, /*lockCustomTitle=*/!trimmedLabel.isEmpty());
     emitActivePanelContexts();
     return pane->paneId();
 }
@@ -415,12 +413,8 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
             _promptService->notify(tr("Open Session"), tr("Could not save the SSH session or credential."));
     }
 
-    const QString baseTitle = cfg.label.isEmpty()
-        ? (cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host))
-        : cfg.label;
-    TerminalPaneController* pane = allocatePane(baseTitle);
-    if (!cfg.label.isEmpty())
-        pane->setCustomTitleLocked(true);
+    TerminalPaneController* pane = allocatePane(cfg.label,
+        cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host));
     bindHistory(pane, historyId);
     auto* ssh = new SshTransport(cfg);
     pane->attachTransport(ssh, /*lfImpliesCr=*/false, &runtime);
@@ -458,10 +452,7 @@ QString WorkspaceController::createTelnetTab(const QString& host,
     if (saveHistory && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
-    const QString baseTitle = cfg.label.isEmpty() ? cfg.host : cfg.label;
-    TerminalPaneController* pane = allocatePane(baseTitle);
-    if (!cfg.label.isEmpty())
-        pane->setCustomTitleLocked(true);
+    TerminalPaneController* pane = allocatePane(cfg.label, cfg.host);
     bindHistory(pane, historyId);
     auto* telnet = new TelnetTransport(cfg);
     pane->attachTransport(telnet, /*lfImpliesCr=*/false, &runtime);
@@ -508,10 +499,7 @@ QString WorkspaceController::createSerialTab(const QString& portName,
     if (saveHistory && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
-    const QString baseTitle = cfg.label.isEmpty() ? cfg.portName : cfg.label;
-    TerminalPaneController* pane = allocatePane(baseTitle);
-    if (!cfg.label.isEmpty())
-        pane->setCustomTitleLocked(true);
+    TerminalPaneController* pane = allocatePane(cfg.label, cfg.portName);
     bindHistory(pane, historyId);
     auto* serial = new SerialTransport(cfg);
     pane->attachTransport(serial, cfg.lfImpliesCr, &runtime);

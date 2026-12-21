@@ -728,6 +728,12 @@ void M3WorkspaceTests::workspaceTabsDedupAndHotAppearance()
     const QString id2 = workspace.createLocalShellTab(QStringLiteral("Dev"));
     const QString id3 = workspace.createLocalShellTab(QStringLiteral("Dev"));
 
+    // 同名标签的后缀和目录里登记的名称应在 OSC 更新后保持一致。
+    auto* third = workspace.activePane()->session();
+    emit third->titleChanged(QStringLiteral("user@host:/tmp"));
+    const auto entry = directory.find(third->id().toString(QUuid::WithoutBraces));
+    QVERIFY(entry.has_value());
+    QCOMPARE(entry->title, QStringLiteral("Dev:3"));
     QCOMPARE(workspace.rowCount(), 3);
     QCOMPARE(workspace.data(workspace.index(0, 0), WorkspaceController::TitleRole).toString(),
              QStringLiteral("Dev"));

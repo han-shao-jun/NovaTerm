@@ -224,7 +224,7 @@ private:
 
     HistoryBinding _pendingSsh;
     QString startSsh(SshConfig cfg, bool saveHistory, const QString& savedId = {});
-    TerminalPaneController* allocatePane(const QString& baseTitle);
+    TerminalPaneController* allocatePane(const QString& label, const QString& defaultTitle);
     int indexOfPaneId(const QString& paneId) const;
     void notifyRowChanged(TerminalPaneController* pane);
     void emitActivePanelContexts();

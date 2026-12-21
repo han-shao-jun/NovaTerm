@@ -64,9 +64,9 @@ public:
     ~TerminalPaneController() override;
 
     [[nodiscard]] QString paneId() const { return _paneId; }
-    [[nodiscard]] QString title() const { return _title; }
-    void setDisplayTitle(const QString& title, bool lockCustomTitle = false);
-    void setCustomTitleLocked(bool locked) { _customTitleLocked = locked; }
+    [[nodiscard]] QString title() const { return _title.isEmpty() ? QStringLiteral("Terminal") : _title; }
+    /** @brief 设置标签和标题策略。仅自定义标签阻止 OSC 覆盖。 */
+    void setDisplayTitle(const QString& title, bool lockCustomTitle);
     void applyAppearance(const TerminalColorScheme& scheme, const QFont& font);
     /** @brief 应用历史压缩策略（terminal.historyCompression.enabled）。 */
     void applyHistoryPolicy(bool enabled);
@@ -118,7 +118,7 @@ private:
     [[nodiscard]] bool isFileTransferInputBlocked() const;
 
     QString _paneId{QUuid::createUuid().toString(QUuid::WithoutBraces)};
-    QString _title{QStringLiteral("Terminal")};
+    QString _title;
     bool _customTitleLocked{false};
     QString _lastError;
     QString _cwdMarker;
