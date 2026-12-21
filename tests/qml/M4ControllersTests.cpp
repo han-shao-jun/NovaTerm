@@ -193,6 +193,52 @@ private slots:
         controller.takeOverSession(QStringLiteral("session-a"));
     }
 
+    void sftpBatchDownloads()
+    {
+        PromptService prompts;
+        prompts.setUiPresenterAvailable(true);
+        SftpPanelController panel(&prompts);
+        SshConfig cfg;
+        cfg.host = QStringLiteral("localhost");
+        SshTransport ssh(cfg);
+        panel.setSessionContext(QStringLiteral("A"), &ssh);
+        auto* backend = panel.findChild<SftpSession*>();
+        QVERIFY(backend);
+        SftpFileInfo a, b;
+        a.name = QStringLiteral("a");
+        a.path = QStringLiteral("/a");
+        b.name = QStringLiteral("b");
+        b.path = QStringLiteral("/b");
+        emit backend->connected(QStringLiteral("/"));
+        emit backend->directoryListed(QStringLiteral("/"), {a, b});
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QStringList paths{a.path, b.path};
+        const auto url = QUrl::fromLocalFile(dir.path());
+        QFile existing(dir.filePath(a.name));
+        QVERIFY(existing.open(QIODevice::WriteOnly));
+        existing.close();
+        panel.downloadEntries(paths, url);
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), false);
+        QVERIFY(!panel.transferActive());
+        QVERIFY(existing.remove());
+        panel.downloadEntries(paths, url);
+        QVERIFY(panel.transferActive());
+        emit backend->operationFinished(QStringLiteral("download"), a.path);
+        QVERIFY(panel.transferActive());
+        emit backend->operationFinished(QStringLiteral("download"), b.path);
+        QVERIFY(!panel.transferActive());
+        emit backend->directoryListed(QStringLiteral("/"), {a, b});
+        panel.downloadEntries(paths, url);
+        QFile late(dir.filePath(b.name));
+        QVERIFY(late.open(QIODevice::WriteOnly));
+        late.close();
+        emit backend->operationFinished(QStringLiteral("download"), a.path);
+        QVERIFY(!panel.transferActive());
+        QVERIFY(panel.statusMessage().contains(b.name));
+    }
+
     void sftpUploadGuards()
     {
         PromptService prompts;

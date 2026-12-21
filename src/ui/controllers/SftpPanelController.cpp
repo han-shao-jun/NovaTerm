@@ -5,6 +5,7 @@
 #include "ui/controllers/PromptService.h"
 
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QCollator>
 #include <QDir>
 #include <QFileInfo>
@@ -360,8 +361,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (c->generation != transport->connectionGeneration()) {
             if (_activeTransport == transport)
                 invalidateActions();
-            c->uploads.clear();
-            c->uploadError.clear();
+            c->transfers.clear();
+            c->batchError.clear();
             c->generation = transport->connectionGeneration();
             c->entries.clear();
             c->connected = false;
@@ -378,8 +379,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (!c)
             return;
         c->connected = false;
-        c->uploads.clear();
-        c->uploadError.clear();
+        c->transfers.clear();
+        c->batchError.clear();
         c->busy = false;
         c->transferActive = false;
         c->entries.clear();
@@ -416,8 +417,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (!c)
             return;
         c->connected = false;
-        c->uploads.clear();
-        c->uploadError.clear();
+        c->transfers.clear();
+        c->batchError.clear();
         c->busy = false;
         c->transferActive = false;
         if (_activeTransport == transport) {
@@ -439,8 +440,8 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         c->currentPath = path.isEmpty() ? QStringLiteral("/") : path;
         c->entries = entries;
         c->busy = false;
-        c->statusMessage = c->uploadError.isEmpty() ? tr("%1 items").arg(entries.size())
-                                                     : std::exchange(c->uploadError, {});
+        c->statusMessage = c->batchError.isEmpty() ? tr("%1 items").arg(entries.size())
+                                                     : std::exchange(c->batchError, {});
         if (_activeTransport == transport) {
             syncActiveModel();
             emit stateChanged();
@@ -468,11 +469,18 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         Context* c = _contexts.value(transport, nullptr);
         if (!c)
             return;
-        if (!c->uploads.isEmpty() && ++c->uploadIndex < c->uploads.size()) {
-            startNextUpload(c);
-            return;
+        if (!c->transfers.isEmpty()) {
+            const auto& item = c->transfers.at(c->transferIndex);
+            if (remotePath != item.remotePath || operation != (item.download ? "download" : "upload"))
+                return;
+            if (++c->transferIndex < c->transfers.size()) {
+                startNextTransfer(c);
+                if (_activeTransport == transport && c->transferActive)
+                    emit transferChanged();
+                return;
+            }
         }
-        c->uploads.clear();
+        c->transfers.clear();
         c->busy = c->connected;
         c->transferActive = false;
         c->transferProgress = 0.0;
@@ -493,9 +501,9 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
         if (!c)
             return;
         // 批次遇错即停，刷新已完成的条目时保留失败原因。
-        c->busy = !c->uploads.isEmpty() && c->connected;
-        c->uploads.clear();
-        c->uploadError = c->busy ? message : QString{};
+        c->busy = !c->transfers.isEmpty() && c->connected;
+        c->transfers.clear();
+        c->batchError = c->busy ? message : QString{};
         if (c->busy)
             c->session->listDirectory(c->currentPath);
         c->transferActive = false;
@@ -506,6 +514,37 @@ SftpPanelController::Context* SftpPanelController::ensureContext(SshTransport* t
             emit stateChanged();
             emit transferChanged();
         }
+    });
+    // 传输被中止或静默失败时既无 operationFinished 也无 errorOccurred；
+    // 队列空闲且批次没有前进时结束批次，避免面板和 MCP 文件传输一直被占用。
+    connect(sftp, &SftpSession::commandQueueIdle, this, [this, transport]() {
+        Context* c = _contexts.value(transport, nullptr);
+        if (!c || c->transfers.isEmpty())
+            return;
+        // 延后一轮：之前已投递的下一项完成通知会先被处理。
+        const qsizetype index = c->transferIndex;
+        const quint64 generation = c->generation;
+        QMetaObject::invokeMethod(this, [this, transport, index, generation]() {
+            Context* c = _contexts.value(transport, nullptr);
+            if (!c || c->transfers.isEmpty() || c->transferIndex != index || c->generation != generation
+                || !c->session || !c->session->isCommandQueueIdle())
+                return;
+            c->transfers.clear();
+            c->busy = c->connected;
+            c->transferActive = false;
+            c->transferProgress = 0.0;
+            c->transferText.clear();
+            c->batchError = c->busy ? tr("Transfer stopped before completion.") : QString{};
+            c->statusMessage = tr("Transfer stopped before completion.");
+            if (c->busy)
+                c->session->listDirectory(c->currentPath);
+            if (_activeTransport == transport) {
+                _showTransferBar = false;
+                _progressDelayTimer.stop();
+                emit stateChanged();
+                emit transferChanged();
+            }
+        }, Qt::QueuedConnection);
     });
 
     return ctx;
@@ -569,7 +608,7 @@ SftpSession* SftpPanelController::prepareFileTransferSession(SshTransport* trans
 SftpSession* SftpPanelController::fileTransferSession(SshTransport* transport) const
 {
     Context* ctx = _contexts.value(transport, nullptr);
-    if (!ctx || !ctx->session || !ctx->connected || !ctx->uploads.isEmpty())
+    if (!ctx || !ctx->session || !ctx->connected || !ctx->transfers.isEmpty())
         return nullptr;
     return ctx->session->isConnected() && ctx->session->isCommandQueueIdle() ? ctx->session : nullptr;
 }
@@ -629,7 +668,7 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
     for (const SftpFileInfo& entry : std::as_const(ctx->entries))
         remoteNames.insert(entry.name);
 
-    QVector<UploadItem> items;
+    QVector<TransferItem> items;
     QSet<QString> batchNames;
     int overwriteCount = 0;
     int skippedCount = 0;
@@ -649,7 +688,7 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
         batchNames.insert(name);
         if (remoteNames.contains(name))
             ++overwriteCount;
-        items.append({info.absoluteFilePath(), name, info.isDir()});
+        items.append({info.absoluteFilePath(), joinRemotePath(ctx->currentPath, name), info.isDir()});
     }
 
     if (items.isEmpty()) {
@@ -663,20 +702,12 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
         // 确认期间切换了远端目录时，原目标路径与重名统计都已失效。
         if (current->currentPath != targetDir)
             return;
-        current->busy = true;
-        current->transferActive = true;
         current->transferText = items.size() == 1
-            ? tr("Uploading %1…").arg(items.first().name)
+            ? tr("Uploading %1…").arg(items.first().remotePath.section(QLatin1Char('/'), -1))
             : tr("Uploading %1 items…").arg(items.size());
         if (skippedCount > 0)
             current->statusMessage = tr("Skipped %1 item(s) that cannot be uploaded.").arg(skippedCount);
-        current->uploads = items;
-        current->uploadIndex = 0;
-        startNextUpload(current);
-        if (!_progressDelayTimer.isActive())
-            _progressDelayTimer.start();
-        emit stateChanged();
-        emit transferChanged();
+        startBatch(current, items);
     };
 
     if (overwriteCount > 0) {
@@ -688,14 +719,47 @@ void SftpPanelController::uploadLocalPaths(const QStringList& localPaths)
     startUpload(ctx);
 }
 
-void SftpPanelController::startNextUpload(Context* ctx)
+void SftpPanelController::startBatch(Context* ctx, const QVector<TransferItem>& items)
 {
-    const auto& item = ctx->uploads.at(ctx->uploadIndex);
-    const auto remote = joinRemotePath(ctx->currentPath, item.name);
-    if (item.directory)
-        ctx->session->uploadDirectory(item.localPath, remote);
-    else
-        ctx->session->uploadFile(item.localPath, remote);
+    ctx->busy = ctx->transferActive = true;
+    ctx->transfers = items;
+    ctx->transferIndex = 0;
+    if (!_progressDelayTimer.isActive())
+        _progressDelayTimer.start();
+    startNextTransfer(ctx);
+    emit stateChanged();
+    emit transferChanged();
+}
+
+void SftpPanelController::startNextTransfer(Context* ctx)
+{
+    ctx->transferProgress = 0.0;
+    const auto& item = ctx->transfers.at(ctx->transferIndex);
+    if (item.download) {
+        // 排队期间本地目标可能变化，不覆盖未经确认的新文件。
+        const QFileInfo target(item.localPath);
+        if (target.isSymLink() || (!item.overwrite && target.exists())) {
+            ctx->statusMessage = tr("Download stopped: local target changed: %1").arg(item.localPath);
+            ctx->transfers.clear();
+            ctx->busy = ctx->transferActive = false;
+            if (ctx == activeContext()) {
+                _progressDelayTimer.stop();
+                _showTransferBar = false;
+                emit stateChanged();
+                emit transferChanged();
+            }
+            return;
+        }
+        ctx->transferText = tr("Downloading %1…").arg(target.fileName());
+        if (item.directory)
+            ctx->session->downloadDirectory(item.remotePath, item.localPath);
+        else
+            ctx->session->downloadFile(item.remotePath, item.localPath);
+    } else if (item.directory) {
+        ctx->session->uploadDirectory(item.localPath, item.remotePath);
+    } else {
+        ctx->session->uploadFile(item.localPath, item.remotePath);
+    }
 }
 
 void SftpPanelController::uploadLocalUrls(const QList<QUrl>& urls)
@@ -708,51 +772,75 @@ void SftpPanelController::uploadLocalUrls(const QList<QUrl>& urls)
     uploadLocalPaths(paths);
 }
 
-void SftpPanelController::downloadRemoteEntryToUrl(const QString& remotePath,
-                                                   bool isDirectory,
-                                                   const QUrl& localDirUrl)
+void SftpPanelController::downloadEntries(const QStringList& paths, const QUrl& localDirUrl)
 {
-    if (!localDirUrl.isLocalFile())
+    Context* ctx = activeContext();
+    if (!ctx || !ctx->canOperate() || ctx->busy || paths.isEmpty() || !localDirUrl.isLocalFile())
         return;
-    downloadRemoteEntry(remotePath, isDirectory, localDirUrl.toLocalFile());
+    QSet<QString> selected(paths.cbegin(), paths.cend());
+    QVector<SftpFileInfo> entries;
+    for (const auto& entry : std::as_const(ctx->entries)) {
+        if (selected.remove(entry.path) && !entry.symbolicLink)
+            entries.append(entry);
+    }
+    if (!selected.isEmpty()) {
+        // 选择对话框期间目录可能已刷新，选中项不再存在时提示而非静默放弃。
+        ctx->statusMessage = tr("Download cancelled: %1 selected item(s) no longer exist.").arg(selected.size());
+        emit stateChanged();
+        return;
+    }
+    queueDownloads(ctx, entries, localDirUrl.toLocalFile());
 }
 
-void SftpPanelController::downloadRemoteEntry(const QString& remotePath,
-                                              bool isDirectory,
+void SftpPanelController::downloadRemoteEntry(const QString& remotePath, bool isDirectory,
                                               const QString& localDirPath)
 {
     Context* ctx = activeContext();
-    if (!ctx || !ctx->canOperate() || remotePath.isEmpty() || localDirPath.isEmpty())
+    if (!ctx || !ctx->canOperate() || remotePath.isEmpty())
         return;
-    const QString name = remotePath.section(QLatin1Char('/'), -1);
-    if (!isSafeSftpEntryName(name))
-        return;
-    const auto safeLocal = sftpDownloadChildPath(localDirPath, name);
-    if (!safeLocal)
-        return;
+    SftpFileInfo entry;
+    entry.name = remotePath.section(QLatin1Char('/'), -1);
+    entry.path = remotePath;
+    entry.directory = isDirectory;
+    queueDownloads(ctx, {entry}, localDirPath);
+}
 
-    const QString localTarget = *safeLocal;
-    const auto startDownload = [this, remotePath, localTarget, isDirectory, name](Context* ctx) {
-        ctx->busy = true;
-        ctx->transferActive = true;
-        ctx->transferText = tr("Downloading %1…").arg(name);
-        if (isDirectory)
-            ctx->session->downloadDirectory(remotePath, localTarget);
-        else
-            ctx->session->downloadFile(remotePath, localTarget);
-        if (!_progressDelayTimer.isActive())
-            _progressDelayTimer.start();
+void SftpPanelController::queueDownloads(Context* ctx, const QVector<SftpFileInfo>& entries,
+                                         const QString& directory)
+{
+    if (directory.isEmpty())
+        return;
+    if (entries.isEmpty()) {
+        ctx->statusMessage = QCoreApplication::translate("SftpPanel", "Symbolic links cannot be downloaded directly. Select other items, or follow the link on the remote host.");
         emit stateChanged();
-        emit transferChanged();
-    };
-
-    if (QFileInfo::exists(localTarget)) {
-        confirmAction(tr("Overwrite local file"),
-                      tr("Local target already exists:\n%1\nOverwrite it?").arg(localTarget),
-                      tr("Overwrite"), startDownload);
         return;
     }
-    startDownload(ctx);
+    QVector<TransferItem> items;
+    int overwrites = 0;
+    for (const auto& entry : entries) {
+        const auto local = sftpDownloadChildPath(directory, entry.name);
+        if (!local || QFileInfo(*local).isSymLink()) {
+            ctx->statusMessage = QCoreApplication::translate("SftpPanel", "Error: unsafe remote file name.");
+            emit stateChanged();
+            return;
+        }
+        const bool exists = QFileInfo::exists(*local);
+        overwrites += exists;
+        items.append({*local, entry.path, entry.directory, true, exists});
+    }
+    const auto start = [this, items, path = ctx->currentPath](Context* current) {
+        if (current->currentPath != path)
+            return;
+        startBatch(current, items);
+    };
+    if (overwrites) {
+        const auto message = items.size() == 1
+            ? tr("Local target already exists:\n%1\nOverwrite it?").arg(items.first().localPath)
+            : QCoreApplication::translate("SftpPanel", "%1 local item(s) already exist. Overwrite them?").arg(overwrites);
+        confirmAction(tr("Overwrite local file"), message, tr("Overwrite"), start);
+    } else {
+        start(ctx);
+    }
 }
 
 void SftpPanelController::createDirectory(const QString& folderName)

@@ -2307,6 +2307,18 @@ Fingerprint: %4</translation>
 <context>
     <name>NovaTerm::Ui::SftpPanelController</name>
     <message>
+        <source>Download stopped: local target changed: %1</source>
+        <translation>Download stopped: local target changed: %1</translation>
+    </message>
+    <message>
+        <source>Transfer stopped before completion.</source>
+        <translation>Transfer stopped before completion.</translation>
+    </message>
+    <message>
+        <source>Download cancelled: %1 selected item(s) no longer exist.</source>
+        <translation>Download cancelled: %1 selected item(s) no longer exist.</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/controllers/SftpPanelController.cpp" line="+244"/>
         <source>Select an SSH session to browse files.</source>
         <translation>Select an SSH session to browse files.</translation>

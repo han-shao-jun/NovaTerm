@@ -29,9 +29,13 @@ Rectangle {
     property string selectedPath: ""
     property string selectedName: ""
     property bool selectedIsDir: false
+    property bool selectedCanEnter: false
     property int selectedPerms: 420 // 0644
     property int currentRow: -1
-    readonly property bool contextMenuOpen: sftpContextMenu.opened
+    property int anchorRow: -1
+    property var selectedPaths: new Set()
+    readonly property int selectionCount: selectedPaths.size
+    readonly property bool contextMenuOpen: sftpContextMenu.opened || uploadMenu.opened
 
     // 轻量内联弹层状态（新建目录 / 重命名 / 修改权限）
     property string inlinePromptMode: "" // "" | "mkdir" | "rename" | "chmod"
@@ -39,6 +43,10 @@ Rectangle {
     property string editPath: ""
 
     function dismissContextMenu(): bool {
+        if (uploadMenu.opened) {
+            uploadMenu.close();
+            return true;
+        }
         if (sftpContextMenu.opened) {
             sftpContextMenu.close();
             return true;
@@ -46,25 +54,52 @@ Rectangle {
         return false;
     }
 
-    function selectEntryAt(row: int) {
-        if (!sftpRoot.controller || fileListView.count === 0)
+    function clearSelection() {
+        selectedPaths = new Set();
+        selectedPath = "";
+        currentRow = anchorRow = -1;
+    }
+
+    function selectEntryAt(row, modifiers = 0) {
+        if (!controller || !fileListView.count)
             return;
-        const clamped = Math.max(0, Math.min(fileListView.count - 1, row));
-        const entry = sftpRoot.controller.fileModel.entryAt(clamped);
-        if (!entry || !entry.remotePath)
-            return;
-        sftpRoot.currentRow = clamped;
-        sftpRoot.selectedPath = entry.remotePath;
-        sftpRoot.selectedName = entry.name;
-        sftpRoot.selectedIsDir = entry.isDirectory;
-        sftpRoot.selectedPerms = entry.permissions;
-        fileListView.positionViewAtIndex(clamped, ListView.Contain);
+        const index = Math.max(0, Math.min(fileListView.count - 1, row));
+        const entry = controller.fileModel.entryAt(index);
+        const toggle = modifiers & Qt.ControlModifier;
+        const paths = toggle ? new Set(selectedPaths) : new Set();
+        if ((modifiers & Qt.ShiftModifier) && anchorRow >= 0) {
+            for (let i = Math.min(index, anchorRow); i <= Math.max(index, anchorRow); ++i)
+                paths.add(controller.fileModel.entryAt(i).remotePath);
+        } else {
+            anchorRow = index;
+            if (!toggle || !paths.delete(entry.remotePath))
+                paths.add(entry.remotePath);
+        }
+        selectedPaths = paths;
+        currentRow = index;
+        // 只有单选时才提供删除、重命名、改权限等操作的目标。
+        if (paths.size === 1) {
+            selectedPath = paths.values().next().value;
+            const single = selectedPath === entry.remotePath ? entry
+                : controller.fileModel.entryAt(controller.fileModel.rowForPath(selectedPath));
+            selectedName = single.name;
+            selectedIsDir = single.isDirectory;
+            selectedCanEnter = single.canEnter;
+            selectedPerms = single.permissions;
+        } else {
+            selectedPath = "";
+        }
+        fileListView.positionViewAtIndex(index, ListView.Contain);
     }
 
     function activateSelectedEntry() {
+        if (selectionCount > 1) {
+            downloadFolderDialog.open();
+            return;
+        }
         if (!sftpRoot.controller || sftpRoot.selectedPath.length === 0)
             return;
-        if (sftpRoot.controller.fileModel.entryAt(sftpRoot.currentRow).canEnter)
+        if (selectedCanEnter)
             sftpRoot.controller.navigateTo(sftpRoot.selectedPath);
         else
             downloadFolderDialog.open();
@@ -143,11 +178,13 @@ Rectangle {
             sftpRoot.inlinePromptMode = "";
             sftpRoot.inlinePromptError = "";
             sftpRoot.editPath = "";
-            sftpRoot.selectedPath = "";
-            sftpRoot.currentRow = -1;
-            downloadFolderDialog.path = "";
+            sftpRoot.clearSelection();
+            downloadFolderDialog.paths = [];
             downloadFolderDialog.close();
+            uploadMenu.close();
             uploadDialog.close();
+            uploadFolderDialog.close();
+            uploadDrop.targetValid = false;
         }
     }
 
@@ -311,7 +348,12 @@ Rectangle {
                     type: HusButton.Type_Text
                     enabled: parent.ready
                     Accessible.name: qsTr("Upload")
-                    onClicked: uploadDialog.open()
+                    onClicked: {
+                        const pos = mapToItem(sftpRoot, width, height);
+                        uploadMenu.x = Math.max(0, pos.x - uploadMenu.defaultMenuWidth);
+                        uploadMenu.y = pos.y;
+                        uploadMenu.open();
+                    }
                     HusToolTip { visible: sftpUploadBtn.hovered; text: qsTr("Upload"); position: HusToolTip.Position_Bottom }
                 }
                 HusIconButton {
@@ -322,7 +364,7 @@ Rectangle {
                     iconSource: HusIcon.DownloadOutlined
                     iconSize: 13
                     type: HusButton.Type_Text
-                    enabled: parent.ready && sftpRoot.selectedPath.length > 0
+                    enabled: parent.ready && sftpRoot.selectionCount > 0
                     Accessible.name: qsTr("Download")
                     onClicked: downloadFolderDialog.open()
                     HusToolTip { visible: sftpDownloadBtn.hovered; text: qsTr("Download"); position: HusToolTip.Position_Bottom }
@@ -433,16 +475,32 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
 
+                DropArea {
+                    id: uploadDrop
+                    objectName: "sftpUploadDropArea"
+                    anchors.fill: parent
+                    enabled: sftpUploadBtn.enabled && !sftpRoot.collapsed
+                    property bool targetValid: false
+                    onEntered: function(drag) {
+                        targetValid = drag.hasUrls && drag.urls.some(url => url.toString().startsWith("file:"))
+                            && (drag.supportedActions & Qt.CopyAction) !== 0;
+                        drag.accepted = targetValid;
+                    }
+                    onDropped: function(drop) {
+                        if (!targetValid)
+                            return;
+                        drop.accept(Qt.CopyAction);
+                        sftpRoot.controller.uploadLocalUrls(drop.urls);
+                    }
+                }
+
                 // 空白区域右键支持在空目录中新建文件夹
                 MouseArea {
                     anchors.fill: parent
                     acceptedButtons: Qt.RightButton
                     enabled: sftpRoot.controller !== null && sftpRoot.controller.connected
                     onClicked: function(mouse) {
-                        sftpRoot.selectedPath = "";
-            sftpRoot.currentRow = -1;
-                        sftpRoot.selectedName = "";
-                        sftpRoot.selectedIsDir = false;
+                        sftpRoot.clearSelection();
                         const pt = mapToItem(sftpRoot, mouse.x, mouse.y);
                         sftpContextMenu.x = Math.max(0, Math.min(pt.x, Math.max(0, sftpRoot.width - sftpContextMenu.defaultMenuWidth - 6)));
                         sftpContextMenu.y = Math.max(0, Math.min(pt.y, Math.max(0, sftpRoot.height - 240)));
@@ -474,11 +532,17 @@ Rectangle {
                         }
                         if (!sftpRoot.controller || !sftpRoot.controller.connected)
                             return;
-                        if (event.key === Qt.Key_Up && mods === Qt.NoModifier) {
-                            sftpRoot.selectEntryAt(sftpRoot.currentRow >= 0 ? sftpRoot.currentRow - 1 : fileListView.count - 1);
+                        if (event.key === Qt.Key_A && mods === Qt.ControlModifier) {
+                            if (!event.isAutoRepeat && fileListView.count) {
+                                sftpRoot.anchorRow = 0;
+                                sftpRoot.selectEntryAt(fileListView.count - 1, Qt.ShiftModifier);
+                            }
                             event.accepted = true;
-                        } else if (event.key === Qt.Key_Down && mods === Qt.NoModifier) {
-                            sftpRoot.selectEntryAt(sftpRoot.currentRow >= 0 ? sftpRoot.currentRow + 1 : 0);
+                        } else if (event.key === Qt.Key_Up && (mods === Qt.NoModifier || mods === Qt.ShiftModifier)) {
+                            sftpRoot.selectEntryAt(sftpRoot.currentRow >= 0 ? sftpRoot.currentRow - 1 : fileListView.count - 1, mods);
+                            event.accepted = true;
+                        } else if (event.key === Qt.Key_Down && (mods === Qt.NoModifier || mods === Qt.ShiftModifier)) {
+                            sftpRoot.selectEntryAt(sftpRoot.currentRow >= 0 ? sftpRoot.currentRow + 1 : 0, mods);
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Home && mods === Qt.NoModifier) {
                             sftpRoot.selectEntryAt(0);
@@ -493,7 +557,7 @@ Rectangle {
                             }
                         } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                                    && mods === Qt.NoModifier) {
-                            if (sftpRoot.selectedPath.length > 0) {
+                            if (sftpRoot.selectionCount > 0) {
                                 sftpRoot.activateSelectedEntry();
                                 event.accepted = true;
                             }
@@ -511,16 +575,12 @@ Rectangle {
                     Connections {
                         target: sftpRoot.controller ? sftpRoot.controller.fileModel : null
                         function onModelReset() {
-                            if (!sftpRoot.controller || sftpRoot.selectedPath.length === 0) {
-                                sftpRoot.currentRow = -1;
-                                return;
-                            }
-                            const nextRow = sftpRoot.controller.fileModel.rowForPath(sftpRoot.selectedPath);
-                            sftpRoot.currentRow = nextRow;
-                            if (nextRow < 0)
-                                sftpRoot.selectedPath = "";
+                            const row = sftpRoot.controller && sftpRoot.selectedPath
+                                ? sftpRoot.controller.fileModel.rowForPath(sftpRoot.selectedPath) : -1;
+                            if (row < 0)
+                                sftpRoot.clearSelection();
                             else
-                                sftpRoot.selectEntryAt(nextRow);
+                                sftpRoot.selectEntryAt(row);
                         }
                     }
 
@@ -536,7 +596,7 @@ Rectangle {
                         width: fileListView.width
                         height: 26
                         radius: Tokens.radiusSmall
-                        readonly property bool selected: sftpRoot.selectedPath === remotePath
+                        readonly property bool selected: sftpRoot.selectedPaths.has(remotePath)
                         color: selected
                             ? HusTheme.Primary.colorPrimaryBg
                             : (rowHover.containsMouse ? HusTheme.Primary.colorFillTertiary : "transparent")
@@ -580,11 +640,8 @@ Rectangle {
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onClicked: function(mouse) {
-                                sftpRoot.currentRow = fileRow.index;
-                                sftpRoot.selectedPath = fileRow.remotePath;
-                                sftpRoot.selectedName = fileRow.name;
-                                sftpRoot.selectedIsDir = fileRow.isDirectory;
-                                sftpRoot.selectedPerms = fileRow.permissions;
+                                if (mouse.button !== Qt.RightButton || !fileRow.selected)
+                                    sftpRoot.selectEntryAt(fileRow.index, mouse.button === Qt.RightButton ? 0 : mouse.modifiers);
                                 fileListView.forceActiveFocus();
                                 if (mouse.button === Qt.RightButton) {
                                     const pt = fileRow.mapToItem(sftpRoot, mouse.x, mouse.y);
@@ -593,17 +650,11 @@ Rectangle {
                                     sftpContextMenu.open();
                                 }
                             }
-                            onDoubleClicked: {
-                                if (!sftpRoot.controller)
+                            onDoubleClicked: function(mouse) {
+                                if (mouse.button !== Qt.LeftButton)
                                     return;
-                                if (fileRow.canEnter)
-                                    sftpRoot.controller.navigateTo(fileRow.remotePath);
-                                else {
-                                    sftpRoot.selectedPath = fileRow.remotePath;
-                                    sftpRoot.selectedName = fileRow.name;
-                                    sftpRoot.selectedIsDir = false;
-                                    downloadFolderDialog.open();
-                                }
+                                sftpRoot.selectEntryAt(fileRow.index);
+                                sftpRoot.activateSelectedEntry();
                             }
                         }
                     }
@@ -739,7 +790,7 @@ Rectangle {
         initModel: {
             const hasSelection = sftpRoot.selectedPath.length > 0;
             return [
-                { label: qsTr("Download (Enter)"), key: "download", enabled: hasSelection },
+                { label: qsTr("Download (Enter)"), key: "download", enabled: sftpRoot.selectionCount > 0 },
                 { label: qsTr("Copy path"), key: "copyPath", enabled: hasSelection },
                 { type: "divider" },
                 { label: qsTr("New folder (Ctrl+Shift+N)"), key: "mkdir", enabled: true },
@@ -752,7 +803,7 @@ Rectangle {
         onClickMenu: function(deep, menuKey, keyPath, menuData) {
             if (!sftpRoot.controller)
                 return;
-            if (menuKey === "download" && sftpRoot.selectedPath.length > 0)
+            if (menuKey === "download" && sftpRoot.selectionCount > 0)
                 downloadFolderDialog.open();
             else if (menuKey === "copyPath" && sftpRoot.selectedPath.length > 0)
                 sftpRoot.controller.copyPathToClipboard(sftpRoot.selectedPath);
@@ -770,6 +821,29 @@ Rectangle {
         }
     }
 
+    HusContextMenu {
+        id: uploadMenu
+        objectName: "sftpUploadMenu"
+        focus: true
+        defaultMenuWidth: 172
+        initModel: [
+            { label: qsTranslate("SftpPanel", "Upload files"), key: "files", iconSource: HusIcon.UploadOutlined },
+            { label: qsTranslate("SftpPanel", "Upload folder"), key: "folder", iconSource: HusIcon.FolderOpenOutlined }
+        ]
+        onClickMenu: function(deep, key) {
+            if (key === "folder")
+                uploadFolderDialog.open();
+            else if (key === "files")
+                uploadDialog.open();
+        }
+    }
+
+    FolderDialog {
+        id: uploadFolderDialog
+        title: qsTranslate("SftpPanel", "Upload folder")
+        onAccepted: sftpRoot.controller.uploadLocalUrls([selectedFolder])
+    }
+
     FileDialog {
         id: uploadDialog
         title: qsTr("Select files to upload")
@@ -782,20 +856,12 @@ Rectangle {
 
     FolderDialog {
         id: downloadFolderDialog
-        property string path: ""
-        property bool directory: false
-        onVisibleChanged: {
-            if (visible) {
-                path = sftpRoot.selectedPath;
-                directory = sftpRoot.selectedIsDir;
-            }
-        }
+        property var paths: []
+        onVisibleChanged: if (visible) paths = Array.from(sftpRoot.selectedPaths)
         title: qsTr("Select local download directory")
         onAccepted: {
-            if (sftpRoot.controller && path.length > 0) {
-                sftpRoot.controller.downloadRemoteEntryToUrl(
-                    path, directory, selectedFolder);
-            }
+            if (paths.length)
+                sftpRoot.controller.downloadEntries(paths, selectedFolder);
         }
     }
 }

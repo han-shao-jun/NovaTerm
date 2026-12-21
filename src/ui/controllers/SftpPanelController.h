@@ -128,9 +128,8 @@ public:
     Q_INVOKABLE void downloadRemoteEntry(const QString& remotePath,
                                          bool isDirectory,
                                          const QString& localDirPath);
-    Q_INVOKABLE void downloadRemoteEntryToUrl(const QString& remotePath,
-                                              bool isDirectory,
-                                              const QUrl& localDirUrl);
+    /** @brief 只下载当前目录中选定的条目，整批确认覆盖后逐项调度。 */
+    Q_INVOKABLE void downloadEntries(const QStringList& paths, const QUrl& localDirUrl);
     Q_INVOKABLE void createDirectory(const QString& folderName);
     Q_INVOKABLE void createFile(const QString& fileName);
     Q_INVOKABLE void renameEntry(const QString& remotePath, const QString& newName);
@@ -159,10 +158,12 @@ signals:
     void syncSftpFromTerminalRequested();
 
 private:
-    struct UploadItem {
+    struct TransferItem {
         QString localPath;
-        QString name;
+        QString remotePath;
         bool directory;
+        bool download{false};
+        bool overwrite{false};
     };
 
     struct Context
@@ -179,14 +180,16 @@ private:
         bool transferActive{false};
         double transferProgress{0.0};
         QString transferText;
-        QVector<UploadItem> uploads;
-        qsizetype uploadIndex{0};
-        QString uploadError;
+        QVector<TransferItem> transfers;
+        qsizetype transferIndex{0};
+        QString batchError;
 
-        bool canOperate() const { return connected && session && uploads.isEmpty(); }
+        bool canOperate() const { return connected && session && transfers.isEmpty(); }
     };
 
-    void startNextUpload(Context* ctx);
+    void queueDownloads(Context* ctx, const QVector<SftpFileInfo>& entries, const QString& directory);
+    void startBatch(Context* ctx, const QVector<TransferItem>& items);
+    void startNextTransfer(Context* ctx);
     void invalidateActions();
     void confirmAction(const QString& title, const QString& message, const QString& accept,
                        std::function<void(Context*)> action);
