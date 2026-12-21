@@ -86,13 +86,19 @@ MainWindow 在模态对话框销毁后逐个记录历史并创建终端；编辑
 负责窗口、标签、设置、输入事件、选择和用户反馈。UI 不解析 ANSI，不持有 libvterm，不实现 Transport 缓冲策略。每个终端标签的 `TerminalView` 拥有并驱动一个 `TerminalSession`（1 View : 1 Session），Session 内聚合 Core、Transport 与 InputPump；竞争窗口中的未入队输入由 `SessionInputPump` 暂存，不由 `TerminalView` 保存。
 
 并行的 `NovaTermQml` 目标由 `WorkspaceController` 管理标签，每个拥有会话的
-`TerminalPaneController` 独占一个 `TerminalSession`。工作区共用一个 `TerminalItem`，
-切换时先解除原窗格的输入、核心和尺寸绑定，再绑定活动窗格。QML 通过
+`TerminalPaneController` 独占一个 `TerminalSession`。显式命名的会话忽略终端 OSC 标题；未命名会话的 OSC 标题只更新标签文字，
+面板上下文和录制目标使用创建时分配的会话名。编辑运行中的标签按 `paneId` 定位，
+参数校验后在原行替换窗格与会话，不继承旧窗格的历史绑定。编辑历史记录则只更新保存的配置。
+工作区共用一个 `TerminalItem`，切换时保存原窗格的历史行与格位置，解除输入、核心和尺寸绑定，
+再绑定活动窗格并按连接代际恢复回看锚点。各窗格独立保存字号偏移、搜索栏状态和匹配序号；
+切回时仅对打开且非空的搜索重新查询，不保留后台结果集。串口窗格将只读高亮规则交给渲染节点，
+仅在可见行缓存重建时匹配，不因光标或选区更新重新匹配。QML 通过
 `ControllerTypes.h` 引用应用提供的控制器。连接对话框按协议拆分表单，SSH 历史
 通过 `CredentialStore` 存取密码或私钥口令，模型只持久化 `credentialRef`。
 批量重连按顺序补输 SSH 凭据，恢复时用原连接快照核对目标，不允许把权限偏好转绑到其他目标。
 SFTP 待确认操作绑定原连接和代际，目录同步在交互 Shell 中通过 OSC 2 获取 `$PWD`。
-目录链接允许进入，删除只作用于链接本身。每个连接的批量上传逐项提交，首个失败会停止剩余上传。
+目录链接允许进入，删除只作用于链接本身。每个连接的上传和下载共用一个批次队列，按操作类型和远端路径匹配完成通知，首个失败会停止剩余传输。
+下载按当前目录快照解析选中项，跳过符号链接，整批确认覆盖后逐项检查本地目标。
 两种视图共用 `HistoryLayout` 的显示行增量更新，以及 `TerminalDocument.h` 的逻辑行链接识别与快照复制。
 QML 选区以活动屏首行为原点，按滚动偏移投影到视口，后台重排按逻辑行 ID 和格位置恢复回看锚点。
 
