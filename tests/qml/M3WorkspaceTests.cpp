@@ -934,6 +934,33 @@ void M3WorkspaceTests::legacyCompatibilityRegressions()
         workspace.applyHistoryCompression(false);
         workspace.closeAllPanes();
     }
+
+    // 4. 显式设置的自定义会话标签不被 Shell OSC 标题覆盖；未命名标签仍响应 OSC 标题。
+    {
+        SessionHistoryModel model(dir.filePath(QStringLiteral("custom-title.json")));
+        PromptService prompts;
+        auto historyRuntime = std::make_shared<NovaTerm::HistoryCompressionService>();
+        WorkspaceController workspace(&prompts, nullptr, historyRuntime, &model);
+
+        const QString namedId = workspace.createLocalShellTab(
+            QStringLiteral("自定义标签_测试"), dir.path(), /*saveHistory=*/false);
+        QVERIFY(!namedId.isEmpty());
+        auto* namedPane = workspace.activePane();
+        QVERIFY(namedPane && namedPane->session());
+        QCOMPARE(namedPane->title(), QStringLiteral("自定义标签_测试"));
+        emit namedPane->session()->titleChanged(QStringLiteral("user@host:/tmp"));
+        QCOMPARE(namedPane->title(), QStringLiteral("自定义标签_测试"));
+
+        const QString unnamedId = workspace.createLocalShellTab(
+            QString(), dir.path(), /*saveHistory=*/false);
+        QVERIFY(!unnamedId.isEmpty());
+        auto* unnamedPane = workspace.activePane();
+        QVERIFY(unnamedPane && unnamedPane->session());
+        emit unnamedPane->session()->titleChanged(QStringLiteral("osc-dynamic-title"));
+        QCOMPARE(unnamedPane->title(), QStringLiteral("osc-dynamic-title"));
+
+        workspace.closeAllPanes();
+    }
 }
 
 QTEST_MAIN(M3WorkspaceTests)

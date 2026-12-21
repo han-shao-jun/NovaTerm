@@ -110,7 +110,7 @@ void TerminalPaneController::connectSessionSignals()
                 finishDirectoryRequest(title.mid(_cwdMarker.size()));
             return;
         }
-        if (!title.isEmpty() && _title != title) {
+        if (!_customTitleLocked && !title.isEmpty() && _title != title) {
             _title = title;
             emit titleChanged();
         }
@@ -183,8 +183,10 @@ bool TerminalPaneController::isFileTransferInputBlocked() const
     return ft && ft->isActive();
 }
 
-void TerminalPaneController::setDisplayTitle(const QString& title)
+void TerminalPaneController::setDisplayTitle(const QString& title, bool lockCustomTitle)
 {
+    if (lockCustomTitle)
+        _customTitleLocked = true;
     if (title.isEmpty() || _title == title)
         return;
     _title = title;

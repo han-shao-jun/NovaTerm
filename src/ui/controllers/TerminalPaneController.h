@@ -65,7 +65,8 @@ public:
 
     [[nodiscard]] QString paneId() const { return _paneId; }
     [[nodiscard]] QString title() const { return _title; }
-    void setDisplayTitle(const QString& title);
+    void setDisplayTitle(const QString& title, bool lockCustomTitle = false);
+    void setCustomTitleLocked(bool locked) { _customTitleLocked = locked; }
     void applyAppearance(const TerminalColorScheme& scheme, const QFont& font);
     /** @brief 应用历史压缩策略（terminal.historyCompression.enabled）。 */
     void applyHistoryPolicy(bool enabled);
@@ -118,6 +119,7 @@ private:
 
     QString _paneId{QUuid::createUuid().toString(QUuid::WithoutBraces)};
     QString _title{QStringLiteral("Terminal")};
+    bool _customTitleLocked{false};
     QString _lastError;
     QString _cwdMarker;
     QPointer<ITransport> _cwdTransport;

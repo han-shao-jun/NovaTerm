@@ -357,7 +357,7 @@ QString WorkspaceController::createLocalShellTab(const QString& label,
     const QString assignedTitle = pane->title();
     bindHistory(pane, historyId);
     pane->startLocalShell(cfg);
-    pane->setDisplayTitle(assignedTitle);
+    pane->setDisplayTitle(assignedTitle, /*lockCustomTitle=*/!trimmedLabel.isEmpty());
     emitActivePanelContexts();
     return pane->paneId();
 }
@@ -419,6 +419,8 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
         ? (cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host))
         : cfg.label;
     TerminalPaneController* pane = allocatePane(baseTitle);
+    if (!cfg.label.isEmpty())
+        pane->setCustomTitleLocked(true);
     bindHistory(pane, historyId);
     auto* ssh = new SshTransport(cfg);
     pane->attachTransport(ssh, /*lfImpliesCr=*/false, &runtime);
@@ -458,6 +460,8 @@ QString WorkspaceController::createTelnetTab(const QString& host,
 
     const QString baseTitle = cfg.label.isEmpty() ? cfg.host : cfg.label;
     TerminalPaneController* pane = allocatePane(baseTitle);
+    if (!cfg.label.isEmpty())
+        pane->setCustomTitleLocked(true);
     bindHistory(pane, historyId);
     auto* telnet = new TelnetTransport(cfg);
     pane->attachTransport(telnet, /*lfImpliesCr=*/false, &runtime);
@@ -506,6 +510,8 @@ QString WorkspaceController::createSerialTab(const QString& portName,
 
     const QString baseTitle = cfg.label.isEmpty() ? cfg.portName : cfg.label;
     TerminalPaneController* pane = allocatePane(baseTitle);
+    if (!cfg.label.isEmpty())
+        pane->setCustomTitleLocked(true);
     bindHistory(pane, historyId);
     auto* serial = new SerialTransport(cfg);
     pane->attachTransport(serial, cfg.lfImpliesCr, &runtime);
