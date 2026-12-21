@@ -335,6 +335,84 @@ private slots:
         QTRY_VERIFY(!sessionsOverlay->isVisible());
         QCOMPARE(workspace.activePaneId(), paneId);
         QVERIFY(terminal->hasActiveFocus());
+
+        // 查找栏仍可见，但焦点已转入会话侧栏。点击当前标签仍应聚焦终端。
+        auto* inlineSearch = window->findChild<QQuickItem*>(QStringLiteral("terminalSearchInput"));
+        QVERIFY(inlineSearch);
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(inlineSearch->hasActiveFocus());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(sessionsBtn));
+        QTRY_VERIFY(search->hasActiveFocus());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(tab));
+        QTRY_VERIFY(!sessionsOverlay->isVisible());
+        QVERIFY(inlineSearch->isVisible());
+        QVERIFY(terminal->hasActiveFocus());
+
+#ifdef Q_OS_LINUX
+        // 验证补齐 WindowMaximizeButtonHint 后，标题栏空白区双击可在普通/最大化之间切换。
+        QVERIFY(window->flags().testFlag(Qt::WindowMaximizeButtonHint));
+        const QPoint blankTitlePt(window->width() / 2, 18);
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, blankTitlePt);
+        QTRY_COMPARE(window->visibility(), QWindow::Maximized);
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(window->width() / 2, 18));
+        QTRY_COMPARE(window->visibility(), QWindow::Windowed);
+#endif
+    }
+
+    void menuCloseRespectsFocus()
+    {
+        PromptService prompts;
+        WorkspaceController workspace(&prompts);
+        QVERIFY(!workspace.createLocalShellTab({}, {}, false).isEmpty());
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* add = window->findChild<QQuickItem*>(QStringLiteral("titleBarNewSessionButton"));
+        auto* menu = window->findChild<QObject*>(QStringLiteral("newSessionDropdownMenu"));
+        auto* path = window->findChild<QQuickItem*>(QStringLiteral("sftpPathInput"));
+        auto* terminal = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        QVERIFY(add && menu && path && terminal);
+        // 仅模拟 SFTP 已连接时的输入框可用状态，无需访问远端。
+        path->setEnabled(true);
+        QTRY_VERIFY(path->isVisible() && path->isEnabled());
+        QSignalSpy closed(menu, SIGNAL(closed()));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(add));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(path));
+        QTRY_COMPARE(closed.count(), 1);
+        QCoreApplication::processEvents(); // 等待关闭回调中的 Qt.callLater
+        QVERIFY(path->hasActiveFocus());
+
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(add));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(closed.count(), 2);
+        QTRY_VERIFY(terminal->hasActiveFocus());
+
+        // 右键菜单按 Esc 回到终端；选择查找时则必须保留新打开的输入框焦点。
+        auto* context = window->findChild<QObject*>(QStringLiteral("terminalContextMenu"));
+        auto* search = window->findChild<QQuickItem*>(QStringLiteral("terminalSearchInput"));
+        QVERIFY(context && search);
+        QSignalSpy dismissed(context, SIGNAL(closed()));
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, itemCenterInWindow(terminal));
+        QTRY_VERIFY(context->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(dismissed.count(), 1);
+        QTRY_VERIFY(terminal->hasActiveFocus());
+
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, itemCenterInWindow(terminal));
+        QTRY_VERIFY(context->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(context, "clickMenu", Q_ARG(int, 0),
+            Q_ARG(QString, QStringLiteral("find")), Q_ARG(QVariant, QVariantList{}),
+            Q_ARG(QVariant, QVariantMap{})));
+        QVERIFY(QMetaObject::invokeMethod(context, "close"));
+        QTRY_COMPARE(dismissed.count(), 2);
+        QCoreApplication::processEvents();
+        QVERIFY(search->hasActiveFocus());
     }
 
     void uiAuditRegressions()
@@ -772,6 +850,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!connDlg->property("open").toBool());
         QCOMPARE(workspace.rowCount(), beforeCancel);
+        QTRY_VERIFY(terminal->hasActiveFocus());
 
         // 焦点在 Cancel 按钮时 Enter 取消
         QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 0)));

@@ -397,6 +397,10 @@ HusWindow {
     }
 
     Component.onCompleted: {
+        // Linux QWindowKit (QtWindowContext) 双击标题栏最大化会检查 WindowMaximizeButtonHint；
+        // QML Window 默认标志不含该位，此处补齐并保留无边框标志。
+        if (Qt.platform.os === "linux")
+            flags |= Qt.WindowMinMaxButtonsHint;
         const isDark = appController ? appController.uiDark : initialDark;
         applyNovaTermTheme(isDark);
         if (appController) {
@@ -1320,7 +1324,7 @@ HusWindow {
             } else if (root.sessionsPanelOpen) {
                 if (!sessionSidebar.dismissContextMenu()) {
                     root.sessionsPanelOpen = false;
-                    root.restoreTerminalFocus();
+                    root.scheduleRestoreTerminalFocus();
                 }
             }
         }
@@ -1344,6 +1348,7 @@ HusWindow {
             else if (menuKey === "serial") root.openConnectionNew(2);
             else if (menuKey === "telnet") root.openConnectionNew(3);
         }
+        onClosed: Qt.callLater(root.restoreFocusAfterMenu)
     }
 
     // ── 标签右键菜单 ───────────────────────────────────────────
@@ -1376,6 +1381,7 @@ HusWindow {
             else if (menuKey === "closeOthers")
                 root.workspaceController.closeOtherPanes(root.contextMenuTabPaneId);
         }
+        onClosed: Qt.callLater(root.restoreFocusAfterMenu)
     }
 
     // ── 终端视口右键菜单（含链接打开/复制、复制、粘贴、查找、全选、清屏、缩放）──
@@ -1429,6 +1435,7 @@ HusWindow {
             else if (menuKey === "zoomReset")
                 terminalPane.terminalItem.zoomReset();
         }
+        onClosed: Qt.callLater(root.restoreFocusAfterMenu)
     }
 
     // ── 所有业务模态窗口（置于标题栏下方，避免小窗时顶部被 36px captionBar 遮挡）──
@@ -1443,8 +1450,20 @@ HusWindow {
         || hostKeyOverlay.visible
 
     function restoreTerminalFocus() {
-        if (!anyModalOpen && !sessionsPanelOpen && terminalPane.visible)
+        if (!root.anyModalOpen && !root.sessionsPanelOpen && terminalPane.visible)
             terminalPane.terminalItem.forceActiveFocus();
+    }
+
+    function restoreFocusAfterMenu() {
+        // 菜单退场期间用户可能已点击其他控件，或通过菜单打开了终端查找框。
+        const item = root.activeFocusItem;
+        if (!item || item === root.contentItem || item === titleBarTabs.newSessionButton
+            || !item.visible || !item.enabled)
+            root.restoreTerminalFocus();
+    }
+
+    function scheduleRestoreTerminalFocus() {
+        Qt.callLater(root.restoreTerminalFocus);
     }
 
     // 标题栏右侧“历史会话”下拉面板（点击外部区域或按 Esc 收起）
@@ -1452,6 +1471,7 @@ HusWindow {
         id: sessionsPanelOverlay
         objectName: "sessionsPanelOverlay"
         visible: root.sessionsPanelOpen
+        enabled: root.sessionsPanelOpen
         anchors.top: root.captionBar.bottom
         anchors.left: parent.left
         anchors.right: parent.right
@@ -1542,6 +1562,7 @@ HusWindow {
 
     Item {
         id: modalOverlayHost
+        enabled: root.anyModalOpen
         anchors.top: root.captionBar.bottom
         anchors.left: parent.left
         anchors.right: parent.right
@@ -1550,6 +1571,7 @@ HusWindow {
 
         ConnectionDialog {
             id: connectionDialog
+            enabled: open
             escapeShortcutEnabled: false
             historyModel: root.historyModel
             appController: root.appController
@@ -1558,57 +1580,64 @@ HusWindow {
                 if (root.pendingSessionIds.length)
                     Qt.callLater(root.openNextSessions);
                 else
-                    root.restoreTerminalFocus();
+                    root.scheduleRestoreTerminalFocus();
             }
         }
 
         SettingsDialog {
             id: settingsDialog
+            enabled: open
             escapeShortcutEnabled: false
             appController: root.appController
             onOpenMcpRequested: root.openRegularModal(mcpSettingsDialog)
             onOpenAboutRequested: root.openRegularModal(aboutDialog)
             onOpenHistoryRequested: root.openRegularModal(historyRecordingDialog)
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         AboutDialog {
             id: aboutDialog
+            enabled: open
             escapeShortcutEnabled: false
             appController: root.appController
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         McpSettingsDialog {
             id: mcpSettingsDialog
+            enabled: open
             escapeShortcutEnabled: false
             controller: root.mcpController
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         HistoryRecordingDialog {
             id: historyRecordingDialog
+            enabled: open
             escapeShortcutEnabled: false
             controller: root.historyRecordingController
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         SystemInformationDialog {
             id: systemInfoDialog
+            enabled: open
             escapeShortcutEnabled: false
             controller: root.monitorController
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         SerialFileTransferDialog {
             id: serialFileTransferDialog
+            enabled: open
             escapeShortcutEnabled: false
             bridge: root.serialTransferBridge
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         ExitConfirmDialog {
             id: exitConfirmDialog
+            enabled: open
             escapeShortcutEnabled: false
             onMinimizeRequested: root.showMinimized()
             onExitConfirmed: function(dontAskAgain) {
@@ -1617,15 +1646,16 @@ HusWindow {
                 root.forceCloseApproved = true;
                 root.close();
             }
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
 
         HostKeyConfirmation {
             id: hostKeyOverlay
+            enabled: visible
             escapeShortcutEnabled: false
             promptService: root.promptService
             monoFontFamily: root.appController ? root.appController.terminalFontFamily : "monospace"
-            onClosed: root.restoreTerminalFocus()
+            onClosed: root.scheduleRestoreTerminalFocus()
         }
     }
 }

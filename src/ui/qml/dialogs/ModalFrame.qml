@@ -25,6 +25,7 @@ Item {
     property Item _lastFocusInCard: null
 
     anchors.fill: parent
+    enabled: visible
 
     onVisibleChanged: {
         _lastFocusInCard = null;
