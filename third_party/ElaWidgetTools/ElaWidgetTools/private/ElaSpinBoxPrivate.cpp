@@ -30,25 +30,23 @@ void ElaSpinBoxPrivate::onThemeChanged(ElaThemeType::ThemeMode themeMode)
     hostPalette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
     q->setPalette(hostPalette);
 
-    if (QLineEdit* edit = q->lineEdit())
-    {
-        const bool isInline = q->getButtonMode() == ElaSpinBoxType::Inline;
-        const QString padding = isInline
-            ? QStringLiteral("padding-left:10px;padding-bottom:3px;")
-            : QStringLiteral("padding-bottom:3px;");
-        // 先更新内联样式表中的显式字色，再写入调色板，避免 QStyleSheetStyle::unpolish 恢复旧主题调色板。
-        edit->setStyleSheet(QStringLiteral(
-            "QLineEdit{background-color:transparent;%1color:%2;}"
-            "QLineEdit:disabled{color:%3;}")
-            .arg(padding, textColor.name(QColor::HexRgb), disabledColor.name(QColor::HexRgb)));
-        QPalette palette = edit->palette();
-        palette.setColor(QPalette::Base, Qt::transparent);
-        palette.setColor(QPalette::Active, QPalette::Text, textColor);
-        palette.setColor(QPalette::Inactive, QPalette::Text, textColor);
-        palette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
-        edit->setPalette(palette);
-        edit->update();
-    }
+    QLineEdit* edit = q->lineEdit();
+    const bool isInline = q->getButtonMode() == ElaSpinBoxType::Inline;
+    const QString padding = isInline
+        ? QStringLiteral("padding-left:10px;padding-bottom:3px;")
+        : QStringLiteral("padding-bottom:3px;");
+    // 先更新内联样式表中的显式字色，再写入调色板，避免 QStyleSheetStyle::unpolish 恢复旧主题调色板。
+    edit->setStyleSheet(QStringLiteral(
+        "QLineEdit{background-color:transparent;%1color:%2;}"
+        "QLineEdit:disabled{color:%3;}")
+        .arg(padding, textColor.name(QColor::HexRgb), disabledColor.name(QColor::HexRgb)));
+    QPalette palette = edit->palette();
+    palette.setColor(QPalette::Base, Qt::transparent);
+    palette.setColor(QPalette::Active, QPalette::Text, textColor);
+    palette.setColor(QPalette::Inactive, QPalette::Text, textColor);
+    palette.setColor(QPalette::Disabled, QPalette::Text, disabledColor);
+    edit->setPalette(palette);
+    edit->update();
 }
 
 ElaMenu* ElaSpinBoxPrivate::_createStandardContextMenu()
