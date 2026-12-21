@@ -21,6 +21,7 @@ class TerminalRenderer;
 struct TerminalColorScheme;
 struct RuntimeConfig;
 class QTimer;
+class QKeyEvent;
 class ElaIconButton;
 class ElaLineEdit;
 class ElaScrollBar;
@@ -169,6 +170,7 @@ private:
     void showFileTransfer();
     /** @brief 右键菜单与鼠标中键共用的系统剪贴板粘贴入口。 */
     void pasteFromClipboard();
+    bool handleKeyPress(QObject* source, const QKeyEvent& event, bool transferActive);
     bool eventFilter(QObject* obj, QEvent* event) override;
     void showSearch();
     void hideSearch();

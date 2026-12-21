@@ -1110,57 +1110,81 @@ void TerminalView::setupContextMenu(const QPoint& pos)
 }
 
 // ═══════════════════════════════════════════════════════════════════
-//  eventFilter — 终端粘贴、搜索快捷键与尺寸事件
+//  终端快捷键与文件传输输入门禁
 // ═══════════════════════════════════════════════════════════════════
+
+bool TerminalView::handleKeyPress(QObject* source, const QKeyEvent& event, bool transferActive)
+{
+    const int key = event.key();
+    auto mods = event.modifiers();
+    mods.setFlag(Qt::KeypadModifier, false);
+    const bool inSearch = source == _searchLine;
+    if (!_searchBar->isHidden() && (mods == Qt::NoModifier || mods == Qt::ShiftModifier)
+        && (key == Qt::Key_F3 || (inSearch && (key == Qt::Key_Return || key == Qt::Key_Enter)))) {
+        navigateSearch(mods == Qt::ShiftModifier);
+        return true;
+    }
+    if (inSearch) {
+        if (key != Qt::Key_Escape)
+            return false;
+        hideSearch();
+        return true;
+    }
+
+    // 查找、回看和复制只操作本地视图。正常模式下 Ctrl+C 必须交给终端。
+    if (event.matches(QKeySequence::Find)) {
+        showSearch();
+        return true;
+    }
+    if (mods == Qt::ShiftModifier) {
+        switch (key) {
+        case Qt::Key_PageUp:   _renderer->scrollLines(_core->rows()); return true;
+        case Qt::Key_PageDown: _renderer->scrollLines(-_core->rows()); return true;
+        case Qt::Key_Home:     _renderer->scrollToTop(); return true;
+        case Qt::Key_End:      _renderer->scrollToBottom(); return true;
+        }
+    }
+    const bool ctrlShift = mods == (Qt::ControlModifier | Qt::ShiftModifier);
+    if ((ctrlShift && key == Qt::Key_C) || (transferActive && event.matches(QKeySequence::Copy))) {
+        _renderer->copySelection();
+        return true;
+    }
+    if (transferActive) {
+        if (key == Qt::Key_Menu || (key == Qt::Key_F10 && mods == Qt::ShiftModifier))
+            setupContextMenu(_renderer->mapTo(this, _renderer->rect().center()));
+        return true; // 传输期间消费其余按键，禁止粘贴或透传给远端。
+    }
+    if (ctrlShift && key == Qt::Key_V) {
+        pasteFromClipboard();
+        emit activityDetected();
+        return true;
+    }
+    // 部分键盘布局需要 Shift 才能输入加号。
+    if (mods == Qt::ControlModifier || (ctrlShift && key == Qt::Key_Plus)) {
+        switch (key) {
+        case Qt::Key_Plus:
+        case Qt::Key_Equal: _renderer->zoomIn(); return true;
+        case Qt::Key_Minus: _renderer->zoomOut(); return true;
+        case Qt::Key_0:     applyFontFromConfig(); return true;
+        }
+    }
+    return false;
+}
 
 bool TerminalView::eventFilter(QObject* obj, QEvent* event)
 {
-    // 必须在文件传输输入门禁之前处理；这些键仅控制本地视图。
-    if ((obj == _renderer || obj == _searchLine) && event->type() == QEvent::KeyPress) {
-        const auto* key = static_cast<QKeyEvent*>(event);
-        auto modifiers = key->modifiers();
-        modifiers.setFlag(Qt::KeypadModifier, false);
-        const bool navigationModifiers = modifiers == Qt::NoModifier
-            || modifiers == Qt::ShiftModifier;
-        if (navigationModifiers && !_searchBar->isHidden()
-            && (key->key() == Qt::Key_F3
-                || (obj == _searchLine && (key->key() == Qt::Key_Return
-                                          || key->key() == Qt::Key_Enter)))) {
-            navigateSearch(modifiers == Qt::ShiftModifier);
-            return true;
-        }
+    const bool transferActive = obj == _renderer && fileTransferActive();
+    if (obj == _renderer && !transferActive)
+        _transferWheelAccum = 0;
+    if (event->type() == QEvent::KeyPress && (obj == _renderer || obj == _searchLine)
+        && handleKeyPress(obj, *static_cast<QKeyEvent*>(event), transferActive)) {
+        event->accept();
+        return true;
     }
-    if (obj == _renderer && fileTransferActive()) {
+    if (transferActive) {
         if (event->type() == QEvent::ContextMenu) {
             auto* context = static_cast<QContextMenuEvent*>(event);
             setupContextMenu(mapFromGlobal(context->globalPos()));
-            event->accept();
-            return true;
-        }
-        if (event->type() == QEvent::KeyPress) {
-            auto* key = static_cast<QKeyEvent*>(event);
-            auto mods = key->modifiers();
-            mods.setFlag(Qt::KeypadModifier, false);
-            if (key->matches(QKeySequence::Find)) {
-                showSearch();
-            } else if (key->key() == Qt::Key_Menu
-                       || (key->key() == Qt::Key_F10
-                           && mods == Qt::ShiftModifier)) {
-                setupContextMenu(_renderer->mapTo(this, _renderer->rect().center()));
-            } else if (key->matches(QKeySequence::Copy)
-                || (key->key() == Qt::Key_C
-                    && mods == (Qt::ControlModifier | Qt::ShiftModifier))) {
-                _renderer->copySelection();
-            } else if (mods == Qt::ShiftModifier) {
-                if (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown) {
-                    _renderer->scrollLines(key->key() == Qt::Key_PageUp
-                        ? _core->rows() : -_core->rows());
-                } else if (key->key() == Qt::Key_Home) {
-                    _renderer->scrollToTop();
-                } else if (key->key() == Qt::Key_End) {
-                    _renderer->scrollToBottom();
-                }
-            }
             event->accept();
             return true;
         }
@@ -1197,8 +1221,6 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
             event->accept();
             return true;
         }
-    } else if (obj == _renderer) {
-        _transferWheelAccum = 0;
     }
     if (obj == _renderer
         && (event->type() == QEvent::MouseButtonPress
@@ -1216,70 +1238,6 @@ bool TerminalView::eventFilter(QObject* obj, QEvent* event)
             event->accept();
             return true;
         }
-    }
-    if (obj == _searchLine && event->type() == QEvent::KeyPress
-        && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
-        hideSearch();
-        return true;
-    }
-    if (obj == _renderer && event->type() == QEvent::KeyPress) {
-        auto* key = static_cast<QKeyEvent*>(event);
-        auto mods = key->modifiers();
-        mods.setFlag(Qt::KeypadModifier, false);
-        if (key->matches(QKeySequence::Find)) {
-            showSearch();
-            return true;
-        }
-        if (mods == Qt::ShiftModifier) {
-            if (key->key() == Qt::Key_PageUp || key->key() == Qt::Key_PageDown) {
-                _renderer->scrollLines(key->key() == Qt::Key_PageUp
-                    ? _core->rows() : -_core->rows());
-                return true;
-            }
-            if (key->key() == Qt::Key_Home) {
-                _renderer->scrollToTop();
-                return true;
-            }
-            if (key->key() == Qt::Key_End) {
-                _renderer->scrollToBottom();
-                return true;
-            }
-        }
-        if (mods == (Qt::ControlModifier | Qt::ShiftModifier)) {
-            if (key->key() == Qt::Key_C) {
-                _renderer->copySelection();
-                return true;
-            }
-            if (key->key() == Qt::Key_V) {
-                pasteFromClipboard();
-                emit activityDetected();
-                return true;
-            }
-        }
-        // 部分键盘布局需要 Shift 才能输入加号，严格排除 Alt/Meta 组合。
-        if ((mods & Qt::ControlModifier) && !(mods & Qt::AltModifier) && !(mods & Qt::MetaModifier)
-            && (!(mods & Qt::ShiftModifier) || key->key() == Qt::Key_Plus)) {
-            if (key->key() == Qt::Key_Plus || key->key() == Qt::Key_Equal) {
-                _renderer->zoomIn();
-                return true;
-            }
-            if (key->key() == Qt::Key_Minus) {
-                _renderer->zoomOut();
-                return true;
-            }
-            if (key->key() == Qt::Key_0 && !(mods & Qt::ShiftModifier)) {
-                applyFontFromConfig();
-                return true;
-            }
-        }
-    }
-    if (obj == _renderer && event->type() == QEvent::Resize) {
-        // 去抖：重启定时器，只在尺寸稳定（80ms 内无新 resize 事件）后
-        // 把当前终端尺寸同步给 PTY。拖动期间不会反复发送 SIGWINCH。
-        // TerminalRenderer 已保证 _core 的尺寸不会跌到病态极小值，
-        // 这里读取的 _core->columns()/rows() 始终是有效尺寸。
-        // terminalSizeChanged 携带计算出的目标尺寸。该事件可能在 TerminalCore
-        // 应用其异步 resize 之前就已到达。
     }
     return QWidget::eventFilter(obj, event);
 }

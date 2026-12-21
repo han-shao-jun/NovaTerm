@@ -823,22 +823,34 @@ void TerminalSessionSmokeTests::terminalViewNormalModeScrollAndClipboardShortcut
 
     transport->clearWritten();
 
+    const auto press = [renderer](int key, Qt::KeyboardModifiers modifiers) {
+        QKeyEvent event(QEvent::KeyPress, key, modifiers);
+        QCoreApplication::sendEvent(renderer, &event);
+    };
     // Shift+PageUp / Shift+Home / Shift+PageDown / Shift+End 在正常模式下滚动历史且不向远端泄露转义序列。
-    QKeyEvent pageUp(QEvent::KeyPress, Qt::Key_PageUp, Qt::ShiftModifier);
-    QCoreApplication::sendEvent(renderer, &pageUp);
+    press(Qt::Key_PageUp, Qt::ShiftModifier);
     QVERIFY(renderer->scrollOffset() > 0);
 
-    QKeyEvent home(QEvent::KeyPress, Qt::Key_Home, Qt::ShiftModifier);
-    QCoreApplication::sendEvent(renderer, &home);
+    press(Qt::Key_Home, Qt::ShiftModifier | Qt::KeypadModifier);
     QCOMPARE(renderer->scrollOffset(), renderer->maximumScrollOffset());
 
-    QKeyEvent pageDown(QEvent::KeyPress, Qt::Key_PageDown, Qt::ShiftModifier);
-    QCoreApplication::sendEvent(renderer, &pageDown);
+    press(Qt::Key_PageDown, Qt::ShiftModifier);
     QVERIFY(renderer->scrollOffset() < renderer->maximumScrollOffset());
 
-    QKeyEvent end(QEvent::KeyPress, Qt::Key_End, Qt::ShiftModifier);
-    QCoreApplication::sendEvent(renderer, &end);
+    press(Qt::Key_End, Qt::ShiftModifier);
     QCOMPARE(renderer->scrollOffset(), 0);
+
+    const auto ctrlShift = Qt::ControlModifier | Qt::ShiftModifier;
+    renderer->selectAll();
+    QTRY_VERIFY(renderer->hasSelection());
+    press(Qt::Key_C, ctrlShift);
+    QVERIFY(QGuiApplication::clipboard()->text().contains(QStringLiteral("HISTORY-LINE-160")));
+
+    const int originalSize = renderer->font().pointSize();
+    press(Qt::Key_Plus, ctrlShift);
+    QCOMPARE(renderer->font().pointSize(), originalSize + 1);
+    press(Qt::Key_0, Qt::ControlModifier | Qt::KeypadModifier);
+    QCOMPARE(renderer->font().pointSize(), originalSize);
     // 等解析线程处理完按键，再投递回到主线程的出站数据。
     QVERIFY(core->waitForIdle());
     QCoreApplication::processEvents();
@@ -848,10 +860,17 @@ void TerminalSessionSmokeTests::terminalViewNormalModeScrollAndClipboardShortcut
 
     // Ctrl+Shift+V 在正常模式下粘贴剪贴板内容，而非发送原始 ^V (0x16)。
     QGuiApplication::clipboard()->setText(QStringLiteral("PASTE_OK_42"));
-    QKeyEvent pasteKey(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier | Qt::ShiftModifier);
-    QCoreApplication::sendEvent(renderer, &pasteKey);
+    press(Qt::Key_V, ctrlShift);
     QVERIFY(core->waitForIdle());
     QTRY_COMPARE(transport->written(), QByteArrayLiteral("PASTE_OK_42"));
+
+    // 普通 Ctrl+C 仍发中断，Ctrl+Shift+0 不应重置字号。
+    transport->clearWritten();
+    press(Qt::Key_C, Qt::ControlModifier);
+    QTRY_COMPARE(transport->written(), QByteArray(1, '\x03'));
+    press(Qt::Key_Minus, Qt::ControlModifier);
+    press(Qt::Key_0, ctrlShift);
+    QCOMPARE(renderer->font().pointSize(), originalSize - 1);
 }
 
 QTEST_MAIN(TerminalSessionSmokeTests)
