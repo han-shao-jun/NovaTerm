@@ -21,6 +21,7 @@ elseif(WIN32)
         ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.cpp
         ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.h
         ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/WinHandle.h
+        ${PROJECT_SOURCE_DIR}/resources/novaterm.rc
     )
 endif()
 
@@ -184,6 +185,12 @@ target_compile_definitions(NovaTermQml PRIVATE
     # 静态 HuskarUI 模块嵌入资源根目录，发行包不依赖构建机路径。
     HUSKARUI_IMPORT_PATH="qrc:/"
     NOVATERM_VERSION="${PROJECT_VERSION}"
+)
+
+# MSVC Release (/O2) 编译 qmlcache 生成文件时，后端优化会在 Qt 头文件
+# （qmetatype.h / qvariant.h / qjsengine.h）内触发 C4702，/external:W0 无法屏蔽。
+target_compile_options(NovaTermQml PRIVATE
+    "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/wd4702>"
 )
 
 target_link_libraries(NovaTermQml PRIVATE

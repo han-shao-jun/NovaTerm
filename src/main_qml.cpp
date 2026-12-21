@@ -509,7 +509,7 @@ int main(int argc, char* argv[])
                         *handled = true;
                         std::fprintf(stdout, "[NovaTermQml] FirstFrameSwapped\n");
                         std::fflush(stdout);
-                        QTimer::singleShot(delayMs, &app, [&app, window, capturePngPath]() {
+                        QTimer::singleShot(delayMs, &app, [window, capturePngPath]() {
                             if (!capturePngPath.isEmpty()) {
                                 const QFileInfo fi(capturePngPath);
                                 QDir().mkpath(fi.absolutePath());
