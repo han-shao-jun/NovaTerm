@@ -6842,8 +6842,8 @@ Overwrite it?</translation>
         <translation>Delete color scheme</translation>
     </message>
     <message>
-        <source>Delete the color scheme &quot;%1&quot;? This cannot be undone.</source>
-        <translation>Delete the color scheme &quot;%1&quot;? This cannot be undone.</translation>
+        <source>Delete the color scheme &quot;%1&quot;?</source>
+        <translation>Delete the color scheme &quot;%1&quot;?</translation>
     </message>
 </context>
 <context>

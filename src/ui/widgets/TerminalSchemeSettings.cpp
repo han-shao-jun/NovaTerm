@@ -37,23 +37,6 @@ QColor& schemeColor(TerminalColorScheme& scheme, int index)
     }
 }
 
-bool hasUserScheme(const QJsonObject& config, const QString& name)
-{
-    for (const auto& builtin : TerminalSchemeStore::builtins()) {
-        if (builtin.name == name) {
-            const auto current = TerminalSchemeStore::find(config, name);
-            return current && TerminalSchemeStore::toJson(*current)
-                != TerminalSchemeStore::toJson(builtin);
-        }
-    }
-    const auto users = config.value(QStringLiteral("schemes")).toArray();
-    for (const auto& value : users) {
-        if (value.toObject().value(QStringLiteral("name")).toString() == name)
-            return true;
-    }
-    return false;
-}
-
 } // namespace
 
 /** @brief 无进程、无 GPU 资源的静态终端预览，使用实际方案颜色。 */
@@ -273,10 +256,10 @@ void TerminalSchemeSettings::refreshEditor()
     if (!scheme)
         return;
     _name->setText(_editingName);
-    _name->setReadOnly(TerminalSchemeStore::isBuiltin(_editingName));
-    _delete->setEnabled(hasUserScheme(_draft, _editingName));
-    _delete->setText(TerminalSchemeStore::isBuiltin(_editingName)
-        ? tr("Restore built-in") : tr("Delete scheme"));
+    const auto builtin = TerminalSchemeStore::find({}, _editingName);
+    _name->setReadOnly(builtin.has_value());
+    _delete->setEnabled(!builtin || TerminalSchemeStore::toJson(*scheme) != TerminalSchemeStore::toJson(*builtin));
+    _delete->setText(builtin ? tr("Restore built-in") : tr("Delete scheme"));
     _preview->setScheme(*scheme);
     for (int i = 0; i < 20; ++i) {
         QColor color = schemeColor(*scheme, i);
@@ -368,12 +351,10 @@ void TerminalSchemeSettings::duplicateScheme()
 
 void TerminalSchemeSettings::deleteScheme()
 {
-    if (TerminalSchemeStore::isBuiltin(_editingName))
-        return;
-    if (!NovaTerm::Ui::confirm(
-            this,
-            tr("Delete color scheme"),
-            tr("Delete the color scheme \"%1\"? This cannot be undone.").arg(_editingName))) {
+    // 内置方案仅移除用户覆盖，保留原方案及其引用。
+    if (!TerminalSchemeStore::isBuiltin(_editingName)
+        && !NovaTerm::Ui::confirm(this, tr("Delete color scheme"),
+                                 tr("Delete the color scheme \"%1\"?").arg(_editingName))) {
         return;
     }
     if (!TerminalSchemeStore::remove(_draft, _editingName))

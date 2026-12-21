@@ -45,6 +45,7 @@
 #include <QStyle>
 
 #include <QApplication>
+#include <QDialog>
 #include <QFontMetrics>
 #include <QDragEnterEvent>
 #include <QMimeData>
@@ -54,6 +55,7 @@
 #include <QDir>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QTranslator>
 #include <QPointer>
 #include <QScrollBar>
@@ -295,6 +297,11 @@ int verifyTerminalSchemeSettings()
     ConfigManager::set(QStringLiteral("terminal"), QVariantMap{
         {QStringLiteral("colorScheme"), QStringLiteral("Campbell")},
         {QStringLiteral("appearance"), QStringLiteral("dark")}});
+    auto campbell = *TerminalSchemeStore::find({}, QStringLiteral("Campbell"));
+    const auto originalColor = campbell.foreground.name().toUpper();
+    campbell.foreground = QColor("#123456");
+    ConfigManager::set(QStringLiteral("schemes"),
+                       QJsonArray{TerminalSchemeStore::toJson(campbell)}.toVariantList());
     TerminalSchemeSettings settings;
     settings.resize(740, settings.sizeHint().height());
     settings.show();
@@ -304,9 +311,11 @@ int verifyTerminalSchemeSettings()
     auto* light = settings.findChild<ElaComboBox*>(QStringLiteral("terminalLightScheme"));
     auto* apply = settings.findChild<ElaPushButton*>(QStringLiteral("applyTerminalSchemes"));
     auto* duplicate = settings.findChild<ElaPushButton*>(QStringLiteral("duplicateTerminalScheme"));
+    auto* remove = settings.findChild<ElaPushButton*>(QStringLiteral("deleteTerminalScheme"));
+    auto* foreground = settings.findChild<ElaPushButton*>(QStringLiteral("terminalColor0"));
     auto* discard = settings.findChild<ElaPushButton*>(QStringLiteral("discardTerminalSchemeChanges"));
     auto* name = settings.findChild<ElaLineEdit*>(QStringLiteral("terminalSchemeName"));
-    if (!mode || !dark || !light || !apply || !duplicate || !discard || !name)
+    if (!mode || !dark || !light || !apply || !duplicate || !remove || !foreground || !discard || !name)
         return 1;
     int failures = 0;
     auto check = [&failures](bool condition, const char* message) {
@@ -316,6 +325,12 @@ int verifyTerminalSchemeSettings()
         }
     };
     check(mode->count() == 2 && mode->currentIndex() == 0, "terminal categories default to dark");
+    check(remove->isEnabled() && foreground->text() == QStringLiteral("#123456"), "missing built-in override");
+    remove->click();
+    check(foreground->text() == originalColor && !remove->isEnabled() && apply->isEnabled(),
+          "restore must remove only the built-in override");
+    check(TerminalSchemeStore::resolve(ConfigManager::instance().root(), true).foreground == campbell.foreground,
+          "restore changed stored settings before apply");
     check(dark->count() > light->count(), "dark schemes are the primary collection");
     for (int i = 0; i < dark->count(); ++i)
         check(TerminalSchemeStore::isDark(*TerminalSchemeStore::find({}, dark->itemText(i))), "dark category contains light scheme");
@@ -338,6 +353,19 @@ int verifyTerminalSchemeSettings()
     discard->click();
     check(mode->currentIndex() == 0, "discard did not restore dark category");
     check(ConfigManager::instance().root() == saved, "discard modified stored configuration");
+
+    // 同一按钮删除自定义方案时必须取得确认，确认后仍只修改草稿。
+    for (bool accept : {false, true}) {
+        QTimer::singleShot(0, &settings, [accept] {
+            if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget()))
+                dialog->done(accept ? QDialog::Accepted : QDialog::Rejected);
+        });
+        remove->click();
+        check((dark->findText(QStringLiteral("Test custom dark")) < 0) == accept,
+              "custom scheme deletion did not respect confirmation");
+    }
+    check(ConfigManager::instance().root() == saved, "delete changed stored settings before apply");
+    discard->click();
 
     // 可选输出真实控件截图，供人工核对深浅 UI 下终端预览的独立性。
     const QString shots = qEnvironmentVariable("NOVATERM_SCHEME_SCREENSHOTS");
