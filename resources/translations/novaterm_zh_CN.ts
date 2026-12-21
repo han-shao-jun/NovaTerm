@@ -1974,6 +1974,14 @@ Fingerprint: %4</source>
         <translation>当前没有活动的终端会话</translation>
     </message>
     <message>
+        <source>MCP service unavailable</source>
+        <translation>MCP 服务不可用</translation>
+    </message>
+    <message>
+        <source>MCP access is disabled for this session.</source>
+        <translation>当前运行已禁用 MCP 接入。</translation>
+    </message>
+    <message>
         <location line="+27"/>
         <source>Elevation credentials — %1</source>
         <translation>提权凭据 — %1</translation>

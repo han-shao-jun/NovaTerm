@@ -490,8 +490,12 @@ Item {
                                 anchors.centerIn: parent
                                 visible: permList.count === 0
                                 iconSource: HusIcon.ApiOutlined
-                                title: qsTr("No active terminal sessions")
-                                description: qsTr("Open a terminal session to grant AI MCP access to it.")
+                                title: (mcpOverlay.controller && !mcpOverlay.controller.serviceAvailable)
+                                    ? qsTr("MCP service unavailable")
+                                    : qsTr("No active terminal sessions")
+                                description: (mcpOverlay.controller && !mcpOverlay.controller.serviceAvailable)
+                                    ? qsTr("MCP access is disabled for this session.")
+                                    : qsTr("Open a terminal session to grant AI MCP access to it.")
                             }
                         }
                     }

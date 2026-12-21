@@ -141,6 +141,19 @@ public:
     }
 };
 
+class SessionTitleDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override
+    {
+        QStyleOptionViewItem padded(option);
+        padded.rect = option.rect.adjusted(0, 0, -10, 0);
+        QStyledItemDelegate::paint(painter, padded, index);
+    }
+};
+
 } // namespace
 
 McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* parent)
@@ -228,6 +241,8 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         NovaTerm::Ui::SessionPermissionModel::Column::RelaxedPermissions),
         tr("普通命令已授权，AI 无需逐条询问；客户端强制审批仍由客户端控制。"));
     // 授权列整格均可点击，避免仅命中小尺寸复选框时才能切换状态。
+    _sessions->setTextElideMode(Qt::ElideRight);
+    _sessions->setItemDelegateForColumn(0, new SessionTitleDelegate(_sessions));
     auto* permissionDelegate = new PermissionCellDelegate(_sessions);
     for (int column = 0; column < NovaTerm::Ui::SessionPermissionModel::ColumnCount; ++column) {
         if (NovaTerm::Ui::SessionPermissionModel::isPermissionColumn(column))
@@ -239,7 +254,7 @@ McpSettingsDialog::McpSettingsDialog(NovaTerm::Mcp::Service* service, QWidget* p
         [this] { updateElevationWarningIcons(); });
     auto* sessionHeader = _sessions->header();
     sessionHeader->setStretchLastSection(false);
-    sessionHeader->setMinimumSectionSize(68);
+    sessionHeader->setMinimumSectionSize(76);
     sessionHeader->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1;
          column < NovaTerm::Ui::SessionPermissionModel::index(

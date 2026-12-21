@@ -1975,6 +1975,14 @@ Fingerprint: %4</translation>
         <translation>No active terminal sessions</translation>
     </message>
     <message>
+        <source>MCP service unavailable</source>
+        <translation>MCP service unavailable</translation>
+    </message>
+    <message>
+        <source>MCP access is disabled for this session.</source>
+        <translation>MCP access is disabled for this session.</translation>
+    </message>
+    <message>
         <location line="+27"/>
         <source>Elevation credentials — %1</source>
         <translation>Elevation credentials — %1</translation>

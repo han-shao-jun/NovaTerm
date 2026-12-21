@@ -104,8 +104,14 @@ HistoryRecordingPanel::HistoryRecordingPanel(HistoryService* service, QWidget* p
     _table->verticalHeader()->setVisible(false);
     _table->verticalHeader()->setDefaultSectionSize(52);
     _table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    // 首列两行展示时间戳与录制 ID；ElaTableView 额外左缩进会导致 ResizeToContents 轻度裁切秒数。
+    _table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    const QFontMetrics tableMetrics(_table->font());
+    const int timeColWidth = std::max(
+        186, tableMetrics.horizontalAdvance(QStringLiteral("2026-12-21 23:59:59")) + 40);
+    _table->setColumnWidth(0, timeColWidth);
     _table->horizontalHeader()->setStretchLastSection(true);
-    _table->horizontalHeader()->setMinimumSectionSize(84);
+    _table->horizontalHeader()->setMinimumSectionSize(96);
     layout->addWidget(_table, 1);
 
     _status = NovaTerm::Ui::createCaptionText(QString{}, this, 12);
