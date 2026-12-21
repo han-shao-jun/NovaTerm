@@ -209,7 +209,20 @@ void WorkspaceController::requestActiveSshWorkingDirectory()
         emit sshWorkingDirectoryFailed(ssh);
 }
 
-QString WorkspaceController::deduplicateDisplayTitle(const QString& baseTitle) const
+QVariantMap WorkspaceController::paneDataForEdit(const QString& paneId) const
+{
+    const int row = indexOfPaneId(paneId);
+    if (row < 0)
+        return {};
+    const auto& config = _panes.at(row)->session()->runtimeConfig();
+    QVariantMap data = config.transport;
+    data.insert(QStringLiteral("paneId"), paneId);
+    data.insert(QStringLiteral("transportKind"), static_cast<int>(config.transportKind));
+    return data;
+}
+
+QString WorkspaceController::deduplicateDisplayTitle(const QString& baseTitle,
+                                                     const TerminalPaneController* excluded) const
 {
     QString trimmed = baseTitle.trimmed();
     if (trimmed.isEmpty())
@@ -217,8 +230,8 @@ QString WorkspaceController::deduplicateDisplayTitle(const QString& baseTitle) c
 
     QSet<QString> existing;
     for (const TerminalPaneController* pane : _panes) {
-        if (pane)
-            existing.insert(pane->title());
+        if (pane != excluded)
+            existing.insert(pane->sessionLabel());
     }
     if (!existing.contains(trimmed))
         return trimmed;
@@ -247,7 +260,6 @@ void WorkspaceController::notifyRowChanged(TerminalPaneController* pane)
         return;
     const QModelIndex idx = index(row, 0);
     emit dataChanged(idx, idx);
-    // 标题/状态变化时重放活动上下文；各面板对同一 transport 只更新标签，不重置表单或列表。
     if (row == _activeIndex)
         emitActivePanelContexts();
 }
@@ -262,15 +274,16 @@ void WorkspaceController::emitActivePanelContexts()
         return;
     }
 
+    const QString label = pane->sessionLabel();
     ITransport* transport = pane->transport();
     auto* ssh = qobject_cast<SshTransport*>(transport);
     auto* serial = qobject_cast<SerialTransport*>(transport);
-    emit activeSshContextChanged(ssh ? pane->title() : QString{}, ssh);
+    emit activeSshContextChanged(ssh ? label : QString{}, ssh);
 
     SerialFileTransferController* transferCtrl =
         (serial && pane->session()) ? pane->session()->serialFileTransfer() : nullptr;
     emit activeSerialContextChanged(serial != nullptr,
-                                    serial ? pane->title() : QString{},
+                                    serial ? label : QString{},
                                     transferCtrl);
 
     QString transportName = QStringLiteral("local");
@@ -280,13 +293,26 @@ void WorkspaceController::emitActivePanelContexts()
         transportName = QStringLiteral("serial");
     else if (qobject_cast<TelnetTransport*>(transport))
         transportName = QStringLiteral("telnet");
-    emit activeRecordingTargetChanged(pane->session(), pane->title(), transportName);
+    emit activeRecordingTargetChanged(pane->session(), label, transportName);
 }
 
-TerminalPaneController* WorkspaceController::allocatePane(const QString& label, const QString& defaultTitle)
+TerminalPaneController* WorkspaceController::allocatePane(const QString& label,
+                                                            const QString& defaultTitle,
+                                                            const QString& replacePaneId,
+                                                            TransportKind kind)
 {
+    int replaceRow = -1;
+    TerminalPaneController* previous = nullptr;
+    if (!replacePaneId.isEmpty()) {
+        replaceRow = indexOfPaneId(replacePaneId);
+        if (replaceRow < 0 || _panes.at(replaceRow)->session()->runtimeConfig().transportKind != kind) {
+            _lastCreateError = tr("This session type cannot be opened here.");
+            return nullptr;
+        }
+        previous = _panes.at(replaceRow);
+    }
     const bool custom = !label.isEmpty();
-    const QString uniqueTitle = deduplicateDisplayTitle(custom ? label : defaultTitle);
+    const QString uniqueTitle = deduplicateDisplayTitle(custom ? label : defaultTitle, previous);
     auto* pane = new TerminalPaneController(this, _promptService, _directory, _historyRuntime);
     pane->applyHistoryPolicy(_historyCompressionEnabled);
     if (_hasAppearance)
@@ -297,7 +323,12 @@ TerminalPaneController* WorkspaceController::allocatePane(const QString& label, 
         emit sessionCreated(pane->session());
 
     connect(pane, &TerminalPaneController::titleChanged, this, [this, pane]() {
-        notifyRowChanged(pane);
+        // OSC 标题可逐帧变化，不重放连接、传输和录制上下文。
+        const int row = pane == activePane() ? _activeIndex : static_cast<int>(_panes.indexOf(pane));
+        if (row < 0)
+            return;
+        const QModelIndex idx = index(row, 0);
+        emit dataChanged(idx, idx, {TitleRole});
     });
     connect(pane, &TerminalPaneController::sessionStateChanged, this, [this, pane]() {
         notifyRowChanged(pane);
@@ -325,6 +356,20 @@ TerminalPaneController* WorkspaceController::allocatePane(const QString& label, 
         notifyRowChanged(pane);
     });
 
+    if (previous) {
+        // 原位替换控制器，不沿用旧连接的历史授权，也不抢占后台标签的焦点。
+        _panes[replaceRow] = pane;
+        _activityPanes.remove(previous);
+        _historyBindings.remove(previous);
+        previous->closeSession();
+        previous->deleteLater();
+        const QModelIndex idx = index(replaceRow, 0);
+        emit dataChanged(idx, idx);
+        if (replaceRow == _activeIndex)
+            emit activePaneChanged();
+        return pane;
+    }
+
     const int row = static_cast<int>(_panes.size());
     beginInsertRows(QModelIndex(), row, row);
     _panes.push_back(pane);
@@ -338,7 +383,8 @@ QString WorkspaceController::createLocalShellTab(const QString& label,
                                                  const QString& workingDir,
                                                  bool saveHistory,
                                                  int shellType,
-                                                 const QString& wslDistribution)
+                                                 const QString& wslDistribution,
+                                                 const QString& replacePaneId)
 {
     LocalShellConfig cfg;
     cfg.profile = resolveLocalShellProfile(shellType, wslDistribution);
@@ -347,15 +393,17 @@ QString WorkspaceController::createLocalShellTab(const QString& label,
     const QString trimmedDistro = wslDistribution.trimmed();
     _lastCreateError.clear();
     QString historyId;
-    if (saveHistory && _historyModel) {
-        RuntimeConfig rt = NovaTerm::RuntimeConfigCodec::fromLocalShell(
-            shellType, trimmedDistro, trimmedLabel, cfg.workingDirectory);
-        historyId = _historyModel->recordSession(rt);
-    }
+    const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromLocalShell(
+        shellType, trimmedDistro, trimmedLabel, cfg.workingDirectory);
+    if (saveHistory && replacePaneId.isEmpty() && _historyModel)
+        historyId = _historyModel->recordSession(runtime);
     TerminalPaneController* pane = allocatePane(trimmedLabel,
-        cfg.profile.name.isEmpty() ? QStringLiteral("Local Shell") : cfg.profile.name);
+        cfg.profile.name.isEmpty() ? QStringLiteral("Local Shell") : cfg.profile.name,
+        replacePaneId, runtime.transportKind);
+    if (!pane)
+        return {};
     bindHistory(pane, historyId);
-    pane->startLocalShell(cfg);
+    pane->startLocalShell(cfg, runtime);
     emitActivePanelContexts();
     return pane->paneId();
 }
@@ -370,7 +418,8 @@ QString WorkspaceController::createSshTab(const QString& host,
                                           bool saveHistory,
                                           const QString& authMethod,
                                           const QString& keyPassphrase,
-                                          const QString& terminalType)
+                                          const QString& terminalType,
+                                          const QString& replacePaneId)
 {
     SshConfig cfg;
     cfg.host = host.trimmed();
@@ -391,10 +440,11 @@ QString WorkspaceController::createSshTab(const QString& host,
     cfg.keepAliveSeconds = std::max(0, keepAliveSeconds);
     cfg.label = label.trimmed();
 
-    return startSsh(std::move(cfg), saveHistory);
+    return startSsh(std::move(cfg), saveHistory, {}, replacePaneId);
 }
 
-QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QString& savedId)
+QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QString& savedId,
+                                      const QString& replacePaneId)
 {
     if (!cfg.isValid()) {
         _lastCreateError = tr("Provide a host, user name and the credentials for the "
@@ -406,7 +456,7 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSsh(cfg);
     cfg.environment = ShellIntegration::startupEnvironmentFor(runtime);
     QString historyId = savedId;
-    if (saveHistory && _historyModel) {
+    if (saveHistory && replacePaneId.isEmpty() && _historyModel) {
         historyId = _historyModel->recordSession(runtime, {}, cfg.authMethod == QStringLiteral("password")
                                                     ? cfg.password : cfg.keyPassphrase);
         if (historyId.isEmpty() && _promptService)
@@ -414,7 +464,10 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
     }
 
     TerminalPaneController* pane = allocatePane(cfg.label,
-        cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host));
+        cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host),
+        replacePaneId, runtime.transportKind);
+    if (!pane)
+        return {};
     bindHistory(pane, historyId);
     auto* ssh = new SshTransport(cfg);
     pane->attachTransport(ssh, /*lfImpliesCr=*/false, &runtime);
@@ -429,7 +482,8 @@ QString WorkspaceController::createTelnetTab(const QString& host,
                                              bool saveHistory,
                                              const QString& terminalType,
                                              bool naws,
-                                             bool binaryMode)
+                                             bool binaryMode,
+                                             const QString& replacePaneId)
 {
     TelnetConfig cfg;
     cfg.host = host.trimmed();
@@ -449,10 +503,12 @@ QString WorkspaceController::createTelnetTab(const QString& host,
 
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromTelnet(cfg);
     QString historyId;
-    if (saveHistory && _historyModel)
+    if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
-    TerminalPaneController* pane = allocatePane(cfg.label, cfg.host);
+    TerminalPaneController* pane = allocatePane(cfg.label, cfg.host, replacePaneId, runtime.transportKind);
+    if (!pane)
+        return {};
     bindHistory(pane, historyId);
     auto* telnet = new TelnetTransport(cfg);
     pane->attachTransport(telnet, /*lfImpliesCr=*/false, &runtime);
@@ -472,7 +528,8 @@ QString WorkspaceController::createSerialTab(const QString& portName,
                                              bool saveHistory,
                                              const QString& interactivePromptPattern,
                                              const QString& interactiveLineEnding,
-                                             bool interactiveRemoteEcho)
+                                             bool interactiveRemoteEcho,
+                                             const QString& replacePaneId)
 {
     SerialConfig cfg;
     cfg.portName = portName.trimmed();
@@ -496,10 +553,12 @@ QString WorkspaceController::createSerialTab(const QString& portName,
 
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSerial(cfg);
     QString historyId;
-    if (saveHistory && _historyModel)
+    if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
-    TerminalPaneController* pane = allocatePane(cfg.label, cfg.portName);
+    TerminalPaneController* pane = allocatePane(cfg.label, cfg.portName, replacePaneId, runtime.transportKind);
+    if (!pane)
+        return {};
     bindHistory(pane, historyId);
     auto* serial = new SerialTransport(cfg);
     pane->attachTransport(serial, cfg.lfImpliesCr, &runtime);
@@ -776,10 +835,10 @@ void WorkspaceController::requestRemoveSavedSessions(const QStringList& sessionI
 
 void WorkspaceController::markPaneActivity(TerminalPaneController* pane)
 {
-    if (!pane || _activityPanes.contains(pane))
+    if (pane == activePane() || _activityPanes.contains(pane))
         return;
     const int row = static_cast<int>(_panes.indexOf(pane));
-    if (row < 0 || row == _activeIndex)
+    if (row < 0)
         return;
     _activityPanes.insert(pane);
     const QModelIndex idx = index(row, 0);
@@ -795,6 +854,20 @@ void WorkspaceController::clearPaneActivity(TerminalPaneController* pane)
         const QModelIndex idx = index(row, 0);
         emit dataChanged(idx, idx, {HasActivityRole});
     }
+}
+
+void WorkspaceController::movePane(int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= _panes.size() || to >= _panes.size())
+        return;
+    auto* active = activePane();
+    const int oldIndex = _activeIndex;
+    beginMoveRows({}, from, from, {}, to > from ? to + 1 : to);
+    _panes.move(from, to);
+    _activeIndex = static_cast<int>(_panes.indexOf(active));
+    endMoveRows();
+    if (_activeIndex != oldIndex)
+        emit activePaneChanged();
 }
 
 void WorkspaceController::activateIndex(int index)
@@ -839,8 +912,12 @@ void WorkspaceController::closePane(const QString& paneId)
 
 void WorkspaceController::closeOtherPanes(const QString& paneId)
 {
+    const int keep = indexOfPaneId(paneId);
+    if (keep < 0)
+        return;
+    // 倒序关闭，删除较高行时尚未处理的行号不变。
     for (int i = static_cast<int>(_panes.size()) - 1; i >= 0; --i) {
-        if (_panes.at(i) && _panes.at(i)->paneId() != paneId)
+        if (i != keep)
             closeIndex(i);
     }
 }

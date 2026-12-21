@@ -4,6 +4,7 @@
 #include "core/terminal/TerminalCore.h"
 #include "service/ConfigManager.h"
 #include "session/SessionDirectory.h"
+#include "session/SerialHighlightRules.h"
 #include "session/TerminalSession.h"
 #include "session/transfer/SerialFileTransferController.h"
 #include "transport/LocalShellTransport.h"
@@ -170,6 +171,11 @@ bool TerminalPaneController::canReconnect() const
     return _session && _session->canReconnect();
 }
 
+bool TerminalPaneController::canTransferFiles() const
+{
+    return _session && _session->canTransferFiles();
+}
+
 bool TerminalPaneController::isConnected() const
 {
     return _session && _session->transport() && _session->transport()->isConnected();
@@ -186,11 +192,14 @@ bool TerminalPaneController::isFileTransferInputBlocked() const
 void TerminalPaneController::setDisplayTitle(const QString& title, bool lockCustomTitle)
 {
     _customTitleLocked = lockCustomTitle;
+    if (_sessionLabel != title) {
+        _sessionLabel = title;
+        if (_directory && _session)
+            _directory->setDisplayTitle(_session.data(), title);
+    }
     if (_title == title)
         return;
     _title = title;
-    if (_directory && _session)
-        _directory->setDisplayTitle(_session.data(), _title);
     emit titleChanged();
 }
 
@@ -203,6 +212,19 @@ void TerminalPaneController::applyAppearance(const TerminalColorScheme& scheme, 
         _boundView->setColorScheme(_scheme);
         _boundView->setFont(_font);
     }
+}
+
+void TerminalPaneController::syncHighlightRules()
+{
+    if (!_boundView)
+        return;
+    if (_session && _session->runtimeConfig().transportKind == TransportKind::Serial) {
+        static const auto rules = NovaTerm::serialLogHighlightRules();
+        _boundView->_highlightRules = &rules;
+    } else {
+        _boundView->_highlightRules = nullptr;
+    }
+    _boundView->update();
 }
 
 void TerminalPaneController::bindView(TerminalItem* item)
@@ -218,10 +240,21 @@ void TerminalPaneController::bindView(TerminalItem* item)
 
     _boundView->_paneOwner = this;
     _boundView->setColorScheme(_scheme);
+    _boundView->_zoomSteps = _zoomSteps;
     if (_hasCustomFont)
         _boundView->setFont(_font);
+    else
+        _boundView->applyEffectiveFont();
     _boundView->setInputGate([this]() { return isFileTransferInputBlocked(); });
+    syncHighlightRules();
     _boundView->setCore(core());
+    if (_savedOffset && _session && _session->statistics().generation == _savedGeneration) {
+        _boundView->scrollToLine(_savedOffset);
+        if (_savedLine && _boundView->_reflowPending) {
+            _boundView->_scrollAnchorLine = _savedLine;
+            _boundView->_anchorCell = _savedCell;
+        }
+    }
 
     _viewSizeConn = connect(_boundView, &TerminalItem::terminalSizeChanged,
                             this, [this]() { _resizeDebounce->start(); });
@@ -236,6 +269,12 @@ void TerminalPaneController::unbindView()
     if (_viewSizeConn)
         disconnect(_viewSizeConn);
     if (_boundView) {
+        _zoomSteps = _boundView->_zoomSteps;
+        _savedOffset = _boundView->_scrollOffset;
+        _savedLine = _boundView->_scrollAnchorLine;
+        _savedCell = _boundView->_anchorCell;
+        _savedGeneration = _session ? _session->statistics().generation : 0;
+        _boundView->_highlightRules = nullptr;
         _boundView->_paneOwner.clear();
         _boundView->setInputGate({});
         _boundView->setCore(nullptr);
@@ -290,7 +329,7 @@ bool TerminalPaneController::startLocalShell()
     return startLocalShell(config);
 }
 
-bool TerminalPaneController::startLocalShell(const LocalShellConfig& config)
+bool TerminalPaneController::startLocalShell(const LocalShellConfig& config, RuntimeConfig runtime)
 {
     if (!_session)
         return false;
@@ -307,15 +346,14 @@ bool TerminalPaneController::startLocalShell(const LocalShellConfig& config)
     localTransport->setSessionConfig(resolved);
 
     // 填充与旧版 TerminalView 一致的传输元数据，供 MCP 命令识别与 Clink 检测读取。
-    RuntimeConfig runtime;
     runtime.transportKind = TransportKind::LocalShell;
     runtime.title = resolved.profile.name;
-    runtime.transport = {
+    runtime.transport.insert(QVariantMap{
         {QStringLiteral("executable"), resolved.profile.executable},
         {QStringLiteral("arguments"), resolved.profile.arguments},
         {QStringLiteral("workingDirectory"), resolved.effectiveWorkingDirectory()},
         {QStringLiteral("interactiveShellKind"), resolved.profile.interactiveShellKind},
-    };
+    });
     if (resolved.profile.interactiveShellKind == QStringLiteral("cmd")) {
         runtime.transport.insert(
             QStringLiteral("interactiveHookReady"),
@@ -358,6 +396,7 @@ bool TerminalPaneController::attachTransport(ITransport* transport,
     }
     transport->resizeTerminal(_latestColumns, _latestRows);
 
+    syncHighlightRules();
     emit transportAttached(transport);
 
     if (!_lastError.isEmpty()) {

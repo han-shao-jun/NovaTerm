@@ -29,6 +29,7 @@ class QTimer;
 
 namespace NovaTerm {
 struct SearchBatch;
+struct TerminalHighlightRule;
 namespace Ui { class TerminalPaneController; }
 class RenderScheduler;
 struct TerminalSgSharedCounters;
@@ -94,7 +95,7 @@ public:
      */
     Q_INVOKABLE void findText(const QString& query, bool caseSensitive = false);
     /** @brief 立即提交查找（不等待去抖），用于重新打开搜索栏时恢复匹配。 */
-    Q_INVOKABLE void findTextNow(const QString& query, bool caseSensitive = false);
+    Q_INVOKABLE void findTextNow(const QString& query, bool caseSensitive = false, int preferredIndex = 0);
     Q_INVOKABLE void findNext();
     Q_INVOKABLE void findPrevious();
     Q_INVOKABLE void clearSearch();
@@ -134,6 +135,7 @@ protected:
     void keyReleaseEvent(QKeyEvent* event) override;
     void inputMethodEvent(QInputMethodEvent* event) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
@@ -181,6 +183,7 @@ private:
     // 同一个视图只能由一个窗格接管输入、尺寸和终端核心。
     friend class NovaTerm::Ui::TerminalPaneController;
     QPointer<NovaTerm::Ui::TerminalPaneController> _paneOwner;
+    const QVector<NovaTerm::TerminalHighlightRule>* _highlightRules{nullptr};
     QPointer<TerminalCore> _core;
     std::function<bool()> _inputBlockedCheck;
     NovaTerm::RenderScheduler* _scheduler{nullptr};
@@ -233,6 +236,7 @@ private:
     QVector<SearchHit> _searchMatches; ///< 历史命中（按行 ID 升序）在前，屏幕命中在后
     int _historyMatchCount{0};
     int _searchCurrentIndex{-1};
+    int _preferredSearchIndex{0};
     QString _searchQuery;
     bool _searchCaseSensitive{false};
     bool _searchActive{false};

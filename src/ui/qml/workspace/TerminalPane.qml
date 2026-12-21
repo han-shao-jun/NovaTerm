@@ -12,6 +12,7 @@ Item {
 
     property TerminalPaneController paneController: null
     property color terminalBackground: "#161920"
+    property TerminalPaneController displayedPane: null
     property bool searchVisible: false
     property bool searchCaseSensitive: false
     readonly property alias terminalItem: terminalViewport
@@ -34,14 +35,22 @@ Item {
     }
 
     onPaneControllerChanged: {
-        if (searchVisible) {
-            searchVisible = false;
-            terminalViewport.clearSearch();
+        if (displayedPane) {
+            displayedPane.savedSearch = { query: searchField.text, visible: searchVisible,
+                                          matchCase: searchCaseSensitive, index: terminalViewport.searchCurrentIndex };
         }
-        if (paneController) {
-            paneController.bindView(terminalViewport);
-            terminalViewport.forceActiveFocus();
-        }
+        displayedPane = paneController;
+        searchVisible = false;
+        if (!paneController)
+            return;
+        paneController.bindView(terminalViewport);
+        const saved = paneController.savedSearch;
+        searchField.text = saved.query ?? "";
+        searchCaseSensitive = saved.matchCase ?? false;
+        searchVisible = saved.visible ?? false;
+        if (searchVisible && searchField.text.length)
+            terminalViewport.findTextNow(searchField.text, searchCaseSensitive, saved.index);
+        terminalViewport.forceActiveFocus();
     }
 
     Rectangle {
@@ -183,7 +192,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 28
                     placeholderText: qsTr("Find in terminal")
-                    onTextChanged: terminalViewport.findText(text, paneRoot.searchCaseSensitive)
+                    onTextChanged: if (paneRoot.searchVisible) terminalViewport.findText(text, paneRoot.searchCaseSensitive)
                     Keys.onPressed: function(event) {
                         const navMods = event.modifiers & ~Qt.KeypadModifier;
                         if (navMods !== Qt.NoModifier && navMods !== Qt.ShiftModifier)

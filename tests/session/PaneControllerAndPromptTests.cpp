@@ -199,6 +199,37 @@ private slots:
         QCOMPARE(item.core(), a.core());
     }
 
+    void scrollPositionSurvivesPaneSwitch()
+    {
+        TerminalItem item;
+        item.setSize(QSizeF(800, 400));
+        TerminalPaneController a, b;
+        a.bindView(&item);
+        QVERIFY(a.core()->writeInput(QByteArray("row\r\n").repeated(100)).fullyAccepted());
+        QVERIFY(a.core()->waitForIdle());
+        QTRY_VERIFY(item.maximumScrollOffset() > 10);
+        item.scrollToLine(10);
+        b.bindView(&item);
+        QCOMPARE(item.scrollOffset(), 0);
+        a.bindView(&item);
+        QTRY_COMPARE_WITH_TIMEOUT(item.scrollOffset(), 10, 1500);
+    }
+
+    void doubleClickCopiesWord()
+    {
+        TerminalItem item;
+        item.setSize(QSizeF(800, 400));
+        TerminalPaneController pane;
+        pane.bindView(&item);
+        QVERIFY(pane.core()->writeInput("hello world").fullyAccepted());
+        QVERIFY(pane.core()->waitForIdle());
+        QGuiApplication::clipboard()->clear();
+        QMouseEvent click(QEvent::MouseButtonDblClick, QPointF(2, 2), QPointF(2, 2),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&item, &click);
+        QTRY_COMPARE_WITH_TIMEOUT(QGuiApplication::clipboard()->text(), QStringLiteral("hello"), 1000);
+    }
+
     void ownedSessionClosedOnceAndUnregistered()
     {
         SessionDirectory dir;

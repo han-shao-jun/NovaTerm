@@ -12,6 +12,12 @@
 #include "profile/ProfileStore.h"
 #include "session/RuntimeConfigCodec.h"
 #include "session/SessionTypes.h"
+#include "session/TerminalSession.h"
+#include "session/SftpSession.h"
+#include "session/SftpDirectoryListing.h"
+#include "transport/SshTransport.h"
+#include <QMimeData>
+#include <QDragEnterEvent>
 #include "core/terminal/TerminalCore.h"
 #include "ui/controllers/AppController.h"
 #include "ui/controllers/PromptService.h"
@@ -37,6 +43,12 @@ Q_IMPORT_QML_PLUGIN(HuskarUI_ImplPlugin)
 Q_IMPORT_QML_PLUGIN(HuskarUI_BasicPlugin)
 
 using namespace NovaTerm::Ui;
+
+class SshTransportTestAccess
+{
+public:
+    static void connected(SshTransport& transport) { transport._state->connected = true; }
+};
 
 namespace {
 
@@ -629,15 +641,14 @@ private slots:
         auto* pane = workspace.activePane();
         QVERIFY(pane && pane->core());
 
+        // 测试输入由本用例提供，避免真实 Shell 的启动输出重绘或清除已注入的文本。
+        QTRY_COMPARE(pane->sessionState(), SessionState::Running);
+        pane->detachTransport();
+        QTRY_COMPARE(pane->sessionState(), SessionState::Closed);
+
         const QString savedId = historyModel.recordSession(
             NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, tempDir.path(), {}));
         QVERIFY(!savedId.isEmpty());
-
-        QByteArray input;
-        for (int i = 0; i < 80; ++i)
-            input += (i == 10 || i == 30 || i == 50) ? "needle\r\n" : "other\r\n";
-        QVERIFY(pane->core()->writeInput(input).fullyAccepted());
-        QVERIFY(pane->core()->waitForIdle());
 
         QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
         std::unique_ptr<QObject> root(component.createWithInitialProperties({
@@ -658,6 +669,19 @@ private slots:
         auto* sftpPane = window->findChild<QQuickItem*>(QStringLiteral("sftpPane"));
         auto* sftpList = window->findChild<QQuickItem*>(QStringLiteral("sftpFileList"));
         QVERIFY(terminal && searchBar && searchInput && sidebar && sidebarList && sftpPane && sftpList);
+        auto* upload = sftpPane->findChild<QObject*>(QStringLiteral("sftpUploadMenu"));
+        auto* drop = sftpPane->findChild<QQuickItem*>(QStringLiteral("sftpUploadDropArea"));
+        QVERIFY(upload && drop);
+        QCOMPARE(upload->property("initModel").toList().size(), 2);
+        QVERIFY(!drop->isEnabled());
+
+        // 先完成视口换绑和初始尺寸同步，避免启动时的重排改变测试输入。
+        QTRY_COMPARE(pane->core()->screenSize(), std::make_pair(terminal->gridColumns(), terminal->gridRows()));
+        QByteArray input;
+        for (int i = 0; i < 80; ++i)
+            input += (i == 10 || i == 30 || i == 50) ? "needle\r\n" : "other\r\n";
+        QVERIFY(pane->core()->writeInput(input).fullyAccepted());
+        QVERIFY(pane->core()->waitForIdle());
 
         // 1. 终端内 Ctrl+F 打开搜索栏，Ctrl+Shift+F 不再打开搜索栏；右键菜单文案含快捷键提示。
         terminal->forceActiveFocus();
@@ -671,6 +695,11 @@ private slots:
         auto* contextMenu = window->findChild<QObject*>(QStringLiteral("terminalContextMenu"));
         QVERIFY(contextMenu);
         const QVariantList menuItems = contextMenu->property("initModel").toList();
+        QStringList keys;
+        for (const auto& item : menuItems)
+            keys << item.toMap().value(QStringLiteral("key")).toString();
+        QVERIFY(keys.contains(QStringLiteral("scrollTop")));
+        QVERIFY(keys.contains(QStringLiteral("scrollBottom")));
         QString actualFindLabel;
         for (const QVariant& item : menuItems) {
             const auto map = item.toMap();
@@ -974,6 +1003,162 @@ private slots:
         window->close();
     }
 
+    void sftpFolderDropUsesOverwriteConfirmation()
+    {
+        PromptService prompts;
+        prompts.setUiPresenterAvailable(true);
+        SshConfig config;
+        config.host = QStringLiteral("localhost");
+        SshTransport ssh(config);
+        SftpPanelController panel(&prompts);
+        panel.setSessionContext(QStringLiteral("test"), &ssh);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&panel)}
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* area = window->findChild<QQuickItem*>(QStringLiteral("sftpUploadDropArea"));
+        auto* backend = panel.findChild<SftpSession*>();
+        QVERIFY(area && backend);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SftpFileInfo entry;
+        entry.name = QFileInfo(dir.path()).fileName();
+        entry.path = QStringLiteral("/") + entry.name;
+        SshTransportTestAccess::connected(ssh);
+        emit backend->connected(QStringLiteral("/"));
+        emit backend->directoryListed(QStringLiteral("/"), {entry});
+        QVERIFY(area->isEnabled() && area->isVisible());
+        const auto pos = itemCenterInWindow(area);
+        QMimeData data;
+        data.setUrls({QUrl::fromLocalFile(dir.path())});
+        QDragEnterEvent enter(pos, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(pos, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(window, &drop);
+        QVERIFY(drop.isAccepted());
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), false);
+        QVERIFY(!panel.transferActive());
+
+        auto* pane = window->findChild<QQuickItem*>(QStringLiteral("sftpPane"));
+        auto* list = window->findChild<QQuickItem*>(QStringLiteral("sftpFileList"));
+        QVERIFY(pane && list);
+        SftpFileInfo b, c;
+        b.name = QStringLiteral("b");
+        b.path = QStringLiteral("/b");
+        c.name = QStringLiteral("c");
+        c.path = QStringLiteral("/c");
+        emit backend->directoryListed(QStringLiteral("/"), {entry, b, c});
+        QTRY_COMPARE(list->property("count").toInt(), 3);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > 70);
+        const auto rowCenter = [list](int row) {
+            return list->mapToScene(QPointF(20, 13 + row * 27)).toPoint();
+        };
+        QTRY_VERIFY(list->height() > 80);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, rowCenter(0));
+        QCOMPARE(pane->property("selectionCount").toInt(), 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, rowCenter(1));
+        QCOMPARE(pane->property("selectionCount").toInt(), 2);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, rowCenter(1));
+        QCOMPARE(pane->property("selectionCount").toInt(), 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, rowCenter(0));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::ShiftModifier, rowCenter(2));
+        QCOMPARE(pane->property("selectionCount").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Home);
+        QCOMPARE(pane->property("selectionCount").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(pane->property("selectionCount").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Delete);
+        QVERIFY(!prompts.hasActivePrompt());
+        emit backend->directoryListed(QStringLiteral("/new"), {});
+        QCOMPARE(pane->property("selectionCount").toInt(), 0);
+    }
+
+    void paneZoomAndSearchAreIndependent()
+    {
+        PromptService prompts;
+        WorkspaceController workspace(&prompts);
+        const auto first = workspace.createLocalShellTab(QStringLiteral("A"), {}, false);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)}
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* item = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        auto* bar = window->findChild<QQuickItem*>(QStringLiteral("terminalInlineSearchBar"));
+        auto* input = window->findChild<QQuickItem*>(QStringLiteral("terminalSearchInput"));
+        QVERIFY(item && bar && input);
+        const auto columns = item->gridColumns();
+        item->zoomIn();
+        item->zoomIn();
+        const auto zoomed = item->gridColumns();
+        QVERIFY(zoomed < columns);
+        item->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QTRY_VERIFY(bar->isVisible());
+        auto* pane = workspace.activePane();
+        QTRY_COMPARE(pane->sessionState(), SessionState::Running);
+        pane->detachTransport();
+        QTRY_COMPARE(pane->sessionState(), SessionState::Closed);
+        QVERIFY(pane->core()->writeInput("\r\nuniqueQuery uniqueQuery\r\n").fullyAccepted());
+        QVERIFY(pane->core()->waitForIdle());
+        input->setProperty("text", QStringLiteral("uniqueQuery"));
+        QTRY_COMPARE(item->searchMatchCount(), 2);
+        QTRY_COMPARE(item->searchCurrentIndex(), 0);
+        item->findNext();
+        QCOMPARE(item->searchCurrentIndex(), 1);
+        const auto second = workspace.createLocalShellTab(QStringLiteral("B"), {}, false);
+        QCOMPARE(item->gridColumns(), columns);
+        QVERIFY(!bar->isVisible());
+        QCOMPARE(input->property("text").toString(), QString{});
+        workspace.activatePane(first);
+        QCOMPARE(item->gridColumns(), zoomed);
+        QVERIFY(bar->isVisible());
+        QCOMPARE(input->property("text").toString(), QStringLiteral("uniqueQuery"));
+        QTRY_COMPARE(item->searchCurrentIndex(), 1);
+        workspace.activatePane(second);
+        QVERIFY(!bar->isVisible());
+    }
+
+    void serialHighlightFollowsActivePane()
+    {
+        RuntimeConfig config;
+        config.transportKind = TransportKind::Serial;
+        TerminalSession session(config);
+        TerminalPaneController serial(&session), shell;
+        QQuickWindow window;
+        window.resize(480, 180);
+        TerminalItem item(window.contentItem());
+        item.setSize(window.size());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto hasErrorColor = [&] {
+            const auto image = window.grabWindow();
+            for (int y = 0; y < image.height(); ++y) {
+                for (int x = 0; x < image.width(); ++x) {
+                    const auto color = image.pixelColor(x, y);
+                    if (color.red() > 180 && color.red() > color.green() + 65)
+                        return true;
+                }
+            }
+            return false;
+        };
+        serial.bindView(&item);
+        QVERIFY(serial.core()->writeInput("ERROR").fullyAccepted());
+        QVERIFY(serial.core()->waitForIdle());
+        QTRY_VERIFY_WITH_TIMEOUT(hasErrorColor(), 2000);
+        shell.bindView(&item);
+        QVERIFY(shell.core()->writeInput("ERROR").fullyAccepted());
+        QVERIFY(shell.core()->waitForIdle());
+        QTRY_VERIFY_WITH_TIMEOUT(!hasErrorColor(), 2000);
+    }
+
     void multiTabTitleBarLayout()
     {
         PromptService prompts;
@@ -1024,6 +1209,44 @@ private slots:
             QVERIFY(!img.isNull() && img.save(previewPath));
         }
 
+        // 右键后台标签，编辑目标必须是该标签而非当前页。
+        auto* menu = window->findChild<QObject*>(QStringLiteral("tabContextMenu"));
+        QVERIFY(menu);
+        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier,
+                          tabList->mapToScene(QPointF(40, 14)).toPoint());
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(window->property("contextMenuTabPaneId").toString(), firstId);
+        const auto menuKeys = [menu] {
+            QStringList keys;
+            for (const auto& item : menu->property("initModel").toList()) {
+                const auto entry = item.toMap();
+                keys << entry.value(QStringLiteral("key"), entry.value(QStringLiteral("type"))).toString();
+            }
+            return keys;
+        };
+        const QStringList common{QStringLiteral("edit"), QStringLiteral("divider"),
+                                 QStringLiteral("close"), QStringLiteral("closeOthers")};
+        window->setProperty("contextMenuTabConnected", true);
+        window->setProperty("contextMenuTabCanReconnect", false);
+        QCOMPARE(menuKeys(), common);
+        window->setProperty("contextMenuTabCanReconnect", true);
+        QCOMPARE(menuKeys(), QStringList{QStringLiteral("disconnect")} + common);
+        window->setProperty("contextMenuTabConnected", false);
+        QCOMPARE(menuKeys(), QStringList{QStringLiteral("reconnect")} + common);
+        for (const auto& item : menu->property("initModel").toList()) {
+            const auto entry = item.toMap();
+            if (entry.contains(QStringLiteral("key")))
+                QVERIFY(entry.value(QStringLiteral("iconSource")).toInt() > 0);
+        }
+        QVERIFY(QMetaObject::invokeMethod(menu, "clickMenu", Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("edit")),
+                                          Q_ARG(QVariant, QVariant{}), Q_ARG(QVariant, QVariant{})));
+        auto* submit = window->findChild<QQuickItem*>(QStringLiteral("connectionSubmitButton"));
+        QVERIFY(submit);
+        QTRY_VERIFY(submit->isVisible());
+        QCOMPARE(workspace.activePaneId(), thirdId);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!submit->isVisible());
+
         // 切换至第 1 个标签并验证 activeIndex 更新
         workspace.activatePane(firstId);
         QTRY_COMPARE(workspace.activeIndex(), 0);
@@ -1039,6 +1262,25 @@ private slots:
         QVERIFY2(newBtnRight <= sftpLeft + 1.0,
                  qPrintable(QStringLiteral("New button overlapped right toolbar: %1 > %2")
                                 .arg(newBtnRight).arg(sftpLeft)));
+
+        const QPoint start = tabList->mapToScene(QPointF(30, 14)).toPoint();
+        dragWindowPoints(window, start, start + QPoint(235, 0));
+        QTRY_VERIFY_WITH_TIMEOUT(workspace.activeIndex() > 0, 1500);
+        QCOMPARE(workspace.activePaneId(), firstId);
+        const int movedIndex = workspace.activeIndex();
+
+        // 当前页原位重连后，复用的终端视口必须绑定新会话。
+        const auto replacement = workspace.createLocalShellTab(QStringLiteral("Edited"), {}, false, 0, {}, firstId);
+        QVERIFY(!replacement.isEmpty());
+        QCOMPARE(workspace.activeIndex(), movedIndex);
+        QCOMPARE(workspace.activePaneId(), replacement);
+        QCOMPARE(workspace.rowCount(), 3);
+        auto* viewport = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        QVERIFY(viewport);
+        QTRY_COMPARE(viewport->core(), workspace.activePane()->core());
+        workspace.closeOtherPanes(replacement);
+        QCOMPARE(workspace.rowCount(), 1);
+        QVERIFY(!menuKeys().contains(QStringLiteral("closeOthers")));
 
         window->close();
     }

@@ -251,6 +251,29 @@ private slots:
             return true;
         };
 
+        auto* serialPicker = overlay->findChild<QObject*>(QStringLiteral("serialMultiPicker"));
+        QVERIFY(serialPicker);
+        auto* form = overlay->findChild<QObject*>(QStringLiteral("serialConnectionForm"));
+        auto* multi = overlay->findChild<QObject*>(QStringLiteral("serialBatchMode"));
+        QVERIFY(form && multi);
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "openNew", Q_ARG(QVariant, QVariant(2))));
+        form->setProperty("serialPorts", QStringList{QStringLiteral("testA"), QStringLiteral("testB")});
+        multi->setProperty("checked", true);
+        auto picker = engine.newQObject(serialPicker);
+        for (const auto& port : {QStringLiteral("testA"), QStringLiteral("testB"), QStringLiteral("testA")})
+            picker.property(QStringLiteral("appendTag")).callWithInstance(picker, {QJSValue(port)});
+        // 用脚本替身捕获提交参数，不启动真实串口。
+        const auto mock = engine.evaluate(QStringLiteral(
+            "({ calls: [], createSerialTab: function() { this.calls.push(Array.from(arguments)); return 'tab'; } })"));
+        auto jsForm = engine.newQObject(form);
+        const auto result = jsForm.property(QStringLiteral("submit")).callWithInstance(
+            jsForm, {mock, QJSValue(QString{}), QJSValue(QString{})});
+        QCOMPARE(result.toString(), QString{});
+        const auto calls = mock.property(QStringLiteral("calls")).toVariant().toList();
+        QCOMPARE(calls.size(), 2);
+        QCOMPARE(calls[0].toList().first().toString(), QStringLiteral("testA"));
+        QCOMPARE(calls[1].toList().first().toString(), QStringLiteral("testB"));
+        QCOMPARE(calls[0].toList().mid(1), calls[1].toList().mid(1));
         SerialConfig serial;
         serial.portName = QStringLiteral("ttyTest");
         serial.baudRate = 1500000;
@@ -272,6 +295,7 @@ private slots:
             const QString id = model.recordSession(runtime);
             const QVariant data = model.sessionDataForEdit(id);
             QVERIFY(QMetaObject::invokeMethod(dialog.get(), "openEdit", Q_ARG(QVariant, data)));
+            QVERIFY(!form->property("batchMode").toBool());
             QVERIFY(QMetaObject::invokeMethod(dialog.get(), "submitForm"));
             QVERIFY(!dialog->property("open").toBool());
             QCOMPARE(model.findById(id)->runtimeSnapshot.transport, runtime.transport);
@@ -290,6 +314,53 @@ private slots:
                 QTRY_VERIFY_WITH_TIMEOUT(messageFullyVisible(), 1000);
             }
         }
+        // 右键编辑未保存的后台标签，不切换当前页，也不写入历史。
+        const int savedCount = model.totalCount();
+        const auto target = workspace.createLocalShellTab(QStringLiteral("Build"), dir.path(), false);
+        const auto other = workspace.createLocalShellTab(QStringLiteral("Other"), {}, false);
+        QVariantMap data = workspace.paneDataForEdit(target);
+        QCOMPARE(data.value(QStringLiteral("label")).toString(), QStringLiteral("Build"));
+        QCOMPARE(data.value(QStringLiteral("workingDirectory")).toString(), dir.path());
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "openEdit", Q_ARG(QVariant, QVariant(data))));
+        QCOMPARE(dialog->property("editingPaneId").toString(), target);
+        dialog->setProperty("open", false);
+        QCOMPARE(workspace.index(0, 0).data(WorkspaceController::PaneIdRole).toString(), target);
+        data.insert(QStringLiteral("label"), QStringLiteral("Updated"));
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "openEdit", Q_ARG(QVariant, QVariant(data))));
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "submitForm"));
+        QVERIFY(!dialog->property("open").toBool());
+        QCOMPARE(workspace.rowCount(), 2);
+        QCOMPARE(workspace.activePaneId(), other);
+        QCOMPARE(workspace.index(0, 0).data(WorkspaceController::TitleRole).toString(), QStringLiteral("Updated"));
+        QCOMPARE(model.totalCount(), savedCount);
+
+        // 提交前目标被关闭时，不得新建标签或覆盖另一个会话。
+        const QVariant stale = workspace.paneDataForEdit(other);
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "openEdit", Q_ARG(QVariant, stale)));
+        workspace.closePane(other);
+        const auto remaining = workspace.activePaneId();
+        QVERIFY(QMetaObject::invokeMethod(dialog.get(), "submitForm"));
+        QVERIFY(dialog->property("open").toBool());
+        QVERIFY(!dialog->property("validationError").toString().isEmpty());
+        QCOMPARE(workspace.rowCount(), 1);
+        QCOMPARE(workspace.activePaneId(), remaining);
+        QCOMPARE(model.totalCount(), savedCount);
+    }
+
+    void closeOthersRequiresExistingTarget()
+    {
+        PromptService prompts;
+        WorkspaceController workspace(&prompts);
+        const auto closed = workspace.createLocalShellTab(QStringLiteral("A"), {}, false);
+        const auto keep = workspace.createLocalShellTab(QStringLiteral("B"), {}, false);
+        const auto active = workspace.createLocalShellTab(QStringLiteral("C"), {}, false);
+        workspace.closePane(closed);
+        workspace.closeOtherPanes(closed);
+        QCOMPARE(workspace.rowCount(), 2);
+        QCOMPARE(workspace.activePaneId(), active);
+        workspace.closeOtherPanes(keep);
+        QCOMPARE(workspace.rowCount(), 1);
+        QCOMPARE(workspace.activePaneId(), keep);
     }
 
     void invalidConfigDoesNotStartOrRecord()
@@ -444,6 +515,7 @@ private slots:
     void sshKeepAliveSecondsRoundTripAndNoPlaintextPassword();
     void sessionHistoryModelFilterRemoveAndRelaxedPermissions();
     void workspaceTabsDedupAndHotAppearance();
+    void terminalTitleUpdatesOnlyTabText();
     void backgroundTabOutputMarksAndClearsActivity();
     void legacyCompatibilityRegressions();
 
@@ -763,6 +835,42 @@ void M3WorkspaceTests::workspaceTabsDedupAndHotAppearance()
     workspace.closeAllPanes();
     QCOMPARE(workspace.rowCount(), 0);
     QVERIFY(workspace.activePane() == nullptr);
+}
+
+void M3WorkspaceTests::terminalTitleUpdatesOnlyTabText()
+{
+    PromptService prompts;
+    WorkspaceController workspace(&prompts);
+    const auto first = workspace.createLocalShellTab(QStringLiteral("First"), {}, false);
+    // 显式命名的会话锁定标签，OSC 标题只更新未命名会话的标签文字。
+    const auto second = workspace.createLocalShellTab({}, {}, false);
+    auto* pane = workspace.activePane();
+    QVERIFY(pane && pane->session());
+    const QString sessionLabel = pane->title();
+    QSignalSpy changes(&workspace, &QAbstractItemModel::dataChanged);
+    int panelUpdates = 0;
+    QObject receiver;
+    connect(&workspace, &WorkspaceController::activeSshContextChanged, &receiver, [&] { ++panelUpdates; });
+    connect(&workspace, &WorkspaceController::activeSerialContextChanged, &receiver, [&] { ++panelUpdates; });
+    QSignalSpy recording(&workspace, &WorkspaceController::activeRecordingTargetChanged);
+    emit pane->session()->titleChanged(QStringLiteral("\u280b build"));
+    emit pane->session()->titleChanged(QStringLiteral("\u2819 build"));
+    emit pane->session()->titleChanged(QStringLiteral("\u2819 build"));
+    QCOMPARE(changes.size(), 2);
+    for (const auto& change : changes) {
+        QCOMPARE(change.at(0).toModelIndex(), workspace.index(1, 0));
+        QCOMPARE(change.at(2).value<QList<int>>(), QList<int>{WorkspaceController::TitleRole});
+    }
+    QCOMPARE(workspace.index(1, 0).data(WorkspaceController::TitleRole).toString(),
+             QStringLiteral("\u2819 build"));
+    QCOMPARE(panelUpdates, 0);
+    QCOMPARE(pane->sessionLabel(), sessionLabel);
+    QCOMPARE(workspace.deduplicateDisplayTitle(sessionLabel), sessionLabel + QStringLiteral(":2"));
+    QCOMPARE(recording.size(), 0);
+    workspace.activatePane(first);
+    workspace.activatePane(second);
+    QCOMPARE(recording.size(), 2);
+    QCOMPARE(recording.last().at(1).toString(), sessionLabel);
 }
 
 void M3WorkspaceTests::backgroundTabOutputMarksAndClearsActivity()

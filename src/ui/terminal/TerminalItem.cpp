@@ -194,13 +194,13 @@ void TerminalItem::setCore(TerminalCore* core)
     _layout.clear();
     _pendingLayout.clear();
     _layoutColumns = 0;
+    clearSearch();
     _core = core;
     _scrollOffset = 0;
     _scrollAnchorLine = 0;
     _anchorCell = 0;
     _handoff.recordScroll(0, 0, 0);
     invalidateLinkHoverCache();
-    clearSearch();
     if (!_preeditText.isEmpty()) {
         _preeditText.clear();
         emit preeditTextChanged();
@@ -754,6 +754,7 @@ void TerminalItem::findText(const QString& query, bool caseSensitive)
     _searchCurrentIndex = -1;
     _searchBackwardsOnFirstMatch = false;
     _searchJumpPending = false;
+    _preferredSearchIndex = 0;
     _searchQuery = query;
     _searchCaseSensitive = caseSensitive;
     if (_core && !query.isEmpty())
@@ -761,9 +762,10 @@ void TerminalItem::findText(const QString& query, bool caseSensitive)
     emit searchStateChanged();
 }
 
-void TerminalItem::findTextNow(const QString& query, bool caseSensitive)
+void TerminalItem::findTextNow(const QString& query, bool caseSensitive, int preferredIndex)
 {
     findText(query, caseSensitive);
+    _preferredSearchIndex = std::max(0, preferredIndex);
     if (_core && !query.isEmpty())
         submitSearch();
 }
@@ -847,9 +849,9 @@ void TerminalItem::handleSearchBatch(const NovaTerm::SearchBatch& batch)
             jumpToSearchMatch(static_cast<int>(_searchMatches.size()) - 1);
             return;
         }
-        if (_historyMatchCount > 0 || batch.completed) {
+        if (_historyMatchCount > _preferredSearchIndex || batch.completed) {
             _searchJumpPending = false;
-            jumpToSearchMatch(0);
+            jumpToSearchMatch(std::min(_preferredSearchIndex, searchMatchCount() - 1));
             return;
         }
     }
@@ -1053,6 +1055,7 @@ QSGNode* TerminalItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* /*
     state.itemSize = size();
     state.devicePixelRatio = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     state.font = _font;
+    state.highlightRules = _highlightRules;
     state.scheme = _scheme;
     state.scheme.background = _backgroundColor;
     state.frameSequence = _frameSequence;
@@ -1313,6 +1316,48 @@ QPoint TerminalItem::itemPosToCell(const QPointF& pos) const
     const int col = std::clamp(int(std::floor(pos.x() / _cellWidth)), 0, std::max(0, _gridColumns - 1));
     const int row = std::clamp(int(std::floor(pos.y() / _cellHeight)), 0, std::max(0, _gridRows - 1));
     return {col, row};
+}
+
+void TerminalItem::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (!_core || event->button() != Qt::LeftButton
+        || (!event->modifiers().testFlag(Qt::ShiftModifier)
+            && _core->mouseTrackingMode() != NovaTerm::MouseTrackingMode::None)) {
+        // 第二次点击的按下已由 mousePressEvent 处理（含 VT 鼠标上报），这里不再重复转发。
+        QQuickItem::mouseDoubleClickEvent(event);
+        return;
+    }
+    if (_layoutQueued)
+        refreshLayout();
+    const QPoint cell = itemPosToCell(event->position());
+    const int row = cell.y() - _scrollOffset;
+    const auto selectWord = [this, row, col = cell.x()](const NovaTerm::Cell* cells, int count) {
+        const auto inWord = [cells](int i) {
+            return cells[i].isWideContinuation() || (cells[i].chars[0] && cells[i].chars[0] != ' ');
+        };
+        if (col >= count || !inWord(col))
+            return;
+        int first = col, last = col;
+        while (first > 0 && inWord(first - 1))
+            --first;
+        while (last + 1 < count && inWord(last + 1))
+            ++last;
+        _selection = {true, row, first, row, last};
+        projectSelection();
+        copySelection();
+        update();
+    };
+    clearSelection();
+    if (row >= 0) {
+        const auto cells = _core->screenRowSnapshot(row);
+        selectWord(cells.data(), static_cast<int>(cells.size()));
+    } else if (-row <= _layout.size()) {
+        const auto& part = _layout[_layout.size() + row];
+        const auto line = _core->scrollbackSnapshot().lineById(part.lineId, NovaTerm::HistoryReadMode::CacheOnly);
+        if (line && part.endCell <= qsizetype(line->cells.size()) && part.endCell > part.startCell)
+            selectWord(line->cells.data() + part.startCell, int(part.endCell - part.startCell));
+    }
+    event->accept();
 }
 
 void TerminalItem::mousePressEvent(QMouseEvent* event)

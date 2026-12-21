@@ -7,6 +7,7 @@
  */
 #pragma once
 
+#include "TerminalColorScheme.h"
 #include <QRegularExpression>
 #include <QString>
 #include <QVector>
@@ -28,6 +29,22 @@ enum class TerminalHighlightRole
     Network,
     Path
 };
+
+inline QColor terminalHighlightColor(TerminalHighlightRole role, const TerminalColorScheme& scheme)
+{
+    switch (role) {
+    case TerminalHighlightRole::Error: return QColor("#F87171");
+    case TerminalHighlightRole::Warning: return QColor("#FBBF24");
+    case TerminalHighlightRole::Success: return QColor("#34D399");
+    case TerminalHighlightRole::Info: return QColor("#3B82F6");
+    case TerminalHighlightRole::Debug: return QColor("#A78BFA");
+    case TerminalHighlightRole::Network: return QColor("#EC4899");
+    case TerminalHighlightRole::Path: return scheme.background.lightness() < 128
+        ? QColor("#5EEAD4") : QColor("#006B61");
+    case TerminalHighlightRole::Prompt: return scheme.foreground;
+    }
+    return scheme.foreground;
+}
 
 // 单条高亮规则：正则 + 角色 + 可选数据驱动字面量前置过滤。
 // prefilterLiterals 为空时始终直接运行正则（保证零漏判）；非空时仅当行文本

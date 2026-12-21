@@ -3176,6 +3176,10 @@ Overwrite it?</source>
 <context>
     <name>SerialForm</name>
     <message>
+        <source>Multi-select</source>
+        <translation>多选</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/qml/dialogs/SerialForm.qml" line="+51"/>
         <source>Please enter or select a serial port.</source>
         <translation>请输入或选择串口。</translation>

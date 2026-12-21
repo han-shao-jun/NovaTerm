@@ -27,7 +27,7 @@ Item {
     property color mutedTextColor: HusTheme.Primary.colorTextSecondary
     property color connectedActiveColor: Tokens.colorSuccess
     property color connectedInactiveColor: Tokens.alpha(connectedActiveColor, 0.68)
-    property color disconnectedColor: Tokens.colorWarning
+    property color disconnectedColor: Tokens.colorDanger
     property color toolHoverColor: Tokens.alpha(activeTextColor, 0.10)
     property color closeHoverBg: Tokens.alpha(Tokens.colorDanger, 0.16)
     property color closeHoverIcon: Tokens.colorDanger
@@ -167,7 +167,29 @@ Item {
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                     cursorShape: Qt.PointingHandCursor
+                    preventStealing: true
+                    property real pressX: 0
+                    property bool dragging: false
+                    onPressed: function(mouse) {
+                        pressX = mouse.x;
+                        dragging = false;
+                    }
+                    onPositionChanged: function(mouse) {
+                        if ((mouse.buttons & Qt.LeftButton) && !dragging
+                                && Math.abs(mouse.x - pressX) >= Qt.styleHints.startDragDistance)
+                            dragging = true;
+                    }
+                    onReleased: function(mouse) {
+                        if (!dragging || mouse.button !== Qt.LeftButton)
+                            return;
+                        const pt = mapToItem(tabListView.contentItem, mouse.x, mouse.y);
+                        const target = tabListView.indexAt(pt.x, pt.y);
+                        if (target >= 0 && target !== tabChip.index)
+                            tabsRoot.workspaceController.movePane(tabChip.index, target);
+                    }
                     onClicked: function(mouse) {
+                        if (dragging)
+                            return;
                         if (mouse.button === Qt.MiddleButton) {
                             if (tabsRoot.workspaceController)
                                 tabsRoot.workspaceController.closePane(tabChip.paneId);
@@ -226,7 +248,12 @@ Item {
                             : tabsRoot.disconnectedColor
 
                         ParallelAnimation {
-                            running: !tabChip.active && tabChip.hasActivity
+                            running: !tabChip.active && tabChip.hasActivity && tabChip.connected
+                                && statusDot.visible && tabsRoot.Window.window !== null
+                                && tabsRoot.Window.visibility !== Window.Minimized
+                                && tabsRoot.Window.visibility !== Window.Hidden
+                                && tabChip.x + tabContentRow.x + statusDot.x + statusDot.width > tabListView.contentX
+                                && tabChip.x + tabContentRow.x + statusDot.x < tabListView.contentX + tabListView.width
                             loops: Animation.Infinite
                             onRunningChanged: {
                                 if (!running) {

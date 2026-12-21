@@ -191,6 +191,7 @@ void TerminalRenderNode::sync(const TerminalSgSyncState& state)
     }
     // 尺寸、配色或帧序变化会改变每行裁剪与颜色，所有行实例都要重建。
     if (_syncState.itemSize != state.itemSize
+        || _syncState.highlightRules != state.highlightRules
         || _syncState.scheme.background != state.scheme.background
         || _syncState.scheme.foreground != state.scheme.foreground
         || _syncState.frameSequence != state.frameSequence) {
@@ -534,6 +535,29 @@ void TerminalRenderNode::rebuildRow(int row, RowInstanceCache& cache)
     const auto& cells = *appliedRows[rowIdx];
     const int maxCol = std::min(_rowTracker.columns(), static_cast<int>(cells.size()));
 
+    // 只在失效行重建时匹配。按 UTF-16 偏移映射宽字符和组合字符，顺序消费有序区间。
+    QVector<TerminalHighlightSpan> highlights;
+    if (_syncState.highlightRules) {
+        _highlightText.resize(0);
+        _highlightText.reserve(maxCol);
+        _highlightOffsets.resize(maxCol + 1);
+        for (int c = 0; c < maxCol; ++c) {
+            _highlightOffsets[c] = _highlightText.size();
+            const auto& cell = cells[std::size_t(c)];
+            if (cell.isWideContinuation())
+                continue;
+            if (!cell.chars[0])
+                _highlightText.append(QLatin1Char(' '));
+            for (const auto cp : cell.chars) {
+                if (!cp)
+                    break;
+                _highlightText.append(QChar::fromUcs4(cp));
+            }
+        }
+        _highlightOffsets[maxCol] = _highlightText.size();
+        highlights = terminalHighlightSpans(*_syncState.highlightRules, _highlightText);
+    }
+    qsizetype highlight = 0;
     for (int c = 0; c < maxCol; ++c) {
         const Cell& cell = cells[static_cast<std::size_t>(c)];
         if (cell.isWideContinuation())
@@ -547,6 +571,12 @@ void TerminalRenderNode::rebuildRow(int row, RowInstanceCache& cache)
         QColor bg = resolveTerminalColor(cell.background, false);
         if (cell.attributes.reverse)
             std::swap(fg, bg);
+        if (highlight < highlights.size()) {
+            while (highlight < highlights.size() && highlights[highlight].end <= _highlightOffsets[c])
+                ++highlight;
+            if (highlight < highlights.size() && highlights[highlight].start < _highlightOffsets[c + 1])
+                fg = terminalHighlightColor(highlights[highlight].role, scheme);
+        }
         if (cell.attributes.conceal)
             fg = bg;
 

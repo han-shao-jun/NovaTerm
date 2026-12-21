@@ -27,7 +27,7 @@ ColumnLayout {
         telnetLabelInput.text = data.label || "";
     }
 
-    function submit(workspaceController, editingSessionId) {
+    function submit(workspaceController, editingSessionId, editingPaneId) {
         const host = telnetHostInput.text.trim();
         if (host.length === 0) {
             return qsTr("Please enter the Telnet host.");
@@ -42,8 +42,8 @@ ColumnLayout {
         } else {
             const paneId = workspaceController.createTelnetTab(
                 host, telnetPortSpin.value, telnetKeepAliveSpin.value,
-                telnetLabelInput.text, true, termType,
-                telnetNawsCheck.checked, telnetBinaryCheck.checked);
+                telnetLabelInput.text, !editingPaneId, termType,
+                telnetNawsCheck.checked, telnetBinaryCheck.checked, editingPaneId);
             if (!paneId)
                 return workspaceController.lastCreateError() || qsTr("Could not open the Telnet session.");
         }

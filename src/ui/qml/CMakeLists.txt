@@ -97,6 +97,7 @@ qt_add_executable(NovaTermQml
     ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.h
     ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+    ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
     ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
     ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h

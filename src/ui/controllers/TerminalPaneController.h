@@ -39,10 +39,13 @@ class PromptService;
 class TerminalPaneController : public QObject
 {
     Q_OBJECT
+    // 仅在切换窗格时保存搜索栏状态，不保留结果集。
+    Q_PROPERTY(QVariantMap savedSearch MEMBER _savedSearch)
     Q_PROPERTY(QString paneId READ paneId CONSTANT)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
     Q_PROPERTY(int sessionState READ sessionStateInt NOTIFY sessionStateChanged)
     Q_PROPERTY(bool canReconnect READ canReconnect NOTIFY sessionStateChanged)
+    Q_PROPERTY(bool canTransferFiles READ canTransferFiles NOTIFY sessionStateChanged)
     Q_PROPERTY(bool connected READ isConnected NOTIFY sessionStateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
@@ -65,7 +68,12 @@ public:
 
     [[nodiscard]] QString paneId() const { return _paneId; }
     [[nodiscard]] QString title() const { return _title.isEmpty() ? QStringLiteral("Terminal") : _title; }
-    /** @brief 设置标签和标题策略。仅自定义标签阻止 OSC 覆盖。 */
+    // 会话名供面板和录制使用，不随终端 OSC 标题变化。
+    [[nodiscard]] QString sessionLabel() const
+    {
+        return _sessionLabel.isEmpty() ? QStringLiteral("Terminal") : _sessionLabel;
+    }
+    /** @brief 同时设置会话名、标签和标题策略。仅自定义标签阻止 OSC 覆盖。 */
     void setDisplayTitle(const QString& title, bool lockCustomTitle);
     void applyAppearance(const TerminalColorScheme& scheme, const QFont& font);
     /** @brief 应用历史压缩策略（terminal.historyCompression.enabled）。 */
@@ -78,6 +86,7 @@ public:
     [[nodiscard]] SessionState sessionState() const;
     [[nodiscard]] int sessionStateInt() const { return static_cast<int>(sessionState()); }
     [[nodiscard]] bool canReconnect() const;
+    [[nodiscard]] bool canTransferFiles() const;
     [[nodiscard]] bool isConnected() const;
     [[nodiscard]] QString lastError() const { return _lastError; }
 
@@ -87,7 +96,7 @@ public:
 
     /** @brief 启动本地 Shell（通过 LocalShellTransport，复用统一数据通路）。 */
     Q_INVOKABLE bool startLocalShell();
-    bool startLocalShell(const LocalShellConfig& config);
+    bool startLocalShell(const LocalShellConfig& config, RuntimeConfig runtime = {});
 
     /** @brief 附着远程传输层（SSH / Telnet / Serial）；成功时交由 Session adopt。 */
     bool attachTransport(ITransport* transport,
@@ -114,10 +123,12 @@ private:
     void initCommon();
     void connectSessionSignals();
     void wireHostKeyPrompt(ITransport* transport);
+    void syncHighlightRules();
     void flushPendingResize();
     [[nodiscard]] bool isFileTransferInputBlocked() const;
 
     QString _paneId{QUuid::createUuid().toString(QUuid::WithoutBraces)};
+    QString _sessionLabel;
     QString _title;
     bool _customTitleLocked{false};
     QString _lastError;
@@ -132,6 +143,12 @@ private:
 
     QPointer<TerminalSession> _session;
     QPointer<TerminalItem> _boundView;
+    QVariantMap _savedSearch;
+    int _zoomSteps{0};
+    int _savedOffset{0};
+    quint64 _savedLine{0};
+    qsizetype _savedCell{0};
+    quint64 _savedGeneration{0};
     bool _ownsSession{true};
     bool _closed{false};
 

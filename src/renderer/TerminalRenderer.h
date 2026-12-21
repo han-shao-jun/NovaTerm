@@ -450,7 +450,6 @@ private:
     // ── 颜色转换 ──────────────────────────────────────────────
     QColor terminalColorToQColor(const NovaTerm::TerminalColor& color,
                                  bool foreground) const;
-    QColor highlightColor(NovaTerm::TerminalHighlightRole role) const;
 
     /**
      * @brief 计算每列的关键词高亮角色。

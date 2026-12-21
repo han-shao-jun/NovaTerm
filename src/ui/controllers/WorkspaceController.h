@@ -20,6 +20,7 @@
 #include <QVector>
 #include <memory>
 
+enum class TransportKind;
 class ITransport;
 class SerialFileTransferController;
 class SessionDirectory;
@@ -96,11 +97,15 @@ public:
     void syncActiveSshPath(const QString& path);
     void requestActiveSshWorkingDirectory();
 
+    /** @brief 返回当前标签的非敏感编辑参数；创建接口传入 replacePaneId 时只替换原标签，不写历史。 */
+    Q_INVOKABLE QVariantMap paneDataForEdit(const QString& paneId) const;
+
     Q_INVOKABLE QString createLocalShellTab(const QString& label = {},
                                             const QString& workingDir = {},
                                             bool saveHistory = true,
                                             int shellType = 0,
-                                            const QString& wslDistribution = {});
+                                            const QString& wslDistribution = {},
+                                            const QString& replacePaneId = {});
 
     /** @brief 补输仅接受凭据，连接参数来自发起请求时的历史记录。 */
     Q_INVOKABLE QString reconnectSavedSsh(const QString& sessionId, const QString& secret);
@@ -115,7 +120,8 @@ public:
                                      bool saveHistory = true,
                                      const QString& authMethod = {},
                                      const QString& keyPassphrase = {},
-                                     const QString& terminalType = {});
+                                     const QString& terminalType = {},
+                                     const QString& replacePaneId = {});
 
     Q_INVOKABLE QString createTelnetTab(const QString& host,
                                         int port,
@@ -124,7 +130,8 @@ public:
                                         bool saveHistory = true,
                                         const QString& terminalType = {},
                                         bool naws = true,
-                                        bool binaryMode = false);
+                                        bool binaryMode = false,
+                                        const QString& replacePaneId = {});
 
     Q_INVOKABLE QString createSerialTab(const QString& portName,
                                         int baudRate,
@@ -138,7 +145,8 @@ public:
                                         bool saveHistory = true,
                                         const QString& interactivePromptPattern = {},
                                         const QString& interactiveLineEnding = {},
-                                        bool interactiveRemoteEcho = true);
+                                        bool interactiveRemoteEcho = true,
+                                        const QString& replacePaneId = {});
 
     Q_INVOKABLE bool updateSavedLocalShell(const QString& sessionId,
                                            const QString& label,
@@ -189,6 +197,7 @@ public:
      */
     Q_INVOKABLE void requestRemoveSavedSessions(const QStringList& sessionIds);
 
+    Q_INVOKABLE void movePane(int from, int to);
     Q_INVOKABLE void activateIndex(int index);
     Q_INVOKABLE void activatePane(const QString& paneId);
     Q_INVOKABLE void disconnectPane(const QString& paneId);
@@ -198,7 +207,8 @@ public:
     Q_INVOKABLE void closeIndex(int index);
     Q_INVOKABLE void closeAllPanes();
 
-    [[nodiscard]] QString deduplicateDisplayTitle(const QString& baseTitle) const;
+    [[nodiscard]] QString deduplicateDisplayTitle(const QString& baseTitle,
+                                                  const TerminalPaneController* excluded = nullptr) const;
 
 signals:
     void sshAuthenticationRequired(const QString& sessionId);
@@ -223,8 +233,11 @@ private:
     };
 
     HistoryBinding _pendingSsh;
-    QString startSsh(SshConfig cfg, bool saveHistory, const QString& savedId = {});
-    TerminalPaneController* allocatePane(const QString& label, const QString& defaultTitle);
+    QString startSsh(SshConfig cfg, bool saveHistory, const QString& savedId = {},
+                     const QString& replacePaneId = {});
+    /** @brief label 非空时锁定自定义标签；replacePaneId 非空时只允许同类型原位替换。 */
+    TerminalPaneController* allocatePane(const QString& label, const QString& defaultTitle,
+                                         const QString& replacePaneId, TransportKind kind);
     int indexOfPaneId(const QString& paneId) const;
     void notifyRowChanged(TerminalPaneController* pane);
     void emitActivePanelContexts();

@@ -2663,7 +2663,7 @@ void TerminalRenderer::rebuildCommandRow(
                 return;
             const int role = roles.value(column, NovaTerm::NoHighlightRole);
             const QColor color = role == NovaTerm::NoHighlightRole ? QColor()
-                : highlightColor(NovaTerm::TerminalHighlightRole(role));
+                : NovaTerm::terminalHighlightColor(NovaTerm::TerminalHighlightRole(role), _scheme);
             appendCellCommands(column * _cellWidth, 0.0, *cell,
                                color.isValid() ? &color : nullptr,
                                backgrounds, contents);
@@ -3108,23 +3108,6 @@ std::optional<bool> TerminalRenderer::ensureVertexBuffer(int rows, int columns)
     _renderStatistics.bufferPeakBytes = std::max(
         _renderStatistics.bufferPeakBytes, quint64(_vertexBufferSize));
     return true;
-}
-
-QColor TerminalRenderer::highlightColor(
-    NovaTerm::TerminalHighlightRole role) const
-{
-    switch (role) {
-    case NovaTerm::TerminalHighlightRole::Error: return QColor("#F87171");
-    case NovaTerm::TerminalHighlightRole::Warning: return QColor("#FBBF24");
-    case NovaTerm::TerminalHighlightRole::Success: return QColor("#34D399");
-    case NovaTerm::TerminalHighlightRole::Info: return QColor("#3B82F6");
-    case NovaTerm::TerminalHighlightRole::Debug: return QColor("#A78BFA");
-    case NovaTerm::TerminalHighlightRole::Network: return QColor("#EC4899");
-    case NovaTerm::TerminalHighlightRole::Path: return _scheme.background.lightness() < 128
-        ? QColor("#5EEAD4") : QColor("#006B61");
-    case NovaTerm::TerminalHighlightRole::Prompt: return _scheme.foreground;
-    }
-    return _scheme.foreground;
 }
 
 QVector<int> TerminalRenderer::rowHighlightRoles(

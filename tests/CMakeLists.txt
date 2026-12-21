@@ -1479,6 +1479,7 @@ if(BUILD_TESTING)
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+            ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
             ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
@@ -1567,6 +1568,7 @@ if(BUILD_TESTING)
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+            ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h
@@ -1765,6 +1767,7 @@ if(BUILD_TESTING)
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.h
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+            ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
             ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h

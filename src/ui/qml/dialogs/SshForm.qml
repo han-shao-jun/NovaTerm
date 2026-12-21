@@ -41,7 +41,7 @@ ColumnLayout {
         sshLabelInput.text = data.label || "";
     }
 
-    function submit(workspaceController, editingSessionId, reconnecting) {
+    function submit(workspaceController, editingSessionId, reconnecting, editingPaneId) {
         const host = sshHostInput.text.trim();
         const user = sshUserInput.text.trim();
         if (host.length === 0) {
@@ -71,7 +71,7 @@ ColumnLayout {
             const paneId = workspaceController.createSshTab(
                 host, sshPortSpin.value, user, sshPassInput.text,
                 sshKeyInput.text, sshKeepAliveSpin.value, sshLabelInput.text,
-                true, authMethod, sshPassphraseInput.text, termType);
+                !editingPaneId, authMethod, sshPassphraseInput.text, termType, editingPaneId);
             // 控制器在输入边界校验失败时不启动会话、不写历史，并给出原因。
             if (!paneId)
                 return workspaceController.lastCreateError() || qsTr("Could not open the SSH session.");

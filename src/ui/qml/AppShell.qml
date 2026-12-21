@@ -786,7 +786,7 @@ HusWindow {
         mutedTextColor: root.titleBarMuted
         connectedActiveColor: root.tabConnectedActiveColor
         connectedInactiveColor: root.tabConnectedInactiveColor
-        disconnectedColor: Tokens.colorWarning
+        disconnectedColor: Tokens.colorDanger
         toolHoverColor: root.titleBarToolHoverBg
         closeHoverBg: Tokens.alpha(root.titleBarDestructive, HusTheme.isDark ? 0.18 : 0.12)
         closeHoverIcon: root.titleBarDestructive
@@ -1354,19 +1354,22 @@ HusWindow {
     // ── 标签右键菜单 ───────────────────────────────────────────
     HusContextMenu {
         id: tabContextMenu
+        objectName: "tabContextMenu"
         focus: true
         defaultMenuWidth: 172
         initModel: {
             const items = [];
-            if (root.contextMenuTabConnected) {
-                items.push({ label: qsTr("Disconnect"), key: "disconnect" });
-                items.push({ type: "divider" });
-            } else if (root.contextMenuTabCanReconnect) {
-                items.push({ label: qsTr("Reconnect"), key: "reconnect" });
-                items.push({ type: "divider" });
+            if (root.contextMenuTabCanReconnect) {
+                if (root.contextMenuTabConnected)
+                    items.push({ label: qsTr("Disconnect"), key: "disconnect", iconSource: HusIcon.PoweroffOutlined });
+                else
+                    items.push({ label: qsTr("Reconnect"), key: "reconnect", iconSource: HusIcon.ReloadOutlined });
             }
-            items.push({ label: qsTr("Close"), key: "close" });
-            items.push({ label: qsTr("Close Others"), key: "closeOthers" });
+            items.push({ label: qsTranslate("SessionSidebar", "Edit"), key: "edit", iconSource: HusIcon.EditOutlined });
+            items.push({ type: "divider" });
+            items.push({ label: qsTr("Close"), key: "close", iconSource: HusIcon.CloseOutlined });
+            if (titleBarTabs.tabCount > 1)
+                items.push({ label: qsTr("Close Others"), key: "closeOthers", iconSource: HusIcon.CloseOutlined });
             return items;
         }
         onClickMenu: function(deep, menuKey, keyPath, menuData) {
@@ -1376,6 +1379,8 @@ HusWindow {
                 root.workspaceController.disconnectPane(root.contextMenuTabPaneId);
             else if (menuKey === "reconnect")
                 root.workspaceController.reconnectPane(root.contextMenuTabPaneId);
+            else if (menuKey === "edit")
+                root.openConnectionEdit(root.workspaceController.paneDataForEdit(root.contextMenuTabPaneId));
             else if (menuKey === "close")
                 root.workspaceController.closePane(root.contextMenuTabPaneId);
             else if (menuKey === "closeOthers")
@@ -1393,22 +1398,30 @@ HusWindow {
         initModel: {
             const items = [];
             if (root.contextMenuLinkUrl.length > 0) {
-                items.push({ label: qsTr("Open Link"), key: "openLink" });
-                items.push({ label: qsTr("Copy Link"), key: "copyLink" });
+                items.push({ label: qsTr("Open Link"), key: "openLink", iconSource: HusIcon.LinkOutlined });
+                items.push({ label: qsTr("Copy Link"), key: "copyLink", iconSource: HusIcon.CopyOutlined });
                 items.push({ type: "divider" });
             }
-            items.push({ label: qsTr("Copy (Ctrl+Shift+C)"), key: "copy" });
-            items.push({ label: qsTr("Paste (Ctrl+Shift+V)"), key: "paste", enabled: root.contextMenuCanPaste });
+            items.push({ label: qsTr("Copy (Ctrl+Shift+C)"), key: "copy", iconSource: HusIcon.CopyOutlined });
+            items.push({ label: qsTr("Paste (Ctrl+Shift+V)"), key: "paste", iconSource: HusIcon.SnippetsOutlined, enabled: root.contextMenuCanPaste });
             items.push({ type: "divider" });
-            items.push({ label: qsTr("Find (Ctrl+F)"), key: "find" });
-            items.push({ label: qsTr("Select All"), key: "selectAll" });
+            if (terminalPane.paneController && terminalPane.paneController.canTransferFiles) {
+                items.push({ label: qsTranslate("TerminalView", "Serial File Transfer"), key: "transfer", iconSource: HusIcon.SwapOutlined });
+                items.push({ type: "divider" });
+            }
+            items.push({ label: qsTr("Find (Ctrl+F)"), key: "find", iconSource: HusIcon.SearchOutlined });
+            items.push({ label: qsTr("Select All"), key: "selectAll", iconSource: HusIcon.SelectOutlined });
             items.push({ type: "divider" });
-            items.push({ label: qsTr("Clear Scrollback"), key: "clearScrollback" });
-            items.push({ label: qsTr("Clear All"), key: "clearAll" });
+            items.push({ label: qsTranslate("TerminalView", "Scroll to Top"), key: "scrollTop", iconSource: HusIcon.VerticalAlignTopOutlined,
+                         enabled: !terminalContextMenu.visible || terminalPane.terminalItem.scrollOffset < terminalPane.terminalItem.maximumScrollOffset });
+            items.push({ label: qsTranslate("TerminalView", "Scroll to Bottom"), key: "scrollBottom", iconSource: HusIcon.VerticalAlignBottomOutlined,
+                         enabled: !terminalContextMenu.visible || terminalPane.terminalItem.scrollOffset > 0 });
+            items.push({ label: qsTr("Clear Scrollback"), key: "clearScrollback", iconSource: HusIcon.ClearOutlined });
+            items.push({ label: qsTr("Clear All"), key: "clearAll", iconSource: HusIcon.DeleteOutlined });
             items.push({ type: "divider" });
-            items.push({ label: qsTr("Zoom In (Ctrl++)"), key: "zoomIn" });
-            items.push({ label: qsTr("Zoom Out (Ctrl+-)"), key: "zoomOut" });
-            items.push({ label: qsTr("Reset Zoom (Ctrl+0)"), key: "zoomReset" });
+            items.push({ label: qsTr("Zoom In (Ctrl++)"), key: "zoomIn", iconSource: HusIcon.ZoomInOutlined });
+            items.push({ label: qsTr("Zoom Out (Ctrl+-)"), key: "zoomOut", iconSource: HusIcon.ZoomOutOutlined });
+            items.push({ label: qsTr("Reset Zoom (Ctrl+0)"), key: "zoomReset", iconSource: HusIcon.ReloadOutlined });
             return items;
         }
         onClickMenu: function(deep, menuKey, keyPath, menuData) {
@@ -1424,6 +1437,12 @@ HusWindow {
                 terminalPane.openSearchBar();
             else if (menuKey === "selectAll")
                 terminalPane.terminalItem.selectAll();
+            else if (menuKey === "transfer")
+                root.openRegularModal(serialFileTransferDialog);
+            else if (menuKey === "scrollTop")
+                terminalPane.terminalItem.scrollToTop();
+            else if (menuKey === "scrollBottom")
+                terminalPane.terminalItem.scrollToBottom();
             else if (menuKey === "clearScrollback")
                 terminalPane.terminalItem.clearScrollback();
             else if (menuKey === "clearAll")

@@ -17,6 +17,7 @@
 #pragma once
 
 #include "renderer/TerminalColorScheme.h"
+#include "renderer/TerminalHighlighting.h"
 #include "renderer/engine/FrameHandoffCoordinator.h"
 #include "renderer/font/FontManager.h"
 #include "renderer/glyph/GlyphCache.h"
@@ -67,6 +68,8 @@ struct TerminalSgSyncState
     bool cursorVisibleOverride{true};
     /// false 表示视图已解绑 TerminalCore：节点丢弃已应用行，只画背景。
     bool contentBound{false};
+    /// 仅引用进程生命周期内不可变的规则表。
+    const QVector<TerminalHighlightRule>* highlightRules{nullptr};
     std::shared_ptr<const SgFramePacket> framePacket;
     /**
      * @brief 帧回执接收器（渲染线程调用）。
@@ -162,6 +165,8 @@ private:
     void buildFixtureInstances();
 #endif
 
+    QString _highlightText;
+    QVector<qsizetype> _highlightOffsets;
     TerminalSgSyncState _syncState;
     std::shared_ptr<const SgFramePacket> _pendingPacket;
     /// 与 _pendingPacket 绑定保存的回执接收器，只随新包替换。

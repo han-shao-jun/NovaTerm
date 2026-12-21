@@ -7,14 +7,19 @@ import NovaTerm.App
 
 ColumnLayout {
     id: form
+    objectName: "serialConnectionForm"
     required property AppController appController
+    property bool editing: false
+    readonly property bool batchMode: !editing && multiplePorts.checked
+    readonly property var requestedPorts: batchMode ? serialMultiPicker.selectedKeys
+        : (serialPortInput.text.trim() ? [serialPortInput.text.trim()] : [])
     property bool serialMcpExpanded: false
     property list<string> serialPorts
     signal submitRequested()
 
     function dismissActivePopup(): bool {
         const combos = [
-            serialPortPicker, serialBaudCombo, serialParityCombo,
+            serialPortPicker, serialMultiPicker, serialBaudCombo, serialParityCombo,
             serialDataBitsCombo, serialStopBitsCombo, serialFlowCombo,
             serialLineEndingCombo
         ];
@@ -29,6 +34,8 @@ ColumnLayout {
 
     function initialize(data) {
         serialMcpExpanded = false;
+        multiplePorts.checked = false;
+        serialMultiPicker.clearTag();
         serialPorts = appController ? appController.availableSerialPorts() : [];
         serialPortInput.text = data.portName ?? (serialPorts.length > 0 ? serialPorts[0] : "");
         serialPortPicker.currentIndex = serialPorts.indexOf(serialPortInput.text);
@@ -45,15 +52,15 @@ ColumnLayout {
         serialRemoteEchoCheck.checked = data.interactiveRemoteEcho !== false;
     }
 
-    function submit(workspaceController, editingSessionId) {
-        const portName = serialPortInput.text.trim();
-        if (portName.length === 0) {
+    function submit(workspaceController, editingSessionId, editingPaneId) {
+        const ports = requestedPorts.slice();
+        if (ports.length === 0) {
             return qsTr("Please enter or select a serial port.");
         }
         const baud = serialBaudCombo.currentValue;
         if (editingSessionId.length > 0) {
             if (!workspaceController.updateSavedSerial(
-                editingSessionId, portName, baud,
+                editingSessionId, ports[0], baud,
                 serialDataBitsCombo.currentValue,
                 serialParityCombo.currentValue,
                 serialStopBitsCombo.currentValue,
@@ -63,17 +70,22 @@ ColumnLayout {
                 serialRemoteEchoCheck.checked))
                 return workspaceController.lastCreateError() || qsTr("Could not save the session.");
         } else {
-            const paneId = workspaceController.createSerialTab(
-                portName, baud,
-                serialDataBitsCombo.currentValue,
-                serialParityCombo.currentValue,
-                serialStopBitsCombo.currentValue,
-                serialFlowCombo.currentValue,
-                serialLfCheck.checked, serialReconnectSpin.value, serialLabelInput.text,
-                true, serialPromptInput.text, serialLineEndingCombo.currentValue,
-                serialRemoteEchoCheck.checked);
-            if (!paneId)
-                return workspaceController.lastCreateError() || qsTr("Could not open the serial session.");
+            for (const portName of ports) {
+                const paneId = workspaceController.createSerialTab(
+                    portName, baud,
+                    serialDataBitsCombo.currentValue,
+                    serialParityCombo.currentValue,
+                    serialStopBitsCombo.currentValue,
+                    serialFlowCombo.currentValue,
+                    serialLfCheck.checked, serialReconnectSpin.value, serialLabelInput.text,
+                    !editingPaneId, serialPromptInput.text, serialLineEndingCombo.currentValue,
+                    serialRemoteEchoCheck.checked, editingPaneId);
+                if (!paneId)
+                    return workspaceController.lastCreateError() || qsTr("Could not open the serial session.");
+                // 已打开的端口移出多选，失败后再次提交不会重复建标签。
+                if (batchMode)
+                    serialMultiPicker.removeTagAtKey(portName);
+            }
         }
         return "";
     }
@@ -113,13 +125,14 @@ ColumnLayout {
                     spacing: 6
                     HusInput {
                         id: serialPortInput
+                        visible: !form.batchMode
                         Layout.fillWidth: true
                         placeholderText: qsTr("/dev/ttyUSB0 or COM3")
                         onAccepted: form.submitRequested()
                     }
                     HusSelect {
                         id: serialPortPicker
-                        visible: form.serialPorts.length > 0
+                        visible: !form.batchMode && form.serialPorts.length > 0
                         Layout.preferredWidth: 150
                         clearEnabled: false
                         placeholderText: qsTr("Detected")
@@ -135,11 +148,30 @@ ColumnLayout {
                                 serialPortInput.text = form.serialPorts[idx];
                         }
                     }
+                    HusMultiSelect {
+                        id: serialMultiPicker
+                        objectName: "serialMultiPicker"
+                        visible: form.batchMode
+                        Layout.fillWidth: true
+                        searchEnabled: false
+                        placeholderText: qsTranslate("SessionPage", "Select one or more serial ports")
+                        options: form.serialPorts.map(port => ({ key: port, label: port }))
+                    }
+                    HusCheckBox {
+                        id: multiplePorts
+                        objectName: "serialBatchMode"
+                        visible: !form.editing && (checked || form.serialPorts.length > 1)
+                        text: qsTr("Multi-select")
+                    }
                     HusButton {
                         text: qsTr("Refresh")
                         onClicked: {
                             if (form.appController) {
+                                const selected = serialMultiPicker.selectedKeys;
+                                serialMultiPicker.clearTag();
                                 form.serialPorts = form.appController.availableSerialPorts();
+                                for (const port of selected)
+                                    serialMultiPicker.appendTag(port);
                                 if (form.serialPorts.length > 0 && serialPortInput.text.length === 0)
                                     serialPortInput.text = form.serialPorts[0];
                                 serialPortPicker.currentIndex = form.serialPorts.indexOf(serialPortInput.text);

@@ -17,6 +17,8 @@ Item {
     property bool escapeShortcutEnabled: true
     property int protocolIndex: 0 // 0=LocalShell, 1=SSH, 2=Serial, 3=Telnet
     property string editingSessionId: ""
+    property string editingPaneId: ""
+    readonly property bool editing: editingSessionId.length > 0 || editingPaneId.length > 0
     property AppController appController: null
     property WorkspaceController workspaceController: null
     property SessionHistoryModel historyModel: null
@@ -94,6 +96,7 @@ Item {
 
     function openNew(initialProtocolIndex) {
         editingSessionId = "";
+        editingPaneId = "";
         reconnecting = false;
         protocolIndex = initialProtocolIndex ?? 0;
         validationError = "";
@@ -105,9 +108,10 @@ Item {
     }
 
     function openEdit(sessionData) {
-        if (!sessionData || !sessionData.sessionId)
+        if (!sessionData || (!sessionData.sessionId && !sessionData.paneId))
             return;
-        editingSessionId = sessionData.sessionId;
+        editingSessionId = sessionData.sessionId || "";
+        editingPaneId = sessionData.paneId || "";
         reconnecting = false;
         protocolIndex = sessionData.transportKind;
         validationError = "";
@@ -122,10 +126,10 @@ Item {
         if (!workspaceController)
             return;
         switch (protocolIndex) {
-        case 0: validationError = localForm.submit(workspaceController, editingSessionId); break;
-        case 1: validationError = sshForm.submit(workspaceController, editingSessionId, reconnecting); break;
-        case 2: validationError = serialForm.submit(workspaceController, editingSessionId); break;
-        case 3: validationError = telnetForm.submit(workspaceController, editingSessionId); break;
+        case 0: validationError = localForm.submit(workspaceController, editingSessionId, editingPaneId); break;
+        case 1: validationError = sshForm.submit(workspaceController, editingSessionId, reconnecting, editingPaneId); break;
+        case 2: validationError = serialForm.submit(workspaceController, editingSessionId, editingPaneId); break;
+        case 3: validationError = telnetForm.submit(workspaceController, editingSessionId, editingPaneId); break;
         default: return;
         }
         if (!validationError)
@@ -151,7 +155,7 @@ Item {
 
                 HusText {
                     Layout.fillWidth: true
-                    text: dialogOverlay.reconnecting ? qsTr("Reconnect") : dialogOverlay.editingSessionId.length > 0 ? qsTr("Edit Session") : qsTr("Session")
+                    text: dialogOverlay.reconnecting ? qsTr("Reconnect") : dialogOverlay.editing ? qsTr("Edit Session") : qsTr("Session")
                     font.pixelSize: Tokens.fontTitle
                     font.weight: Font.DemiBold
                 }
@@ -204,7 +208,7 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 38
                                 radius: Tokens.radiusControl
-                                opacity: (dialogOverlay.editingSessionId.length > 0 && dialogOverlay.protocolIndex !== protoTab.index) ? 0.45 : 1.0
+                                opacity: (dialogOverlay.editing && dialogOverlay.protocolIndex !== protoTab.index) ? 0.45 : 1.0
                                 color: dialogOverlay.protocolIndex === protoTab.index
                                     ? HusTheme.Primary.colorPrimaryBg
                                     : (tabHover.containsMouse ? HusTheme.Primary.colorFillTertiary : "transparent")
@@ -247,7 +251,7 @@ Item {
 
                                 MouseArea {
                                     id: tabHover
-                                    enabled: dialogOverlay.editingSessionId.length === 0
+                                    enabled: !dialogOverlay.editing
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     onClicked: {
@@ -299,6 +303,7 @@ Item {
 
                         SerialForm {
                             id: serialForm
+                            editing: dialogOverlay.editing
                             visible: dialogOverlay.protocolIndex === 2
                             appController: dialogOverlay.appController
                             onSubmitRequested: dialogOverlay.submitForm()
@@ -345,7 +350,7 @@ Item {
                     id: confirmBtn
                     objectName: "connectionSubmitButton"
                     type: HusButton.Type_Primary
-                    text: qsTr("Confirm")
+                    text: dialogOverlay.editingPaneId.length ? qsTr("Reconnect") : qsTr("Confirm")
                     onClicked: dialogOverlay.submitForm()
                     HusToolTip { visible: confirmBtn.hovered; text: qsTr("Confirm (Enter)"); position: HusToolTip.Position_Top }
                 }

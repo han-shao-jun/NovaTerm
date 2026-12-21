@@ -20,13 +20,15 @@ Rectangle {
         localLabelInput.text = data.label ?? "";
     }
 
-    function submit(workspaceController, editingSessionId) {
+    function submit(workspaceController, editingSessionId, editingPaneId) {
         if (editingSessionId.length > 0) {
             if (!workspaceController.updateSavedLocalShell(
                 editingSessionId, localLabelInput.text, localDirInput.text, shellType, wslDistribution))
                 return qsTr("Could not save the session.");
-        } else
-            workspaceController.createLocalShellTab(localLabelInput.text, localDirInput.text, true, shellType, wslDistribution);
+        } else if (!workspaceController.createLocalShellTab(
+            localLabelInput.text, localDirInput.text, !editingPaneId, shellType, wslDistribution, editingPaneId)) {
+            return workspaceController.lastCreateError();
+        }
         return "";
     }
 
