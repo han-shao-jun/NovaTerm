@@ -136,5 +136,8 @@ T.RadioButton {
     Accessible.role: Accessible.RadioButton
     Accessible.name: control.text
     Accessible.description: control.contentDescription
-    Accessible.onPressAction: control.clicked();
+    Accessible.onToggleAction: {
+        if (control.enabled && !control.checked)
+            control.click();
+    }
 }

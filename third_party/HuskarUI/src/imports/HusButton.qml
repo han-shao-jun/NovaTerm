@@ -270,5 +270,4 @@ T.Button {
     Accessible.role: Accessible.Button
     Accessible.name: control.text
     Accessible.description: control.contentDescription
-    Accessible.onPressAction: control.clicked();
 }

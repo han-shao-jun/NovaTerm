@@ -258,5 +258,8 @@ T.Switch {
     Accessible.role: Accessible.CheckBox
     Accessible.name: control.checked ? control.checkedText : control.uncheckedText
     Accessible.description: control.contentDescription
-    Accessible.onToggleAction: control.toggle();
+    Accessible.onToggleAction: {
+        if (control.enabled)
+            control.click();
+    }
 }

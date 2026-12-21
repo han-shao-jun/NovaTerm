@@ -368,6 +368,13 @@ T.Control {
             property alias model: __menuButtonImpl.model
             property alias menuButton: __menuButtonImpl
         }
+
+        Accessible.role: Accessible.MenuItem
+        Accessible.name: __menuButtonImpl.text
+        Accessible.onPressAction: {
+            if (__menuButtonImpl.enabled)
+                __menuButtonImpl.click();
+        }
     }
 
     Component {
@@ -743,6 +750,6 @@ T.Control {
         }
     }
 
-    Accessible.role: Accessible.MenuBar
+    Accessible.role: control.popupMode ? Accessible.PopupMenu : Accessible.MenuBar
     Accessible.description: control.contentDescription
 }
