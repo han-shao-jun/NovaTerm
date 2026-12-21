@@ -163,13 +163,14 @@ TerminalView::TerminalView(TerminalSession* session, QWidget* parent, std::share
     _session = session ? session : new TerminalSession(_core, this);
 
     applyColorScheme();
-    applyFontFromConfig();
     applyHistoryPolicy();
 
     buildLayout();
     connectSearchSignals();
     connectSessionSignals();
     connectResizeAndScrollSignals();
+    // 首次应用字体也会改变网格，先接收尺寸信号以同步滚动条和 PTY。
+    applyFontFromConfig();
 
     if (_ownsSession) {
         // QObject 按插入顺序销毁子对象。renderer 与 session 均持有 Core 的非拥有
