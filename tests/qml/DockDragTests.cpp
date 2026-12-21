@@ -844,11 +844,14 @@ private slots:
         QVERIFY(connDlg && connCancelBtn && connError);
 
         // Esc 取消
+        QVERIFY(!connCancelBtn->isEnabled());
         QVERIFY(QMetaObject::invokeMethod(window, "openConnectionNew", Q_ARG(QVariant, 0)));
         QTRY_VERIFY(connDlg->property("open").toBool());
+        QVERIFY(connCancelBtn->isEnabled());
         const int beforeCancel = workspace.rowCount();
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!connDlg->property("open").toBool());
+        QVERIFY(!connCancelBtn->isEnabled());
         QCOMPARE(workspace.rowCount(), beforeCancel);
         QTRY_VERIFY(terminal->hasActiveFocus());
 

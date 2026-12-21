@@ -1562,7 +1562,6 @@ HusWindow {
 
     Item {
         id: modalOverlayHost
-        enabled: root.anyModalOpen
         anchors.top: root.captionBar.bottom
         anchors.left: parent.left
         anchors.right: parent.right
