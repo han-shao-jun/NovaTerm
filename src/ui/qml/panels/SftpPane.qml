@@ -14,6 +14,7 @@ Rectangle {
     objectName: "sftpPane"
 
     property SftpPanelController controller: null
+    onControllerChanged: clearSelection()
     property string dockArea: "left"
     property bool collapsed: false
     signal dragStarted(real sceneX, real sceneY)
@@ -21,6 +22,7 @@ Rectangle {
     signal dragFinished(real sceneX, real sceneY)
     signal toggleCollapseRequested()
     signal closeRequested()
+    signal permissionsRequested(string path, int mode)
 
     color: HusTheme.Primary.colorBgContainer
     border.width: 1
@@ -37,8 +39,8 @@ Rectangle {
     readonly property int selectionCount: selectedPaths.size
     readonly property bool contextMenuOpen: sftpContextMenu.opened || uploadMenu.opened
 
-    // 轻量内联弹层状态（新建目录 / 重命名 / 修改权限）
-    property string inlinePromptMode: "" // "" | "mkdir" | "rename" | "chmod"
+    // 轻量内联弹层状态（新建目录 / 重命名）
+    property string inlinePromptMode: "" // "" | "mkdir" | "rename"
     property string inlinePromptError: ""
     property string editPath: ""
 
@@ -156,17 +158,6 @@ Rectangle {
                 return;
             }
             sftpRoot.controller.renameEntry(sftpRoot.editPath, val);
-        } else if (sftpRoot.inlinePromptMode === "chmod") {
-            if (!/^[0-7]{3,4}$/.test(val)) {
-                inlinePromptError = qsTr("Enter a 3 or 4 digit octal mode (e.g. 0644).");
-                return;
-            }
-            const parsed = parseInt(val, 8);
-            if (isNaN(parsed) || parsed < 0 || parsed > 4095) {
-                inlinePromptError = qsTr("Enter a 3 or 4 digit octal mode (e.g. 0644).");
-                return;
-            }
-            sftpRoot.controller.changePermissions(sftpRoot.editPath, parsed);
         }
         sftpRoot.inlinePromptError = "";
         sftpRoot.inlinePromptMode = "";
@@ -726,9 +717,7 @@ Rectangle {
                     HusText {
                         text: sftpRoot.inlinePromptMode === "mkdir"
                             ? qsTr("New folder")
-                            : (sftpRoot.inlinePromptMode === "rename"
-                                ? qsTr("Rename")
-                                : qsTr("Modify permissions (octal)"))
+                            : qsTr("Rename")
                         font.pixelSize: Tokens.fontBody
                         font.weight: Font.DemiBold
                     }
@@ -785,6 +774,7 @@ Rectangle {
 
     HusContextMenu {
         id: sftpContextMenu
+        objectName: "sftpContextMenu"
         focus: true
         defaultMenuWidth: 212
         initModel: {
@@ -795,7 +785,8 @@ Rectangle {
                 { type: "divider" },
                 { label: qsTr("New folder (Ctrl+Shift+N)"), key: "mkdir", enabled: true },
                 { label: qsTr("Rename (F2)"), key: "rename", enabled: hasSelection },
-                { label: qsTr("Modify permissions"), key: "chmod", enabled: hasSelection },
+                { label: qsTr("Modify permissions"), key: "chmod", enabled: hasSelection && sftpRoot.controller
+                  && sftpRoot.controller.connected && !sftpRoot.controller.busy && !sftpRoot.controller.transferActive },
                 { type: "divider" },
                 { label: qsTr("Delete (Del)"), key: "delete", enabled: hasSelection }
             ];
@@ -813,8 +804,7 @@ Rectangle {
                 sftpRoot.editPath = sftpRoot.selectedPath;
                 sftpRoot.openInlinePrompt("rename", sftpRoot.selectedName);
             } else if (menuKey === "chmod" && sftpRoot.selectedPath.length > 0) {
-                sftpRoot.editPath = sftpRoot.selectedPath;
-                sftpRoot.openInlinePrompt("chmod", sftpRoot.selectedPerms.toString(8).padStart(4, "0"));
+                sftpRoot.permissionsRequested(sftpRoot.selectedPath, sftpRoot.selectedPerms);
             } else if (menuKey === "delete" && sftpRoot.selectedPath.length > 0) {
                 sftpRoot.controller.removeEntry(sftpRoot.selectedPath, sftpRoot.selectedIsDir);
             }

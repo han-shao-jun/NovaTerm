@@ -156,6 +156,7 @@ qt_add_qml_module(NovaTermQml
         dialogs/McpSettingsDialog.qml
         dialogs/HistoryRecordingDialog.qml
         dialogs/SystemInformationDialog.qml
+        dialogs/SftpPermissionsDialog.qml
         dialogs/SerialFileTransferDialog.qml
         dialogs/ExitConfirmDialog.qml
         dialogs/HostKeyConfirmation.qml

@@ -51,6 +51,28 @@ public:
     static void connected(SshTransport& transport) { transport._state->connected = true; }
 };
 
+class SftpSessionSafetyTestAccess
+{
+public:
+    static void enableQueue(SftpSession& session)
+    {
+        session._control->running = true;
+        session._control->connected = true;
+    }
+
+    static void verifyPermissions(SftpSession& session, const QString& path, quint32 permissions)
+    {
+        auto& control = *session._control;
+        control.running = false;
+        control.connected = false;
+        QCOMPARE(control.commands.size(), 1);
+        const auto command = control.commands.dequeue();
+        QCOMPARE(command.type, SftpSession::CommandType::ChangePermissions);
+        QCOMPARE(command.source, path);
+        QCOMPARE(command.permissions, permissions);
+    }
+};
+
 namespace {
 
 QPoint itemCenterInWindow(QQuickItem* item)
@@ -1079,6 +1101,109 @@ private slots:
         QCOMPARE(exitSpy.count(), 1);
 
         window->close();
+    }
+
+    void sftpPermissionsDialog()
+    {
+        PromptService prompts;
+        prompts.setUiPresenterAvailable(true);
+        SshConfig config;
+        config.host = QStringLiteral("localhost");
+        SshTransport ssh(config);
+        SftpPanelController panel(&prompts);
+        panel.setSessionContext(QStringLiteral("test"), &ssh);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&panel)}
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto* backend = panel.findChild<SftpSession*>();
+        auto* pane = window->findChild<QQuickItem*>(QStringLiteral("sftpPane"));
+        auto* menu = window->findChild<QObject*>(QStringLiteral("sftpContextMenu"));
+        QVERIFY(backend && pane && menu);
+        SftpFileInfo entry;
+        entry.name = QStringLiteral("demo.txt");
+        entry.path = QStringLiteral("/demo.txt");
+        entry.permissions = 0104644;
+        SshTransportTestAccess::connected(ssh);
+        emit backend->connected(QStringLiteral("/"));
+        emit backend->directoryListed(QStringLiteral("/"), {entry});
+        auto* list = window->findChild<QQuickItem*>(QStringLiteral("sftpFileList"));
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, list->mapToScene(QPointF(20, 13)).toPoint());
+        QCOMPARE(pane->property("selectedPath").toString(), entry.path);
+        const auto openDialog = [menu] {
+            return QMetaObject::invokeMethod(menu, "clickMenu", Q_ARG(int, 0), Q_ARG(QString, QStringLiteral("chmod")),
+                                             Q_ARG(QVariant, QVariantList{}), Q_ARG(QVariant, QVariantMap{}));
+        };
+        QVERIFY(openDialog());
+        QVERIFY(pane->property("inlinePromptMode").toString().isEmpty());
+        auto* octal = window->findChild<QQuickItem*>(QStringLiteral("sftpPermissionsOctal"));
+        auto* confirm = window->findChild<QQuickItem*>(QStringLiteral("sftpPermissionsConfirm"));
+        QVERIFY(octal && confirm);
+        QTRY_VERIFY(octal->hasActiveFocus());
+        auto* exitDialog = window->findChild<QQuickItem*>(QStringLiteral("exitConfirmDialog"));
+        QVERIFY(exitDialog);
+        exitDialog->setProperty("open", true);
+        QTRY_VERIFY(!octal->hasActiveFocus());
+        QVERIFY(!octal->isEnabled());
+        QVERIFY(!confirm->isEnabled());
+        QTest::keyClick(window, Qt::Key_O, Qt::AltModifier);
+        QVERIFY(!octal->hasActiveFocus());
+        exitDialog->setProperty("open", false);
+        QTest::keyClick(window, Qt::Key_O, Qt::AltModifier);
+        QTRY_VERIFY(octal->hasActiveFocus());
+        QCOMPARE(octal->property("text").toString(), QStringLiteral("4644"));
+        QVERIFY(window->property("anyModalOpen").toBool());
+        // Repeater 的委托在可视树中，不一定是 QObject 子对象。
+        const auto findExecute = [](auto&& self, QQuickItem* item) -> QQuickItem* {
+            if (item->objectName() == QStringLiteral("sftpPermissionBit64"))
+                return item;
+            for (auto* child : item->childItems()) {
+                if (auto* match = self(self, child))
+                    return match;
+            }
+            return nullptr;
+        };
+        auto* execute = findExecute(findExecute, window->contentItem());
+        QVERIFY(execute);
+        QVERIFY(!execute->property("checked").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(execute));
+        QCOMPARE(octal->property("text").toString(), QStringLiteral("4744"));
+        octal->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_6);
+        QVERIFY(!confirm->isEnabled());
+        QTest::keyClick(window, Qt::Key_5);
+        QTest::keyClick(window, Qt::Key_5);
+        QVERIFY(confirm->isEnabled());
+        QVERIFY(!execute->property("checked").toBool());
+        SftpSessionSafetyTestAccess::enableQueue(*backend);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, itemCenterInWindow(confirm));
+        SftpSessionSafetyTestAccess::verifyPermissions(*backend, entry.path, 0655);
+        QVERIFY(!window->property("anyModalOpen").toBool());
+        emit backend->directoryListed(QStringLiteral("/"), {entry});
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, list->mapToScene(QPointF(20, 13)).toPoint());
+        QVERIFY(openDialog());
+        QVERIFY(window->property("anyModalOpen").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!window->property("anyModalOpen").toBool());
+        QVERIFY(!panel.busy());
+        QVERIFY(openDialog());
+        QVERIFY(window->property("anyModalOpen").toBool());
+        window->setProperty("sftpController", QVariant::fromValue<SftpPanelController*>(nullptr));
+        QTRY_VERIFY(!window->property("anyModalOpen").toBool());
+        QVERIFY(pane->property("selectedPath").toString().isEmpty());
+        window->setProperty("sftpController", QVariant::fromValue(&panel));
+        QTRY_COMPARE(list->property("count").toInt(), 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, list->mapToScene(QPointF(20, 13)).toPoint());
+        QVERIFY(openDialog());
+        QVERIFY(window->property("anyModalOpen").toBool());
+        panel.setSessionContext({}, nullptr);
+        QTRY_VERIFY(!window->property("anyModalOpen").toBool());
     }
 
     void sftpFolderDropUsesOverwriteConfirmation()

@@ -320,6 +320,7 @@ HusWindow {
         aboutDialog.open = false;
         mcpSettingsDialog.open = false;
         historyRecordingDialog.open = false;
+        sftpPermissions.open = false;
         systemInfoDialog.open = false;
         serialFileTransferDialog.open = false;
         newSessionMenu.close();
@@ -879,6 +880,11 @@ HusWindow {
                 anchors.fill: parent
                 visible: !fileTransferDock.showSerial
                 controller: root.sftpController
+                onPermissionsRequested: function(path, mode) {
+                    sftpPermissions.remotePath = path;
+                    sftpPermissions.mode = mode & 0xfff;
+                    root.openRegularModal(sftpPermissions);
+                }
                 dockArea: root.sftpDockArea
                 collapsed: root.sftpDockCollapsed
                 onDragStarted: function(sx, sy) {
@@ -1282,6 +1288,7 @@ HusWindow {
             || root.draggingDockId.length > 0
             || mcpSettingsDialog.open
             || historyRecordingDialog.open
+            || sftpPermissions.open
             || systemInfoDialog.open
             || serialFileTransferDialog.open
             || aboutDialog.open
@@ -1310,6 +1317,8 @@ HusWindow {
                     mcpSettingsDialog.open = false;
             } else if (historyRecordingDialog.open) {
                 historyRecordingDialog.open = false;
+            } else if (sftpPermissions.open) {
+                sftpPermissions.open = false;
             } else if (systemInfoDialog.open) {
                 systemInfoDialog.open = false;
             } else if (serialFileTransferDialog.open) {
@@ -1464,6 +1473,7 @@ HusWindow {
         || aboutDialog.open
         || mcpSettingsDialog.open
         || historyRecordingDialog.open
+        || sftpPermissions.open
         || systemInfoDialog.open
         || serialFileTransferDialog.open
         || exitConfirmDialog.open
@@ -1636,6 +1646,16 @@ HusWindow {
             escapeShortcutEnabled: false
             controller: root.historyRecordingController
             onClosed: root.scheduleRestoreTerminalFocus()
+        }
+
+        SftpPermissionsDialog {
+            id: sftpPermissions
+            enabled: open && !root.blockingPromptOpen
+            controller: root.sftpController
+            onOpenChanged: {
+                if (!open)
+                    root.scheduleRestoreTerminalFocus();
+            }
         }
 
         SystemInformationDialog {
