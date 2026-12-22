@@ -368,11 +368,16 @@ private slots:
         base.setPointSize(16);
         item.setFont(base);
         item.zoomOut();
-        const int zoomedColumns = item.gridColumns();
-        base.setPointSize(16);
         base.setBold(true);
         item.setFont(base);
-        QCOMPARE(item.gridColumns(), zoomedColumns);
+
+        // 粗体可能改变字宽，使用同字重、累计缩小两步后的字号作为基准。
+        TerminalItem reference;
+        reference.setSize(item.size());
+        base.setPointSize(14);
+        reference.setFont(base);
+        QCOMPARE(item.gridColumns(), reference.gridColumns());
+        QCOMPARE(item.gridRows(), reference.gridRows());
     }
 
     // 回看历史时新输出不推动视口：偏移随历史增长，选区复制内容保持不变。
