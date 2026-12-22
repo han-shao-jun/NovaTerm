@@ -116,8 +116,6 @@ TerminalItem::TerminalItem(QQuickItem* parent)
     _baseFont.setPointSize(DefaultFontPointSize);
     _font = _baseFont;
     recalculateCellMetrics();
-    if (window())
-        followWindow(window());
 
     // 渲染线程回调只复制 QPointer（原子引用计数）并投递到 QCoreApplication，
     // 在 GUI 线程再判断视图是否存活；绝不在渲染线程解引用或向视图本身投递。
@@ -148,21 +146,21 @@ TerminalItem::TerminalItem(QQuickItem* parent)
 
     _scheduler = new NovaTerm::RenderScheduler(this);
     connect(_scheduler, &NovaTerm::RenderScheduler::frameRequested, this, [this]() {
-        if (isVisible())
+        if (_paintingActive)
             update();
     });
 
     _blinkTimer = new QTimer(this);
     _blinkTimer->setInterval(CursorBlinkIntervalMs);
     connect(_blinkTimer, &QTimer::timeout, this, [this]() {
-        if (!hasActiveFocus()) {
-            _blinkTimer->stop();
+        if (!canBlinkCursor()) {
+            syncBlinkTimer(/*resetPhase=*/false);
             return;
         }
         _cursorBlinkVisible = !_cursorBlinkVisible;
-        _handoff.recordOverlayChange();
         update();
     });
+    followWindow(window());
 }
 
 TerminalItem::~TerminalItem()
@@ -231,7 +229,7 @@ void TerminalItem::setCore(TerminalCore* core)
             }));
         _coreConnections.push_back(connect(
             _core, &TerminalCore::cursorMoved, this, [this]() {
-                _cursorBlinkVisible = true;
+                syncBlinkTimer(/*resetPhase=*/false);
                 _handoff.recordOverlayChange();
                 requestScheduledFrame();
                 // 输入法候选框跟随光标。
@@ -270,6 +268,7 @@ void TerminalItem::setCore(TerminalCore* core)
                 clearSelection();
                 invalidateLinkHoverCache();
                 _handoff.recordScroll(0, 0, 0);
+                syncBlinkTimer(/*resetPhase=*/true);
                 refreshLayout();
                 requestScheduledFrame();
             }));
@@ -282,6 +281,7 @@ void TerminalItem::setCore(TerminalCore* core)
         // 解绑后节点在下一次 sync 丢弃已应用行，只画背景。
         update();
     }
+    syncBlinkTimer(/*resetPhase=*/true);
     refreshLayout();
 }
 
@@ -316,9 +316,62 @@ void TerminalItem::setFont(const QFont& font)
 void TerminalItem::followWindow(QQuickWindow* target)
 {
     disconnect(_screenChanged);
-    if (target)
+    disconnect(_windowVisibilityChanged);
+    if (target) {
         _screenChanged = connect(target, &QWindow::screenChanged, this, &TerminalItem::followScreen);
+        _windowVisibilityChanged = connect(target, &QWindow::visibilityChanged, this,
+                                           [this](QWindow::Visibility) { updatePaintingActive(); });
+    }
     followScreen(target ? target->screen() : nullptr);
+    updatePaintingActive();
+}
+
+bool TerminalItem::canBlinkCursor() const
+{
+    if (!_core || !_paintingActive || !hasActiveFocus() || _scrollOffset != 0)
+        return false;
+    const auto cursor = _core->cursorState();
+    return cursor.visible && cursor.blink;
+}
+
+void TerminalItem::syncBlinkTimer(bool resetPhase)
+{
+    const bool active = canBlinkCursor();
+    const bool prevVisible = _cursorBlinkVisible;
+    if (!active) {
+        if (_blinkTimer && _blinkTimer->isActive())
+            _blinkTimer->stop();
+        _cursorBlinkVisible = true;
+    } else if (resetPhase) {
+        _cursorBlinkVisible = true;
+        if (_blinkTimer)
+            _blinkTimer->start();
+    } else if (_blinkTimer && !_blinkTimer->isActive()) {
+        _cursorBlinkVisible = true;
+        _blinkTimer->start();
+    }
+    if (prevVisible != _cursorBlinkVisible && _paintingActive)
+        update();
+}
+
+void TerminalItem::updatePaintingActive()
+{
+    const auto visibility = window() ? window()->visibility() : QWindow::Hidden;
+    const bool active = isVisible() && visibility != QWindow::Hidden
+        && visibility != QWindow::Minimized;
+    if (_paintingActive == active)
+        return;
+    _paintingActive = active;
+    if (_scheduler)
+        _scheduler->setEnabled(active);
+    if (!active) {
+        _handoff.invalidateInFlight(/*bumpSessionGeneration=*/false);
+        syncBlinkTimer(/*resetPhase=*/false);
+    } else {
+        _handoff.recordFullRebuild();
+        syncBlinkTimer(/*resetPhase=*/true);
+        requestScheduledFrame();
+    }
 }
 
 void TerminalItem::followScreen(QScreen* screen)
@@ -517,6 +570,8 @@ void TerminalItem::applyScroll(int offset)
         const auto count = std::min(offset, _gridRows);
         _core->prepareHistoryRange(_layout[first].lineId, _layout[first + count - 1].lineId, count);
     }
+    if ((previous == 0) != (_scrollOffset == 0))
+        syncBlinkTimer(/*resetPhase=*/_scrollOffset == 0);
     emitScrollStateIfChanged();
 }
 
@@ -996,7 +1051,7 @@ void TerminalItem::updateGridDimensions(bool restored)
 
 void TerminalItem::requestScheduledFrame()
 {
-    if (!isVisible())
+    if (!_paintingActive)
         return;
     if (_scheduler)
         _scheduler->scheduleFullFrame();
@@ -1108,18 +1163,8 @@ void TerminalItem::itemChange(ItemChange change, const ItemChangeData& value)
         if (value.window)
             requestScheduledFrame();
     }
-    if (change == ItemVisibleHasChanged) {
-        if (_scheduler)
-            _scheduler->setEnabled(value.boolValue);
-        if (!value.boolValue) {
-            _handoff.invalidateInFlight(/*bumpSessionGeneration=*/false);
-            if (_blinkTimer)
-                _blinkTimer->stop();
-        } else {
-            _handoff.recordFullRebuild();
-            requestScheduledFrame();
-        }
-    }
+    if (change == ItemVisibleHasChanged)
+        updatePaintingActive();
 }
 
 bool TerminalItem::event(QEvent* event)
@@ -1260,9 +1305,9 @@ void TerminalItem::keyPressEvent(QKeyEvent* event)
         clearSelection();
         if (_scrollOffset > 0)
             scrollToBottom();
+        syncBlinkTimer(/*resetPhase=*/true);
     }
 
-    _cursorBlinkVisible = true;
     _core->processKeyPress(event);
     event->accept();
 }
@@ -1293,6 +1338,7 @@ void TerminalItem::inputMethodEvent(QInputMethodEvent* event)
         clearSelection();
         if (_scrollOffset > 0)
             scrollToBottom();
+        syncBlinkTimer(/*resetPhase=*/true);
         _core->processTextInput(event->commitString(), Qt::NoModifier);
     }
     updateInputMethod(Qt::ImCursorRectangle);
@@ -1565,24 +1611,22 @@ void TerminalItem::wheelEvent(QWheelEvent* event)
 void TerminalItem::focusInEvent(QFocusEvent* event)
 {
     QQuickItem::focusInEvent(event);
-    _cursorBlinkVisible = true;
-    if (_blinkTimer && !_blinkTimer->isActive())
-        _blinkTimer->start();
+    syncBlinkTimer(/*resetPhase=*/true);
     if (_core)
         _core->focusIn();
-    _handoff.recordOverlayChange();
-    update();
 }
 
 void TerminalItem::focusOutEvent(QFocusEvent* event)
 {
     clearLinkHover();
     QQuickItem::focusOutEvent(event);
-    if (_blinkTimer)
+    if (_blinkTimer && _blinkTimer->isActive())
         _blinkTimer->stop();
-    _cursorBlinkVisible = true;
+    if (!_cursorBlinkVisible) {
+        _cursorBlinkVisible = true;
+        if (_paintingActive)
+            update();
+    }
     if (_core)
         _core->focusOut();
-    _handoff.recordOverlayChange();
-    update();
 }

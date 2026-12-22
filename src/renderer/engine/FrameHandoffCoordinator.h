@@ -187,6 +187,9 @@ private:
     PendingChanges _pending;
     std::optional<FrameIdentity> _inFlight;
     std::vector<u64> _inFlightRowIdentities;
+    std::vector<bool> _inFlightDirtyRows;
+    bool _inFlightFullFrame{false};
+    bool _inFlightOverlayOnly{false};
     LineId _inFlightHistoryAnchor{0};
     int _inFlightScrollOffset{0};
 

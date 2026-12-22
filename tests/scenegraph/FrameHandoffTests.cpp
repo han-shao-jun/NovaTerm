@@ -342,6 +342,108 @@ private slots:
         QVERIFY(livePkt != nullptr);
         QCOMPARE(model.lastAnchorLine, 0ull);
     }
+
+    void revisionAdvancesDuringRecovery()
+    {
+        FakeModel model;
+        FrameHandoffCoordinator gui("recovery");
+        gui.setViewportGrid(model.columns, model.rows);
+        SgRowStateTracker sg;
+        sg.reset(1);
+        const auto base = gui.prepareFramePacket(model.provider());
+        QVERIFY(base);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*base)));
+
+        gui.recordOverlayChange();
+        int calls = 0;
+        const auto packet = gui.prepareFramePacket([&](const auto&... args) {
+            ++calls;
+            if (calls == 1)
+                model.mutateRow(2, 'R', 100);
+            else if (calls == 2)
+                model.mutateRow(3, 'S', 101);
+            return model.snapshot(args...);
+        });
+        QVERIFY(packet);
+        QVERIFY(calls <= 3);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*packet)));
+        QCOMPARE(gui.baseRevision(), 101ull);
+        QCOMPARE(rowChar(sg, 2), 'R');
+        QCOMPARE(rowChar(sg, 3), 'S');
+    }
+
+    void overlayOnlyRecoversConcurrentContentAndPreservesRowIdentities()
+    {
+        FakeModel model;
+        FrameHandoffCoordinator gui("sess-7");
+        gui.setViewportGrid(model.columns, model.rows);
+        SgRowStateTracker sg;
+        sg.reset(1);
+
+        // 模拟真实 TerminalCore::rendererSnapshot：未脏且 rowRev <= baseRev 的行返回 identity=0。
+        auto coreLikeProvider = [&model](const std::vector<bool>& dirtyRows,
+                                         int scrollLine,
+                                         LineId anchorLine,
+                                         isize anchorWrap,
+                                         u64 baseRev,
+                                         int expectedCols) {
+            RendererSnapshot snap = model.snapshot(
+                dirtyRows, scrollLine, anchorLine, anchorWrap, baseRev, expectedCols);
+            for (int r = 0; r < snap.rows; ++r) {
+                const auto idx = static_cast<std::size_t>(r);
+                const bool isDirty = idx < dirtyRows.size() && dirtyRows[idx];
+                if (!isDirty && snap.visibleRowRevisions[idx] <= baseRev)
+                    snap.visibleRowIdentities[idx] = 0;
+            }
+            return snap;
+        };
+
+        // 1. 建立基准 rev 99。
+        auto basePkt = gui.prepareFramePacket(coreLikeProvider);
+        QVERIFY(basePkt != nullptr);
+        QVERIFY(basePkt->fullFrame);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*basePkt)));
+        QCOMPARE(gui.baseRevision(), 99ull);
+
+        // 2. 纯光标移动（model.revision 推进到 100，但没有任何行变更）：保持 overlayOnly，不破坏已知行身份。
+        model.revision = 100;
+        gui.recordOverlayChange();
+        auto cursorOnlyPkt = gui.prepareFramePacket(coreLikeProvider);
+        QVERIFY(cursorOnlyPkt != nullptr);
+        QVERIFY(cursorOnlyPkt->overlayOnly);
+        QCOMPARE(gui.revisionRecoveredRows(), 0ull);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*cursorOnlyPkt)));
+
+        // 3. 并发新内容到达第 2 行（damage 尚未派发）时收到 overlay 变更：自动补行，光标不抢跑正文。
+        model.mutateRow(2, 'R', 101);
+        gui.recordOverlayChange();
+        auto recoveredPkt = gui.prepareFramePacket(coreLikeProvider);
+        QVERIFY(recoveredPkt != nullptr);
+        QVERIFY(!recoveredPkt->overlayOnly);
+        QVERIFY(recoveredPkt->dirtyRows[2]);
+        QCOMPARE(gui.revisionRecoveredRows(), 1ull);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*recoveredPkt)));
+        QCOMPARE(rowChar(sg, 2), 'R');
+        QCOMPARE(gui.baseRevision(), 101ull);
+
+        // 4. 增量更新第 1 行后，第 0 行的已知身份不能被置零（后续第 0 行 rowRev 前进但内容未变时不误补行）。
+        model.mutateRow(1, 'S', 102);
+        gui.recordDamage({1, 2, 0, model.columns}, 102);
+        auto incPkt = gui.prepareFramePacket(coreLikeProvider);
+        QVERIFY(incPkt != nullptr);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*incPkt)));
+        QCOMPARE(rowChar(sg, 1), 'S');
+
+        const uint64_t recoveredBefore = gui.revisionRecoveredRows();
+        model.revision = 103;
+        model.rowRevs[0] = 103; // 内容身份仍为 1000，与基准一致
+        gui.recordOverlayChange();
+        auto sameIdPkt = gui.prepareFramePacket(coreLikeProvider);
+        QVERIFY(sameIdPkt != nullptr);
+        QVERIFY(sameIdPkt->overlayOnly);
+        QCOMPARE(gui.revisionRecoveredRows(), recoveredBefore);
+        QVERIFY(!gui.acknowledgeReceipt(sg.applyPacket(*sameIdPkt)));
+    }
 };
 
 QTEST_MAIN(FrameHandoffTests)

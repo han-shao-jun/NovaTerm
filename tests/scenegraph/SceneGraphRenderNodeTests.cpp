@@ -1,3 +1,4 @@
+#include "renderer/RenderScheduler.h"
 #include "core/terminal/TerminalCore.h"
 #include "renderer/RhiBackend.h"
 #include "ui/terminal/TerminalItem.h"
@@ -12,6 +13,7 @@
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
+#include <QTimer>
 #include <QtQml/qqml.h>
 
 namespace {
@@ -508,6 +510,164 @@ private slots:
         item.clearSearch();
         QCOMPARE(item.searchMatchCount(), 0);
         item.setCore(nullptr);
+    }
+
+    void windowVisibilityControlsScheduling()
+    {
+        QQuickWindow window;
+        window.resize(320, 200);
+        TerminalItem term(window.contentItem());
+        term.setSize(window.size());
+        auto* scheduler = term.findChild<NovaTerm::RenderScheduler*>();
+        QVERIFY(scheduler);
+        QSignalSpy frames(scheduler, &NovaTerm::RenderScheduler::frameRequested);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QTRY_VERIFY(!frames.isEmpty());
+        for (auto visibility : {QWindow::Minimized, QWindow::Hidden}) {
+            window.setVisibility(visibility);
+            QTRY_COMPARE(window.visibility(), visibility);
+            frames.clear();
+            scheduler->scheduleFullFrame();
+            QVERIFY(!frames.wait(100));
+            window.showNormal();
+            QTRY_VERIFY(!frames.isEmpty());
+        }
+    }
+
+    void cursorBlinkLifecycleAndPhaseReset()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(QByteArrayLiteral(R"QML(
+            import QtQuick
+            import NovaTerm.SgTest
+            Window {
+                width: 480
+                height: 260
+                visible: true
+                color: "#111111"
+                Item {
+                    objectName: "otherFocus"
+                    focus: false
+                    width: 10
+                    height: 10
+                }
+                TerminalItem {
+                    objectName: "term"
+                    x: 0
+                    y: 0
+                    width: 480
+                    height: 260
+                    backgroundColor: "#161920"
+                }
+            }
+        )QML"), QUrl(QStringLiteral("qrc:/sgtest/blink.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+
+        std::unique_ptr<QObject> root(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY(window != nullptr);
+        auto* term = window->findChild<TerminalItem*>(QStringLiteral("term"));
+        auto* otherFocus = window->findChild<QQuickItem*>(QStringLiteral("otherFocus"));
+        QVERIFY(term != nullptr && otherFocus != nullptr);
+
+        QTimer* blinkTimer = nullptr;
+        for (QTimer* t : term->findChildren<QTimer*>(QString(), Qt::FindDirectChildrenOnly)) {
+            if (t->interval() == 530) {
+                blinkTimer = t;
+                break;
+            }
+        }
+        QVERIFY(blinkTimer != nullptr);
+
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+        window->requestActivate();
+        QTRY_VERIFY_WITH_TIMEOUT(window->isActive(), 3000);
+        term->forceActiveFocus();
+        QTRY_VERIFY(term->hasActiveFocus());
+
+        // 未绑定 TerminalCore 时不启动闪烁定时器。
+        QVERIFY(!blinkTimer->isActive());
+
+        TerminalCore core{80, 24};
+        core.resize(term->gridColumns(), term->gridRows());
+        QVERIFY(core.writeInput("\x1b[?25h\x1b[?12h").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QTRY_VERIFY(core.cursorVisible() && core.cursorBlink());
+
+        term->setCore(&core);
+        QVERIFY(blinkTimer->isActive());
+        QVERIFY(waitForNextFrame(window));
+
+        // 稳态光标（\x1b[?12l）停闪；恢复闪烁（\x1b[?12h）重启。
+        QVERIFY(core.writeInput("\x1b[?12l").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QTRY_VERIFY(!core.cursorBlink());
+        QTRY_VERIFY(!blinkTimer->isActive());
+
+        QVERIFY(core.writeInput("\x1b[?12h").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QTRY_VERIFY(core.cursorBlink());
+        QTRY_VERIFY(blinkTimer->isActive());
+
+        // 隐藏光标（\x1b[?25l）停闪；重新显示（\x1b[?25h）重启。
+        QVERIFY(core.writeInput("\x1b[?25l").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QTRY_VERIFY(!core.cursorVisible());
+        QTRY_VERIFY(!blinkTimer->isActive());
+
+        QVERIFY(core.writeInput("\x1b[?25h").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QTRY_VERIFY(core.cursorVisible());
+        QTRY_VERIFY(blinkTimer->isActive());
+
+        // 回看历史时停闪，回到底部时重启。
+        writeLines(core, QStringLiteral("blink-line-"), 0, 80);
+        QTRY_VERIFY_WITH_TIMEOUT(term->maximumScrollOffset() > 0, 3000);
+        term->scrollToTop();
+        QVERIFY(term->scrollOffset() > 0);
+        QVERIFY(!blinkTimer->isActive());
+        term->scrollToBottom();
+        QCOMPARE(term->scrollOffset(), 0);
+        QVERIFY(blinkTimer->isActive());
+
+        // 隐藏控件停闪，恢复可见后在仍持有焦点时重启。
+        term->setVisible(false);
+        QVERIFY(!blinkTimer->isActive());
+        term->setVisible(true);
+        QVERIFY(term->hasActiveFocus());
+        QVERIFY(blinkTimer->isActive());
+
+        // 失焦停闪，获焦后重启 530ms 周期。
+        otherFocus->forceActiveFocus();
+        QTRY_VERIFY(!term->hasActiveFocus());
+        QVERIFY(!blinkTimer->isActive());
+        term->forceActiveFocus();
+        QTRY_VERIFY(term->hasActiveFocus());
+        QVERIFY(blinkTimer->isActive());
+        QVERIFY(blinkTimer->remainingTime() > 350);
+
+        // 本地按键输入重置 530ms 闪烁周期。
+        QTest::qWait(260);
+        QVERIFY(blinkTimer->remainingTime() < 350);
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+        QCoreApplication::sendEvent(term, &key);
+        QVERIFY(blinkTimer->isActive());
+        QVERIFY(blinkTimer->remainingTime() > 380);
+
+        // 远端持续输出不推迟周期定时器。
+        QSignalSpy ticks(blinkTimer, &QTimer::timeout);
+        for (int i = 0; i < 4; ++i) {
+            QTest::qWait(180);
+            QVERIFY(core.writeInput("x").fullyAccepted());
+            QVERIFY(core.waitForIdle());
+        }
+        QVERIFY(!ticks.isEmpty());
+
+        // 解绑会话停闪。
+        term->setCore(nullptr);
+        QVERIFY(!blinkTimer->isActive());
     }
 };
 

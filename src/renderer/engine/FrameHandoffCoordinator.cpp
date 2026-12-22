@@ -147,6 +147,9 @@ void FrameHandoffCoordinator::invalidateInFlight(bool bumpSessionGeneration)
 {
     _inFlight.reset();
     _inFlightRowIdentities.clear();
+    _inFlightDirtyRows.clear();
+    _inFlightFullFrame = false;
+    _inFlightOverlayOnly = false;
     _hasEstablishedBase = false;
     if (bumpSessionGeneration) {
         ++_sessionGeneration;
@@ -170,7 +173,7 @@ std::shared_ptr<const SgFramePacket> FrameHandoffCoordinator::prepareFramePacket
 
     // 切分当前待处理集合：等待期间到达的新变更继续写入新的 _pending，绝不丢失。
     bool fullFrame = _pending.fullRebuild || !_hasEstablishedBase;
-    bool overlayDirty = _pending.overlayDirty;
+    const bool overlayDirty = _pending.overlayDirty;
     std::vector<bool> dirtyRows = _pending.dirtyRows;
     if (dirtyRows.size() != static_cast<std::size_t>(_rows))
         dirtyRows.assign(static_cast<std::size_t>(_rows), fullFrame);
@@ -178,64 +181,30 @@ std::shared_ptr<const SgFramePacket> FrameHandoffCoordinator::prepareFramePacket
         std::fill(dirtyRows.begin(), dirtyRows.end(), true);
 
     const u64 requestedDamageRevision = std::max(_pending.maxDamageRevision, _baseRevision);
-    const bool anyContentDirty = fullFrame || _pending.anyDirtyRow();
+    bool anyContentDirty = fullFrame || _pending.anyDirtyRow();
     _pending.reset(_rows);
 
-    RendererSnapshot screen = provider(
-        dirtyRows,
-        _scrollOffset,
-        _scrollAnchorLine,
-        _scrollAnchorWrap,
-        _baseRevision,
-        _columns);
-
-    if (screen.historyPending) {
-        ++_historyPendingFrames;
+    RendererSnapshot screen;
+    const auto readSnapshot = [&]() {
+        screen = provider(dirtyRows, _scrollOffset, _scrollAnchorLine, _scrollAnchorWrap,
+                          _baseRevision, _columns);
+        if (!screen.historyPending)
+            return true;
         // 历史尚未就绪：保留重绘需求，待 historyDataReady 通知后重试。
-        _pending.fullRebuild = true;
-        _pending.overlayDirty = true;
+        ++_historyPendingFrames;
+        recordFullRebuild();
+        return false;
+    };
+    if (!readSnapshot())
         return nullptr;
-    }
 
-    // 历史淘汰导致实际锚点漂移：降级全量重建整屏。
-    if (!fullFrame && anyContentDirty
-        && _contentViewportRevision == _viewportMappingRevision
-        && screen.historyAnchor != _contentHistoryAnchor) {
-        fullFrame = true;
-        overlayDirty = true;
-        dirtyRows.assign(static_cast<std::size_t>(std::max(1, screen.rows)), true);
-        screen = provider(
-            dirtyRows, _scrollOffset, _scrollAnchorLine, _scrollAnchorWrap,
-            _baseRevision, _columns);
-        if (screen.historyPending) {
-            ++_historyPendingFrames;
-            _pending.fullRebuild = true;
-            _pending.overlayDirty = true;
-            return nullptr;
-        }
-    }
+    bool needFullSnapshot = screen.rows != _rows || screen.columns != _columns
+        || (!fullFrame && _contentViewportRevision == _viewportMappingRevision
+            && screen.historyAnchor != _contentHistoryAnchor);
 
-    // 模型异步 resize：以快照尺寸为准全量重建。
-    if (screen.rows != _rows || screen.columns != _columns) {
-        _rows = std::max(1, screen.rows);
-        _columns = std::max(1, screen.columns);
-        fullFrame = true;
-        overlayDirty = true;
-        dirtyRows.assign(static_cast<std::size_t>(_rows), true);
-        _knownRowIdentities.assign(static_cast<std::size_t>(_rows), 0);
-        screen = provider(
-            dirtyRows, _scrollOffset, _scrollAnchorLine, _scrollAnchorWrap,
-            _baseRevision, _columns);
-        if (screen.historyPending) {
-            ++_historyPendingFrames;
-            _pending.fullRebuild = true;
-            _pending.overlayDirty = true;
-            return nullptr;
-        }
-    }
-
-    // 快照版本领先于已收到的 damage：按逐行 revision 与内容身份补行（对照 TerminalRenderer.cpp:1179）。
-    if (!fullFrame && anyContentDirty && screen.revision > requestedDamageRevision) {
+    // 快照版本领先于已收到的 damage（含 overlayOnly 期间并发到达的新内容）：
+    // 按逐行 revision 与内容身份补行，避免光标抢跑正文或跳过未绘行的 revision。
+    if (!fullFrame && !needFullSnapshot && screen.revision > requestedDamageRevision) {
         uint64_t recovered = 0;
         for (int r = 0; r < _rows; ++r) {
             const auto idx = static_cast<std::size_t>(r);
@@ -252,17 +221,27 @@ std::shared_ptr<const SgFramePacket> FrameHandoffCoordinator::prepareFramePacket
             dirtyRows[idx] = true;
         }
         if (recovered > 0) {
+            anyContentDirty = true;
             _revisionRecoveredRows += recovered;
-            screen = provider(
-                dirtyRows, _scrollOffset, _scrollAnchorLine, _scrollAnchorWrap,
-                _baseRevision, _columns);
-            if (screen.historyPending) {
-                ++_historyPendingFrames;
-                _pending.fullRebuild = true;
-                _pending.overlayDirty = true;
+            const auto revision = screen.revision;
+            const auto anchor = screen.historyAnchor;
+            if (!readSnapshot())
                 return nullptr;
-            }
+            // 补行期间模型又推进时，旧脏行集合已不可靠。只再取一次全帧，避免持续输出下反复追赶。
+            needFullSnapshot = screen.revision != revision || screen.historyAnchor != anchor
+                || screen.rows != _rows || screen.columns != _columns;
         }
+    }
+
+    if (needFullSnapshot) {
+        dirtyRows.assign(static_cast<std::size_t>(std::max(1, screen.rows)), true);
+        if (!readSnapshot())
+            return nullptr;
+        fullFrame = true;
+        anyContentDirty = true;
+        _rows = std::max(1, screen.rows);
+        _columns = std::max(1, screen.columns);
+        dirtyRows.resize(static_cast<std::size_t>(_rows), true);
     }
 
     auto packet = std::make_shared<SgFramePacket>();
@@ -294,6 +273,9 @@ std::shared_ptr<const SgFramePacket> FrameHandoffCoordinator::prepareFramePacket
 
     _inFlight = packet->identity;
     _inFlightRowIdentities = packet->rowIdentities;
+    _inFlightDirtyRows = packet->dirtyRows;
+    _inFlightFullFrame = packet->fullFrame;
+    _inFlightOverlayOnly = packet->overlayOnly;
     _inFlightHistoryAnchor = packet->historyAnchor;
     _inFlightScrollOffset = _scrollOffset;
     return packet;
@@ -329,8 +311,17 @@ bool FrameHandoffCoordinator::acknowledgeReceipt(const SgFrameReceipt& receipt)
     _hasEstablishedBase = true;
     _contentHistoryAnchor = receipt.appliedHistoryAnchor;
     _contentViewportRevision = viewportRevision;
-    if (!_inFlightRowIdentities.empty())
+    if (_inFlightFullFrame) {
         _knownRowIdentities = _inFlightRowIdentities;
+    } else if (!_inFlightOverlayOnly && !_inFlightRowIdentities.empty()) {
+        if (_knownRowIdentities.size() != _inFlightRowIdentities.size())
+            _knownRowIdentities.resize(_inFlightRowIdentities.size(), 0);
+        const std::size_t limit = std::min(_inFlightDirtyRows.size(), _inFlightRowIdentities.size());
+        for (std::size_t r = 0; r < limit; ++r) {
+            if (_inFlightDirtyRows[r])
+                _knownRowIdentities[r] = _inFlightRowIdentities[r];
+        }
+    }
 
     if (!receipt.hasPendingGlyphs
         && viewportRevision == _viewportMappingRevision
@@ -387,12 +378,13 @@ SgFrameReceipt SgRowStateTracker::applyPacket(const SgFramePacket& packet,
     for (int r = 0; r < _rows; ++r) {
         const auto idx = static_cast<std::size_t>(r);
         const bool isDirty = packet.fullFrame
-            || (idx < packet.dirtyRows.size() && packet.dirtyRows[idx]);
-        if (isDirty && idx < packet.rowCells.size() && packet.rowCells[idx]) {
-            _appliedRows[idx] = packet.rowCells[idx];
+            || (!packet.overlayOnly && idx < packet.dirtyRows.size() && packet.dirtyRows[idx]);
+        if (isDirty) {
+            if (idx < packet.rowCells.size() && packet.rowCells[idx])
+                _appliedRows[idx] = packet.rowCells[idx];
+            if (idx < packet.rowIdentities.size())
+                _appliedRowIdentities[idx] = packet.rowIdentities[idx];
         }
-        if (idx < packet.rowIdentities.size())
-            _appliedRowIdentities[idx] = packet.rowIdentities[idx];
     }
 
     _appliedRevision = packet.identity.targetRevision;

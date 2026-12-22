@@ -148,6 +148,9 @@ protected:
 private:
     void followWindow(QQuickWindow* window);
     void followScreen(QScreen* screen);
+    [[nodiscard]] bool canBlinkCursor() const;
+    void syncBlinkTimer(bool resetPhase);
+    void updatePaintingActive();
     void adjustZoom(int steps);
     void applyEffectiveFont();
     void refreshMaximumScrollOffset();
@@ -189,8 +192,10 @@ private:
     NovaTerm::RenderScheduler* _scheduler{nullptr};
     QTimer* _blinkTimer{nullptr};
     bool _cursorBlinkVisible{true};
+    bool _paintingActive{true};
 
     QMetaObject::Connection _screenChanged;
+    QMetaObject::Connection _windowVisibilityChanged;
     QMetaObject::Connection _logicalDpiChanged;
     QFont _baseFont;   ///< 外观配置给出的基准字体
     int _zoomSteps{0}; ///< 相对基准字号的缩放步数
