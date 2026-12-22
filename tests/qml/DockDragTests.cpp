@@ -30,6 +30,7 @@
 
 #include <QDir>
 #include <QImage>
+#include <QInputMethodEvent>
 #include <QMouseEvent>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
@@ -316,6 +317,73 @@ private slots:
         window->close();
     }
 
+    void terminalOverlayPlacement()
+    {
+        TerminalCore core{80, 24};
+        QQuickWindow window;
+        window.resize(780, 400);
+        const auto url = QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH))
+                             .resolved(QUrl(QStringLiteral("workspace/TerminalPane.qml")));
+        QQmlComponent component(_engine.get(), url);
+        std::unique_ptr<QObject> root(component.create());
+        auto* pane = qobject_cast<QQuickItem*>(root.get());
+        QVERIFY2(pane, qPrintable(component.errorString()));
+        pane->setParentItem(window.contentItem());
+        pane->setSize(window.size());
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        auto* term = pane->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        auto* overlay = pane->findChild<QQuickItem*>(QStringLiteral("imePreeditOverlay"));
+        QVERIFY(term && overlay);
+        term->setCore(&core);
+        core.resize(term->gridColumns(), term->gridRows());
+        term->forceActiveFocus();
+        QTRY_VERIFY(term->hasActiveFocus());
+        auto cursor = [term]() {
+            QInputMethodQueryEvent query(Qt::ImCursorRectangle);
+            QCoreApplication::sendEvent(term, &query);
+            return query.value(Qt::ImCursorRectangle).toRectF();
+        };
+        const auto bottomLeft = [term, overlay]() {
+            return overlay->mapToItem(term, QPointF(0, overlay->height()));
+        };
+        QVERIFY(core.writeInput("\x1b[4;16H").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QVERIFY(cursor().x() > 0);
+        QInputMethodEvent typing(QStringLiteral("yin'shu"), {});
+        QCoreApplication::sendEvent(term, &typing);
+        QTRY_VERIFY(overlay->isVisible());
+        QTRY_COMPARE(bottomLeft(), cursor().bottomLeft());
+        term->zoomIn();
+        QTRY_COMPARE(bottomLeft(), cursor().bottomLeft());
+
+        core.resize(term->gridColumns(), term->gridRows());
+        QVERIFY(core.writeInput("\x1b[6;9999H").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QTRY_COMPARE(bottomLeft().y(), cursor().bottom());
+        QTRY_COMPARE(bottomLeft().x() + overlay->width(), term->width());
+        QInputMethodEvent cancel;
+        QCoreApplication::sendEvent(term, &cancel);
+        QVERIFY(!overlay->isVisible());
+
+        // 同一链接出现在首尾两行，移到末行时提示不能盖住链接。
+        auto* hint = pane->findChild<QQuickItem*>(QStringLiteral("linkHintBar"));
+        QVERIFY(hint);
+        const QByteArray link = "\x1b]8;;https://example.org/\x1b\\label\x1b]8;;\x1b\\";
+        QVERIFY(core.writeInput("\x1b[H" + link + "\x1b[999;1H" + link).fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        const QPointF top(2, 2);
+        const QPointF bottom(2, cursor().center().y());
+        QHoverEvent first(QEvent::HoverMove, top, top, QPointF(), Qt::ControlModifier);
+        QCoreApplication::sendEvent(term, &first);
+        QVERIFY(hint->isVisible());
+        QVERIFY(hint->y() > pane->height() / 2);
+        QHoverEvent last(QEvent::HoverMove, bottom, bottom, top, Qt::ControlModifier);
+        QCoreApplication::sendEvent(term, &last);
+        QVERIFY(hint->isVisible());
+        QVERIFY(hint->y() < pane->height() / 2);
+    }
+
     void clickingActiveTabRestoresTerminalFocus()
     {
         PromptService prompts;
@@ -535,6 +603,16 @@ private slots:
         QTRY_VERIFY(settingsDlg->property("open").toBool());
         QVERIFY2(settingsDlg->mapToScene(QPointF(0, 0)).y() >= 31.0,
                  "Settings modal overlay should start below 32px caption bar");
+
+        auto* copySwitch = settingsDlg->findChild<QQuickItem*>(QStringLiteral("settingsCopyOnDoubleClickSwitch"));
+        auto* viewport = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        QVERIFY(copySwitch && viewport);
+        appController.setCopyOnDoubleClick(false);
+        QVERIFY(!copySwitch->property("checked").toBool());
+        QVERIFY(!viewport->property("copyOnDoubleClick").toBool());
+        appController.setCopyOnDoubleClick(true);
+        QVERIFY(copySwitch->property("checked").toBool());
+        QVERIFY(viewport->property("copyOnDoubleClick").toBool());
 
         // 4. SettingsDialog 切换语言后：真实中英文译文生效、C++ 控制器文案同步刷新、Theme Mode 下拉框仍保持 Dark(index=1)
         auto* themeSelect = settingsDlg->findChild<QQuickItem*>(QStringLiteral("settingsThemeSelect"));

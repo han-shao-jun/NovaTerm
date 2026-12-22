@@ -64,6 +64,7 @@ class AppController : public QObject
     Q_PROPERTY(QString sftpDockArea READ sftpDockArea WRITE setSftpDockArea NOTIFY windowStateChanged)
     Q_PROPERTY(QString systemMonitorDockArea READ systemMonitorDockArea WRITE setSystemMonitorDockArea NOTIFY windowStateChanged)
     Q_PROPERTY(bool historyCompressionEnabled READ historyCompressionEnabled WRITE setHistoryCompressionEnabled NOTIFY historyCompressionChanged)
+    Q_PROPERTY(bool copyOnDoubleClick READ copyOnDoubleClick WRITE setCopyOnDoubleClick NOTIFY copyOnDoubleClickChanged)
     Q_PROPERTY(bool confirmExit READ confirmExit WRITE setConfirmExit NOTIFY confirmExitChanged)
     Q_PROPERTY(QString homePath READ homePath CONSTANT)
     Q_PROPERTY(QString defaultShellDisplay READ defaultShellDisplay CONSTANT)
@@ -123,6 +124,8 @@ public:
     void setSystemMonitorDockArea(const QString& area);
     [[nodiscard]] bool historyCompressionEnabled() const noexcept { return _historyCompressionEnabled; }
     Q_INVOKABLE bool setHistoryCompressionEnabled(bool enabled);
+    [[nodiscard]] bool copyOnDoubleClick() const noexcept { return _copyOnDoubleClick; }
+    void setCopyOnDoubleClick(bool enabled);
     [[nodiscard]] bool confirmExit() const noexcept { return _confirmExit; }
     Q_INVOKABLE void setConfirmExit(bool enabled);
     [[nodiscard]] QString homePath() const;
@@ -185,6 +188,7 @@ signals:
     void terminalConfigApplied(const TerminalColorScheme& scheme, const QFont& font);
     void windowStateChanged();
     void historyCompressionChanged();
+    void copyOnDoubleClickChanged();
     void confirmExitChanged();
     void schemeDeleted(const QString& schemeName);
 
@@ -219,6 +223,7 @@ private:
     QString _sftpDockArea{QStringLiteral("left")};
     QString _systemMonitorDockArea{QStringLiteral("right")};
     bool _historyCompressionEnabled{false};
+    bool _copyOnDoubleClick{true};
     bool _confirmExit{true};
 };
 

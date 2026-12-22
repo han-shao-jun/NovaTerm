@@ -4242,6 +4242,10 @@ Overwrite it?</translation>
         <translation>About</translation>
     </message>
     <message>
+        <source>Copy word on double-click in terminal</source>
+        <translation>Copy word on double-click in terminal</translation>
+    </message>
+    <message>
         <location line="+170"/>
         <source>Confirm before exiting</source>
         <translation>Confirm before exiting</translation>

@@ -277,6 +277,7 @@ QJsonObject ConfigManager::defaults()
             {"colorScheme", "Campbell"},
             // OSC 52 读取查询默认关闭：应答等于允许远端程序读走本机剪贴板。
             {"osc52ClipboardRead", false},
+            {"copyOnDoubleClick", true},
             {"historyCompression", QJsonObject{{"enabled", false}}}
         }},
         {"schemes", QJsonArray{}},

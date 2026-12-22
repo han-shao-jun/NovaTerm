@@ -376,6 +376,74 @@ private slots:
     }
 
     // 回看历史时新输出不推动视口：偏移随历史增长，选区复制内容保持不变。
+    void keyboardMenuUsesCursorLink()
+    {
+        TerminalCore core(80, 24);
+        TerminalItem item;
+        item.setSize(QSizeF(640, 400));
+        item.setCore(&core);
+        QVERIFY(core.writeInput("\x1b[3;5H\x1b]8;;https://example.org/\x1b\\label\x1b]8;;\x1b\\\x1b[3;5H").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QSignalSpy menu(&item, &TerminalItem::contextMenuRequested);
+        for (bool blocked : {false, true}) {
+            item.setInputGate([blocked] { return blocked; });
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_Menu, Qt::NoModifier);
+            QCoreApplication::sendEvent(&item, &key);
+            QCOMPARE(menu.size(), 1);
+            QCOMPARE(menu.takeFirst().at(2).toString(), QStringLiteral("https://example.org/"));
+        }
+    }
+
+    void middleButtonReportsToMouseTrackingApp()
+    {
+        TerminalCore core(80, 24);
+        TerminalItem item;
+        item.setSize(QSizeF(640, 400));
+        item.setCore(&core);
+        QVERIFY(core.writeInput("\x1b[?1000h\x1b[?1006h").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        QSignalSpy output(&core, &TerminalCore::outputData);
+        Qt::MouseButtons held;
+        const auto send = [&](Qt::MouseButton button, bool pressed) {
+            held.setFlag(button, pressed);
+            QMouseEvent mouse(pressed ? QEvent::MouseButtonPress : QEvent::MouseButtonRelease,
+                              QPointF(1, 1), QPointF(1, 1), button, held, Qt::NoModifier);
+            QCoreApplication::sendEvent(&item, &mouse);
+        };
+        send(Qt::LeftButton, true);
+        send(Qt::MiddleButton, true);
+        send(Qt::LeftButton, false);
+        send(Qt::MiddleButton, false);
+        send(Qt::MiddleButton, true);
+        send(Qt::MiddleButton, false);
+        QVERIFY(core.waitForIdle());
+        QCoreApplication::processEvents();
+        QByteArray bytes;
+        for (const auto& args : output)
+            bytes += args.at(0).toByteArray();
+        QCOMPARE(bytes, QByteArray("\x1b[<0;1;1M\x1b[<1;1;1M\x1b[<0;1;1m\x1b[<1;1;1m"
+                                   "\x1b[<1;1;1M\x1b[<1;1;1m"));
+    }
+
+    void doubleClickCopyIsOptional()
+    {
+        TerminalCore core(80, 24);
+        TerminalItem item;
+        item.setSize(QSizeF(640, 400));
+        item.setCore(&core);
+        QVERIFY(core.writeInput("first second").fullyAccepted());
+        QVERIFY(core.waitForIdle());
+        auto* clipboard = QGuiApplication::clipboard();
+        QSignalSpy writes(clipboard, &QClipboard::dataChanged);
+        QVERIFY(item.setProperty("copyOnDoubleClick", false));
+        QMouseEvent click(QEvent::MouseButtonDblClick, QPointF(1, 1), QPointF(1, 1),
+                          Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(&item, &click);
+        QVERIFY(writes.isEmpty());
+        item.copySelection();
+        QCOMPARE(clipboard->text(), QStringLiteral("first"));
+    }
+
     void hoverReportsOnlyInAllMotionMode()
     {
         TerminalCore core(80, 24);

@@ -41,10 +41,13 @@ class TerminalItem : public QQuickItem
     QML_ELEMENT
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
     Q_PROPERTY(QString preeditText READ preeditText NOTIFY preeditTextChanged)
+    Q_PROPERTY(QRectF preeditCursorRect READ cursorCellRect NOTIFY preeditCursorRectChanged)
     Q_PROPERTY(int scrollOffset READ scrollOffset NOTIFY scrollStateChanged)
     Q_PROPERTY(int maximumScrollOffset READ maximumScrollOffset NOTIFY scrollStateChanged)
     Q_PROPERTY(int gridColumns READ gridColumns NOTIFY terminalSizeChanged)
     Q_PROPERTY(int gridRows READ gridRows NOTIFY terminalSizeChanged)
+    Q_PROPERTY(bool copyOnDoubleClick MEMBER _copyOnDoubleClick NOTIFY copyOnDoubleClickChanged)
+    Q_PROPERTY(qreal hoveredLinkBottom READ hoveredLinkBottom NOTIFY hoveredLinkChanged)
     Q_PROPERTY(QString hoveredLink READ hoveredLink NOTIFY hoveredLinkChanged)
     Q_PROPERTY(int searchMatchCount READ searchMatchCount NOTIFY searchStateChanged)
     Q_PROPERTY(int searchCurrentIndex READ searchCurrentIndex NOTIFY searchStateChanged)
@@ -65,6 +68,8 @@ public:
     void setBackgroundColor(const QColor& color);
 
     [[nodiscard]] QString preeditText() const { return _preeditText; }
+    /** @brief 与系统输入法共用的光标格，坐标相对于终端视口，仅在预编辑期间通知变化。 */
+    [[nodiscard]] QRectF cursorCellRect() const;
     [[nodiscard]] int scrollOffset() const noexcept { return _scrollOffset; }
     /** @brief 缓存的最大回看偏移；在历史变化、切换核心或滚动时刷新，读取不加锁。 */
     [[nodiscard]] int maximumScrollOffset() const noexcept { return _maximumScrollOffset; }
@@ -101,6 +106,7 @@ public:
     Q_INVOKABLE void clearSearch();
     Q_INVOKABLE bool isInputBlocked() const;
 
+    [[nodiscard]] qreal hoveredLinkBottom() const { return (_linkHoverCell.y() + 1) * _cellHeight; }
     [[nodiscard]] QString hoveredLink() const { return _hoveredLink; }
     [[nodiscard]] int searchMatchCount() const noexcept { return static_cast<int>(_searchMatches.size()); }
     [[nodiscard]] int searchCurrentIndex() const noexcept { return _searchCurrentIndex; }
@@ -117,8 +123,10 @@ public:
 signals:
     void backgroundColorChanged();
     void preeditTextChanged();
+    void preeditCursorRectChanged();
     void scrollStateChanged(int maximumOffset, int offset);
     void terminalSizeChanged(int columns, int rows);
+    void copyOnDoubleClickChanged();
     void hoveredLinkChanged();
     void searchStateChanged();
     void searchActiveChanged();
@@ -150,6 +158,7 @@ private:
     void followScreen(QScreen* screen);
     [[nodiscard]] bool canBlinkCursor() const;
     void syncBlinkTimer(bool resetPhase);
+    void updateImeCursor();
     void updatePaintingActive();
     void adjustZoom(int steps);
     void applyEffectiveFont();
@@ -230,8 +239,9 @@ private:
     int _wheelAccum{0};
     bool _wheelZooming{false};
     QString _preeditText;
+    bool _copyOnDoubleClick{true};
     bool _selecting{false};
-    bool _activeGestureIsVtMouse{false};
+    Qt::MouseButtons _vtMouseButtons{};
     NovaTerm::SgSelectionRange _selection; ///< 文档坐标，历史显示行以活动屏首行为零点。
     QString _hoveredLink;
     QPoint _linkHoverCell{-1, -1};

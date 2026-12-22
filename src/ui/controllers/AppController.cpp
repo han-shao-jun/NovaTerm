@@ -78,6 +78,7 @@ void AppController::reloadFromConfig()
     const QString oldSftpDockArea = _sftpDockArea;
     const QString oldMonitorDockArea = _systemMonitorDockArea;
     const bool oldHistoryCompression = _historyCompressionEnabled;
+    const bool oldCopyOnDoubleClick = _copyOnDoubleClick;
     const bool oldConfirmExit = _confirmExit;
 
     _uiTheme = ConfigManager::get<QString>(QStringLiteral("ui.theme"), QStringLiteral("auto"));
@@ -135,6 +136,7 @@ void AppController::reloadFromConfig()
         ConfigManager::get<QString>(QStringLiteral("window.systemMonitorDockArea"), QStringLiteral("right")),
         QStringLiteral("right"));
     _historyCompressionEnabled = ConfigManager::get<bool>(QStringLiteral("terminal.historyCompression.enabled"), false);
+    _copyOnDoubleClick = ConfigManager::get<bool>(QStringLiteral("terminal.copyOnDoubleClick"), true);
     _confirmExit = ConfigManager::get<bool>(QStringLiteral("window.confirmExit"), true);
 
     const bool uiThemeDidChange = (_uiTheme != oldUiTheme
@@ -169,6 +171,8 @@ void AppController::reloadFromConfig()
     }
     if (_historyCompressionEnabled != oldHistoryCompression)
         emit historyCompressionChanged();
+    if (_copyOnDoubleClick != oldCopyOnDoubleClick)
+        emit copyOnDoubleClickChanged();
     if (_confirmExit != oldConfirmExit)
         emit confirmExitChanged();
 }
@@ -570,6 +574,15 @@ bool AppController::setHistoryCompressionEnabled(bool enabled)
     _historyCompressionEnabled = enabled;
     emit historyCompressionChanged();
     return true;
+}
+
+void AppController::setCopyOnDoubleClick(bool enabled)
+{
+    if (_copyOnDoubleClick == enabled)
+        return;
+    _copyOnDoubleClick = enabled;
+    ConfigManager::set(QStringLiteral("terminal.copyOnDoubleClick"), enabled);
+    emit copyOnDoubleClickChanged();
 }
 
 void AppController::setConfirmExit(bool enabled)

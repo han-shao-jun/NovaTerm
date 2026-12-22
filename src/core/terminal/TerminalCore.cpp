@@ -254,12 +254,12 @@ NovaTerm::Key coreKeyFromQt(int qtKey)
     }
 }
 
-// 鼠标按键 → 终端协议按键号：左键 1、右键 2、中键 3（其余按左键处理）。
+// 鼠标按键 → libvterm 按键号：左键 1、中键 2、右键 3（其余按左键处理）。
 int vtermMouseButton(Qt::MouseButton button)
 {
-    if (button == Qt::RightButton)
-        return 2;
     if (button == Qt::MiddleButton)
+        return 2;
+    if (button == Qt::RightButton)
         return 3;
     return 1;
 }

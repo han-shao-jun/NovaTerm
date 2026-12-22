@@ -1077,6 +1077,7 @@ HusWindow {
                         anchors.fill: parent
                         visible: root.workspaceController !== null && root.workspaceController.count > 0
                         paneController: root.workspaceController ? root.workspaceController.activePane : null
+                        copyOnDoubleClick: root.appController ? root.appController.copyOnDoubleClick : true
                         terminalBackground: root.appController
                             ? root.appController.terminalBackgroundColor
                             : "#161920"

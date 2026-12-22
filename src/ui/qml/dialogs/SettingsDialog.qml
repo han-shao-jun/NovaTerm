@@ -91,7 +91,7 @@ Item {
 
     readonly property var navItems: [
         { key: "general", label: qsTr("General"), icon: HusIcon.ControlOutlined,
-          keywords: "general language locale english chinese exit confirm 语言 常规 退出 确认" },
+          keywords: "general language locale english chinese exit confirm copy clipboard double click 语言 常规 退出 确认 双击 复制 剪贴板" },
         { key: "appearance", label: qsTr("Appearance & Theme"), icon: HusIcon.BgColorsOutlined,
           keywords: "appearance theme mode dark light auto system color accent custom 外观 主题 深色 浅色 跟随 强调色 配色 预设" },
         { key: "terminal", label: qsTr("Terminal & Font"), icon: HusIcon.CodeOutlined,
@@ -198,6 +198,7 @@ Item {
             appController.setCustomAccent("221.2 83.2% 53.3%");
         } else if (activeCategory === "general") {
             appController.setConfirmExit(true);
+            appController.copyOnDoubleClick = true;
         } else if (activeCategory === "history") {
             appController.setHistoryCompressionEnabled(false);
         } else if (activeCategory === "terminal") {
@@ -556,7 +557,7 @@ Item {
                         y: 14
                         spacing: 12
 
-                        // ══════ 常规（语言 + 退出确认）══════
+                        // ══════ 常规══════
                         Rectangle {
                             visible: settingsOverlay.activeCategory === "general"
                             Layout.fillWidth: true
@@ -648,6 +649,26 @@ Item {
                                         onToggled: {
                                             if (settingsOverlay.appController)
                                                 settingsOverlay.appController.setConfirmExit(checked);
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 52
+                                    HusText {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Copy word on double-click in terminal")
+                                        font.pixelSize: Tokens.fontEmphasis
+                                    }
+                                    HusSwitch {
+                                        objectName: "settingsCopyOnDoubleClickSwitch"
+                                        Binding on checked {
+                                            value: settingsOverlay.appController ? settingsOverlay.appController.copyOnDoubleClick : true
+                                        }
+                                        onToggled: {
+                                            if (settingsOverlay.appController)
+                                                settingsOverlay.appController.copyOnDoubleClick = checked;
                                         }
                                     }
                                 }

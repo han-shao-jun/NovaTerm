@@ -4241,6 +4241,10 @@ Overwrite it?</source>
         <translation>关于</translation>
     </message>
     <message>
+        <source>Copy word on double-click in terminal</source>
+        <translation>双击终端单词时自动复制</translation>
+    </message>
+    <message>
         <location line="+170"/>
         <source>Confirm before exiting</source>
         <translation>退出前确认</translation>

@@ -15,6 +15,7 @@ Item {
     property TerminalPaneController displayedPane: null
     property bool searchVisible: false
     property bool searchCaseSensitive: false
+    property alias copyOnDoubleClick: terminalViewport.copyOnDoubleClick
     readonly property alias terminalItem: terminalViewport
 
     signal contextMenuRequested(real x, real y, string linkUrl)
@@ -293,11 +294,13 @@ Item {
 
         // Ctrl+Hover 链接提示条
         Rectangle {
-            id: linkHintBar
+            objectName: "linkHintBar"
             visible: terminalViewport.hoveredLink.length > 0
             anchors.left: terminalFrame.left
-            anchors.bottom: terminalFrame.bottom
-            anchors.margins: 8
+            anchors.leftMargin: 8
+            // 仅在提示会遮住悬停行时移到顶部，避免随鼠标逐像素移动。
+            y: terminalViewport.y + terminalViewport.hoveredLinkBottom > terminalFrame.height - height - 8
+               ? 8 : terminalFrame.height - height - 8
             width: Math.max(40, Math.min(terminalFrame.width - 16, linkHintLabel.implicitWidth + 14))
             height: linkHintLabel.implicitHeight + 6
             radius: Tokens.radiusSmall
@@ -321,12 +324,14 @@ Item {
         // 中文/CJK IME 预编辑浮层
         Rectangle {
             objectName: "imePreeditOverlay"
-            visible: terminalViewport.preeditText.length > 0
-            anchors.left: terminalFrame.left
-            anchors.bottom: linkHintBar.visible ? linkHintBar.top : terminalFrame.bottom
-            anchors.margins: 10
-            width: Math.max(32, Math.min(terminalFrame.width - 20, preeditLabel.implicitWidth + 16))
-            height: preeditLabel.implicitHeight + 8
+            readonly property rect caret: terminalViewport.activeFocus && terminalViewport.preeditText.length > 0
+                                          ? terminalViewport.preeditCursorRect : Qt.rect(0, 0, 0, 0)
+            visible: caret.height > 0 && caret.y < terminalViewport.height
+            // 使用视口内的逻辑坐标，右侧放不下时向左收，底边不侵入系统候选窗。
+            width: Math.min(terminalViewport.width, preeditLabel.implicitWidth + 16)
+            height: Math.min(terminalViewport.height, Math.max(caret.height, preeditLabel.implicitHeight + 2))
+            x: terminalViewport.x + Math.max(0, Math.min(caret.x, terminalViewport.width - width))
+            y: terminalViewport.y + Math.max(0, Math.min(caret.y + caret.height, terminalViewport.height) - height)
             radius: Tokens.radiusSmall
             color: HusTheme.Primary.colorBgElevated
             border.width: 1

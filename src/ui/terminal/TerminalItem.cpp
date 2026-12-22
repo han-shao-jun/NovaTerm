@@ -193,6 +193,7 @@ void TerminalItem::setCore(TerminalCore* core)
     _pendingLayout.clear();
     _layoutColumns = 0;
     clearSearch();
+    _vtMouseButtons = {};
     _core = core;
     _scrollOffset = 0;
     _scrollAnchorLine = 0;
@@ -233,7 +234,7 @@ void TerminalItem::setCore(TerminalCore* core)
                 _handoff.recordOverlayChange();
                 requestScheduledFrame();
                 // 输入法候选框跟随光标。
-                updateInputMethod(Qt::ImCursorRectangle);
+                updateImeCursor();
             }));
         _coreConnections.push_back(connect(
             _core, &TerminalCore::scrollbackChanged, this, [this] {
@@ -402,6 +403,7 @@ void TerminalItem::applyEffectiveFont()
     recalculateCellMetrics();
     invalidateLinkHoverCache();
     _handoff.setFontGeneration(_fontGeneration);
+    updateImeCursor();
     updateGridDimensions();
     update();
 }
@@ -570,6 +572,8 @@ void TerminalItem::applyScroll(int offset)
         const auto count = std::min(offset, _gridRows);
         _core->prepareHistoryRange(_layout[first].lineId, _layout[first + count - 1].lineId, count);
     }
+    if (previous != _scrollOffset && !_preeditText.isEmpty())
+        updateImeCursor();
     if ((previous == 0) != (_scrollOffset == 0))
         syncBlinkTimer(/*resetPhase=*/_scrollOffset == 0);
     emitScrollStateIfChanged();
@@ -1199,15 +1203,23 @@ void TerminalItem::keyPressEvent(QKeyEvent* event)
         return;
     }
 
+    const bool blocked = isInputBlocked();
+    // Shift+F10 在正常模式下仍交给终端程序。回看时光标可能已不在视口内。
+    if ((event->key() == Qt::Key_Menu && (blocked || mods == Qt::NoModifier))
+        || (blocked && event->key() == Qt::Key_F10 && mods == Qt::ShiftModifier)) {
+        const auto caret = cursorCellRect();
+        if (boundingRect().intersects(caret))
+            emit contextMenuRequested(caret.left(), caret.bottom(), linkAt(caret.center().x(), caret.center().y()));
+        else
+            emit contextMenuRequested(width() * 0.5, height() * 0.5, {});
+        event->accept();
+        return;
+    }
+
     // 文件传输激活期间阻断远端键盘输入，仅保留本地查找、菜单、复制与回看导航。
-    if (isInputBlocked()) {
+    if (blocked) {
         if (event->matches(QKeySequence::Find)) {
             emit findRequested();
-        } else if (event->key() == Qt::Key_Menu
-                   || (event->key() == Qt::Key_F10 && mods == Qt::ShiftModifier)) {
-            const qreal cx = width() * 0.5;
-            const qreal cy = height() * 0.5;
-            emit contextMenuRequested(cx, cy, linkAt(cx, cy));
         } else if (event->matches(QKeySequence::Copy)
                    || (event->key() == Qt::Key_C
                        && mods == (Qt::ControlModifier | Qt::ShiftModifier))) {
@@ -1231,15 +1243,6 @@ void TerminalItem::keyPressEvent(QKeyEvent* event)
         return;
     }
 
-    // 正常终端模式同步支持本地右键菜单键与 Shift+PageUp/PageDown/Home/End 回看导航
-    // （Shift+F10 仍仅在文件传输阻塞期间拦截，避免影响少数 TUI）。
-    if (event->key() == Qt::Key_Menu && mods == Qt::NoModifier) {
-        const qreal cx = width() * 0.5;
-        const qreal cy = height() * 0.5;
-        emit contextMenuRequested(cx, cy, linkAt(cx, cy));
-        event->accept();
-        return;
-    }
     if (mods == Qt::ShiftModifier) {
         if (event->key() == Qt::Key_PageUp || event->key() == Qt::Key_PageDown) {
             scrollLines(event->key() == Qt::Key_PageUp ? _gridRows : -_gridRows);
@@ -1329,6 +1332,8 @@ void TerminalItem::inputMethodEvent(QInputMethodEvent* event)
     if (!event)
         return;
 
+    if (!event->preeditString().isEmpty() && _scrollOffset > 0 && _core && !isInputBlocked())
+        scrollToBottom();
     if (_preeditText != event->preeditString()) {
         _preeditText = event->preeditString();
         emit preeditTextChanged();
@@ -1341,17 +1346,29 @@ void TerminalItem::inputMethodEvent(QInputMethodEvent* event)
         syncBlinkTimer(/*resetPhase=*/true);
         _core->processTextInput(event->commitString(), Qt::NoModifier);
     }
-    updateInputMethod(Qt::ImCursorRectangle);
+    updateImeCursor();
     event->accept();
+}
+
+void TerminalItem::updateImeCursor()
+{
+    updateInputMethod(Qt::ImCursorRectangle);
+    if (!_preeditText.isEmpty())
+        emit preeditCursorRectChanged();
+}
+
+QRectF TerminalItem::cursorCellRect() const
+{
+    if (!_core)
+        return {};
+    const auto pos = _core->cursorPosition();
+    return {pos.col * _cellWidth, (pos.row + _scrollOffset) * _cellHeight, _cellWidth, _cellHeight};
 }
 
 QVariant TerminalItem::inputMethodQuery(Qt::InputMethodQuery query) const
 {
-    if (query == Qt::ImCursorRectangle && _core) {
-        const auto pos = _core->cursorPosition();
-        // 回看时屏幕内容整体下移 _scrollOffset 行。
-        return QRectF(pos.col * _cellWidth, (pos.row + _scrollOffset) * _cellHeight, _cellWidth, _cellHeight);
-    }
+    if (query == Qt::ImCursorRectangle && _core)
+        return cursorCellRect();
     if (query == Qt::ImEnabled)
         return true;
     return QQuickItem::inputMethodQuery(query);
@@ -1390,7 +1407,8 @@ void TerminalItem::mouseDoubleClickEvent(QMouseEvent* event)
             ++last;
         _selection = {true, row, first, row, last};
         projectSelection();
-        copySelection();
+        if (_copyOnDoubleClick)
+            copySelection();
         update();
     };
     clearSelection();
@@ -1412,12 +1430,6 @@ void TerminalItem::mousePressEvent(QMouseEvent* event)
     if (!event)
         return;
 
-    if (event->button() == Qt::MiddleButton) {
-        pasteFromClipboard();
-        event->accept();
-        return;
-    }
-
     const QPoint cell = itemPosToCell(event->position());
     const bool shiftHeld = (event->modifiers() & Qt::ShiftModifier) != 0;
     const bool ctrlHeld = (event->modifiers() & Qt::ControlModifier) != 0;
@@ -1433,14 +1445,19 @@ void TerminalItem::mousePressEvent(QMouseEvent* event)
 
     if (_core && !shiftHeld && !isInputBlocked()
         && _core->mouseTrackingMode() != NovaTerm::MouseTrackingMode::None) {
-        _activeGestureIsVtMouse = true;
+        _vtMouseButtons |= event->button();
         _core->processMousePress(event, cell.y(), cell.x());
         event->accept();
         return;
     }
 
+    if (event->button() == Qt::MiddleButton) {
+        pasteFromClipboard();
+        event->accept();
+        return;
+    }
+
     if (event->button() == Qt::LeftButton) {
-        _activeGestureIsVtMouse = false;
         clearSelection();
         _selecting = true;
         _selection = {true, cell.y() - _scrollOffset, cell.x(), cell.y() - _scrollOffset, cell.x()};
@@ -1457,7 +1474,7 @@ void TerminalItem::mouseMoveEvent(QMouseEvent* event)
     if (!event)
         return;
     const QPoint cell = itemPosToCell(event->position());
-    if (_activeGestureIsVtMouse && _core && !isInputBlocked()) {
+    if (_vtMouseButtons && _core && !isInputBlocked()) {
         _core->processMouseMove(event, cell.y(), cell.x());
         event->accept();
         return;
@@ -1477,13 +1494,13 @@ void TerminalItem::mouseReleaseEvent(QMouseEvent* event)
 {
     if (!event)
         return;
-    if (event->button() == Qt::MiddleButton && !_activeGestureIsVtMouse) {
+    if (event->button() == Qt::MiddleButton && !_vtMouseButtons.testFlag(Qt::MiddleButton)) {
         event->accept();
         return;
     }
     const QPoint cell = itemPosToCell(event->position());
-    if (_activeGestureIsVtMouse) {
-        _activeGestureIsVtMouse = false;
+    if (_vtMouseButtons.testFlag(event->button())) {
+        _vtMouseButtons.setFlag(event->button(), false);
         if (_core && !isInputBlocked())
             _core->processMouseRelease(event, cell.y(), cell.x());
         event->accept();
@@ -1525,11 +1542,14 @@ void TerminalItem::updateLinkHover(const QPointF& position, Qt::KeyboardModifier
     if (_linkHoverCacheValid && cell == _linkHoverCell)
         return;
     const QString url = linkAt(position.x(), position.y());
+    const bool rowChanged = cell.y() != _linkHoverCell.y();
     _linkHoverCell = cell;
     _linkHoverCacheValid = true;
     if (_hoveredLink != url) {
         _hoveredLink = url;
         setCursor(_hoveredLink.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+        emit hoveredLinkChanged();
+    } else if (rowChanged && !url.isEmpty()) {
         emit hoveredLinkChanged();
     }
 }
