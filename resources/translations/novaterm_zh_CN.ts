@@ -1207,6 +1207,10 @@ Fingerprint: %4</source>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>The saved session changed. Open it again.</source>
+        <translation>已保存的会话发生变化，请重新打开。</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/app/MainWindow.cpp" line="+742"/>
         <location line="+3"/>
         <source>Exit</source>
@@ -2502,6 +2506,10 @@ Overwrite it?</source>
     <message>
         <source>Could not reload the saved sessions. Check the session history file and try again.</source>
         <translation>无法重新加载已保存的会话，请检查会话历史文件后重试。</translation>
+    </message>
+    <message>
+        <source>Could not save the session or credential.</source>
+        <translation>无法保存会话或凭据。</translation>
     </message>
     <message>
         <location line="-495"/>

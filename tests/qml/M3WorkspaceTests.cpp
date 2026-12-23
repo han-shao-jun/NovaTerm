@@ -606,6 +606,109 @@ private slots:
         QVERIFY(!model.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {})).isEmpty());
     }
 
+    void tabEditUpdatesSavedSessionInPlace()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("sessions.json"));
+        SessionHistoryModel model(path);
+        PromptService prompts;
+        SessionDirectory directory;
+        WorkspaceController workspace(&prompts, &directory, {}, &model);
+        TelnetConfig cfg;
+        cfg.host = QStringLiteral("127.0.0.1");
+        cfg.port = 1;
+        const QString id = model.recordSession(NovaTerm::RuntimeConfigCodec::fromTelnet(cfg));
+        QString pane = workspace.openSavedSession(id);
+        QVERIFY(!pane.isEmpty());
+        QVERIFY(model.setRelaxedPermissions(id, true));
+        for (int port : {2, 3}) {
+            pane = workspace.createTelnetTab(cfg.host, port, 0, {}, false, {}, true, false, pane);
+            QVERIFY(!pane.isEmpty());
+            SessionHistoryModel restored(path);
+            QCOMPARE(restored.totalCount(), 1);
+            const auto saved = restored.findById(id);
+            QVERIFY(saved);
+            QCOMPARE(saved->runtimeSnapshot.transport.value(QStringLiteral("port")).toInt(), port);
+            QVERIFY(!saved->mcpRelaxedPermissions);
+            workspace.disconnectPane(pane);
+            QTRY_VERIFY(!workspace.activePane()->isConnected());
+        }
+
+        SessionHistoryModel other(path);
+        cfg.port = 4;
+        QVERIFY(other.updateSession(id, NovaTerm::RuntimeConfigCodec::fromTelnet(cfg)));
+        QVERIFY(workspace.createTelnetTab(cfg.host, 5, 0, {}, false, {}, true, false, pane).isEmpty());
+        QCOMPARE(workspace.activePaneId(), pane);
+        QVERIFY(other.reload());
+        QVERIFY(other.findById(id));
+        QCOMPARE(other.findById(id)->runtimeSnapshot.transport.value(QStringLiteral("port")).toInt(), 4);
+
+        // 历史文件损坏时编辑标签只返回内联错误，不叠加弹窗。
+        QFile broken(path);
+        QVERIFY(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(broken.write("[{"), 2);
+        broken.close();
+        QVERIFY(workspace.createTelnetTab(cfg.host, 6, 0, {}, false, {}, true, false, pane).isEmpty());
+        QVERIFY(!workspace.lastCreateError().isEmpty());
+        QVERIFY(!prompts.hasActivePrompt());
+    }
+
+    void sshTabEditPreservesShellKindAndClearsRemovedPassphrase()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.filePath(QStringLiteral("sessions.json"));
+        MemoryCredentialStore credentials;
+        SessionHistoryModel model(path);
+        model.setCredentialStore(&credentials);
+        PromptService prompts;
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+
+        SshConfig cfg;
+        cfg.host = QStringLiteral("127.0.0.1");
+        cfg.port = 1;
+        cfg.username = QStringLiteral("alice");
+        cfg.authMethod = QStringLiteral("publickey");
+        cfg.privateKeyPath = QStringLiteral("/tmp/id_ed25519");
+        cfg.interactiveShellKind = QStringLiteral("posix");
+        const QString id = model.recordSession(
+            NovaTerm::RuntimeConfigCodec::fromSsh(cfg), {}, QStringLiteral("old-pass"));
+        QVERIFY(!id.isEmpty());
+        const QString oldRef = model.findById(id)->runtimeSnapshot.credentialRef;
+        QVERIFY(!oldRef.isEmpty());
+        QVERIFY(model.setRelaxedPermissions(id, true));
+
+        QString pane = workspace.openSavedSession(id);
+        QVERIFY(!pane.isEmpty());
+        // 不改参数重新提交（带新口令）：保留 interactiveShellKind 与 relaxedPermissions。
+        pane = workspace.createSshTab(
+            cfg.host, cfg.port, cfg.username, {}, cfg.privateKeyPath,
+            cfg.keepAliveSeconds, cfg.label, false, cfg.authMethod,
+            QStringLiteral("new-pass"), cfg.terminalType, pane);
+        QVERIFY(!pane.isEmpty());
+        auto saved = model.findById(id);
+        QVERIFY(saved);
+        QCOMPARE(NovaTerm::RuntimeConfigCodec::toSsh(saved->runtimeSnapshot).interactiveShellKind,
+                 QStringLiteral("posix"));
+        QVERIFY(saved->mcpRelaxedPermissions);
+        QCOMPARE(model.sshSecret(saved->runtimeSnapshot), QStringLiteral("new-pass"));
+        QVERIFY(!credentials.get(oldRef));
+        const QString secondRef = saved->runtimeSnapshot.credentialRef;
+
+        // 改为无口令私钥：清除历史中的旧凭据引用，同时继续保留 interactiveShellKind。
+        pane = workspace.createSshTab(
+            cfg.host, cfg.port, cfg.username, {}, cfg.privateKeyPath,
+            cfg.keepAliveSeconds, cfg.label, false, cfg.authMethod,
+            {}, cfg.terminalType, pane);
+        QVERIFY(!pane.isEmpty());
+        saved = model.findById(id);
+        QVERIFY(saved);
+        QCOMPARE(NovaTerm::RuntimeConfigCodec::toSsh(saved->runtimeSnapshot).interactiveShellKind,
+                 QStringLiteral("posix"));
+        QVERIFY(saved->runtimeSnapshot.credentialRef.isEmpty());
+        QVERIFY(!credentials.get(secondRef));
+    }
+
     void relaxedPreferenceFollowsSourceHistory()
     {
         QTemporaryDir dir;

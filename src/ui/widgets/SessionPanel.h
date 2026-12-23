@@ -44,6 +44,7 @@ public:
 
     /** 将本次创建的传输绑定到历史条目，换传输不继承。 */
     void bindHistory(QObject* transport, const SessionId& id);
+    [[nodiscard]] SessionId boundHistoryId(QObject* transport) const { return _historyBindings.value(transport); }
     [[nodiscard]] bool relaxedPreference(QObject* transport) const;
     void setRelaxedPreference(QObject* transport, bool enabled);
     SessionId recordLocal(TerminalView::LocalShellType type,

@@ -299,17 +299,35 @@ void WorkspaceController::emitActivePanelContexts()
 TerminalPaneController* WorkspaceController::allocatePane(const QString& label,
                                                             const QString& defaultTitle,
                                                             const QString& replacePaneId,
-                                                            TransportKind kind)
+                                                            const RuntimeConfig& runtime,
+                                                            const QString& secret)
 {
-    int replaceRow = -1;
-    TerminalPaneController* previous = nullptr;
+    QString editedHistoryId;
+    QPointer<TerminalPaneController> previous;
     if (!replacePaneId.isEmpty()) {
-        replaceRow = indexOfPaneId(replacePaneId);
-        if (replaceRow < 0 || _panes.at(replaceRow)->session()->runtimeConfig().transportKind != kind) {
+        const int replaceRow = indexOfPaneId(replacePaneId);
+        if (replaceRow < 0 || _panes.at(replaceRow)->session()->runtimeConfig().transportKind != runtime.transportKind) {
             _lastCreateError = tr("This session type cannot be opened here.");
             return nullptr;
         }
         previous = _panes.at(replaceRow);
+        const auto binding = _historyBindings.value(previous);
+        if (!binding.sessionId.isEmpty()) {
+            if (!reloadHistoryForConnection(/*notify=*/false) || !previous)
+                return nullptr;
+            const auto saved = _historyModel->findById(binding.sessionId);
+            if (!saved || saved->runtimeSnapshot.transport != binding.transport) {
+                _lastCreateError = tr("The saved session changed. Open it again.");
+                return nullptr;
+            }
+            if (!_historyModel->updateSession(binding.sessionId, runtime, secret, /*keepCredential=*/false)) {
+                _lastCreateError = tr("Could not save the session or credential.");
+                return nullptr;
+            }
+            if (!previous)
+                return nullptr;
+            editedHistoryId = binding.sessionId;
+        }
     }
     const bool custom = !label.isEmpty();
     const QString uniqueTitle = deduplicateDisplayTitle(custom ? label : defaultTitle, previous);
@@ -357,10 +375,18 @@ TerminalPaneController* WorkspaceController::allocatePane(const QString& label,
     });
 
     if (previous) {
-        // 原位替换控制器，不沿用旧连接的历史授权，也不抢占后台标签的焦点。
+        // 原位替换控制器；编辑已关联历史时重新绑定更新后的记录，且不抢占后台标签焦点。
+        const int replaceRow = indexOfPaneId(replacePaneId);
+        if (replaceRow < 0 || _panes.at(replaceRow) != previous) {
+            pane->closeSession();
+            pane->deleteLater();
+            return nullptr;
+        }
         _panes[replaceRow] = pane;
         _activityPanes.remove(previous);
         _historyBindings.remove(previous);
+        if (!editedHistoryId.isEmpty())
+            _historyBindings.insert(pane, HistoryBinding{editedHistoryId, runtime.transport});
         previous->closeSession();
         previous->deleteLater();
         const QModelIndex idx = index(replaceRow, 0);
@@ -406,7 +432,7 @@ QString WorkspaceController::startLocalShell(const RuntimeConfig& runtime, const
     const QString label = values.value(QStringLiteral("label"), runtime.title).toString().trimmed();
     TerminalPaneController* pane = allocatePane(label,
         cfg.profile.name.isEmpty() ? QStringLiteral("Local Shell") : cfg.profile.name,
-        replacePaneId, runtime.transportKind);
+        replacePaneId, runtime);
     if (!pane)
         return {};
     // 本地 Shell 可能同步就绪，MCP 首次读取权限前必须已绑定原始历史快照。
@@ -462,19 +488,28 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
     }
     _lastCreateError.clear();
 
+    // 编辑已有 SSH 标签时保留原会话的 interactiveShellKind（表单不编辑该字段）。
+    if (!replacePaneId.isEmpty()) {
+        const int row = indexOfPaneId(replacePaneId);
+        if (row >= 0 && _panes.at(row)->session()) {
+            cfg.interactiveShellKind = NovaTerm::RuntimeConfigCodec::toSsh(
+                _panes.at(row)->session()->runtimeConfig()).interactiveShellKind;
+        }
+    }
+
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSsh(cfg);
     cfg.environment = ShellIntegration::startupEnvironmentFor(runtime);
     QString historyId = savedId;
+    const auto& secret = cfg.authMethod == QStringLiteral("password") ? cfg.password : cfg.keyPassphrase;
     if (saveHistory && replacePaneId.isEmpty() && _historyModel) {
-        historyId = _historyModel->recordSession(runtime, {}, cfg.authMethod == QStringLiteral("password")
-                                                    ? cfg.password : cfg.keyPassphrase);
+        historyId = _historyModel->recordSession(runtime, {}, secret);
         if (historyId.isEmpty() && _promptService)
             _promptService->notify(tr("Open Session"), tr("Could not save the SSH session or credential."));
     }
 
     TerminalPaneController* pane = allocatePane(cfg.label,
         cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host),
-        replacePaneId, runtime.transportKind);
+        replacePaneId, runtime, secret);
     if (!pane)
         return {};
     bindHistory(pane, historyId);
@@ -521,7 +556,7 @@ QString WorkspaceController::startTelnet(const TelnetConfig& cfg, bool saveHisto
     if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
-    TerminalPaneController* pane = allocatePane(cfg.label, cfg.host, replacePaneId, runtime.transportKind);
+    TerminalPaneController* pane = allocatePane(cfg.label, cfg.host, replacePaneId, runtime);
     if (!pane)
         return {};
     bindHistory(pane, historyId);
@@ -577,7 +612,7 @@ QString WorkspaceController::startSerial(const SerialConfig& cfg, bool saveHisto
     if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
-    TerminalPaneController* pane = allocatePane(cfg.label, cfg.portName, replacePaneId, runtime.transportKind);
+    TerminalPaneController* pane = allocatePane(cfg.label, cfg.portName, replacePaneId, runtime);
     if (!pane)
         return {};
     bindHistory(pane, historyId);
@@ -706,12 +741,12 @@ bool WorkspaceController::updateSavedSerial(const QString& sessionId,
     return _historyModel->updateSession(sessionId, NovaTerm::RuntimeConfigCodec::fromSerial(cfg));
 }
 
-bool WorkspaceController::reloadHistoryForConnection()
+bool WorkspaceController::reloadHistoryForConnection(bool notify)
 {
     if (_historyModel && _historyModel->reload())
         return true;
     _lastCreateError = tr("Could not reload the saved sessions. Check the session history file and try again.");
-    if (_promptService)
+    if (notify && _promptService)
         _promptService->notify(tr("Open Session"), _lastCreateError);
     return false;
 }

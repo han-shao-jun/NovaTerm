@@ -1208,6 +1208,10 @@ Fingerprint: %4</translation>
 <context>
     <name>MainWindow</name>
     <message>
+        <source>The saved session changed. Open it again.</source>
+        <translation>The saved session changed. Open it again.</translation>
+    </message>
+    <message>
         <location filename="../../src/ui/app/MainWindow.cpp" line="+742"/>
         <location line="+3"/>
         <source>Exit</source>
@@ -2503,6 +2507,10 @@ Overwrite it?</translation>
     <message>
         <source>Could not reload the saved sessions. Check the session history file and try again.</source>
         <translation>Could not reload the saved sessions. Check the session history file and try again.</translation>
+    </message>
+    <message>
+        <source>Could not save the session or credential.</source>
+        <translation>Could not save the session or credential.</translation>
     </message>
     <message>
         <location line="-495"/>

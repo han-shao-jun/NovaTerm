@@ -1620,8 +1620,22 @@ void MainWindow::runSessionDialog(
     delete _sessionDialog;
     _sessionDialog = nullptr;
 
-    if (result == QDialog::Accepted)
-        applySessionDialogResult(editingSessionId, terminalToEdit);
+    if (result != QDialog::Accepted || (editingTerminal && !terminalToEdit))
+        return;
+    std::optional<SessionId> targetHistoryId = editingSessionId;
+    if (terminalToEdit) {
+        const SessionId tabHistory = _terminalPage->tabHistoryId(terminalToEdit);
+        if (!tabHistory.isNull()) {
+            const SessionId bound = _sessionPanel->boundHistoryId(terminalToEdit->transport());
+            if (bound != tabHistory) {
+                NovaTerm::Ui::warn(this, tr("Edit session"),
+                                   tr("The saved session changed. Open it again."));
+                return;
+            }
+            targetHistoryId = bound;
+        }
+    }
+    applySessionDialogResult(targetHistoryId, terminalToEdit);
 }
 
 void MainWindow::applySessionDialogResult(
@@ -1636,12 +1650,13 @@ void MainWindow::applySessionDialogResult(
                                        parameters.wslDistribution,
                                        parameters.label,
                                        parameters.workingDirectory);
-        } else if (editingTerminal) {
+        }
+        if (editingTerminal) {
             static_cast<void>(_terminalPage->replaceTerminalTab(
                 editingTerminal, parameters.type,
                 parameters.wslDistribution, parameters.label,
                 parameters.workingDirectory));
-        } else {
+        } else if (!editingSessionId) {
             const auto historyId = _sessionPanel->recordLocal(parameters.type,
                                        parameters.wslDistribution,
                                        parameters.label,
@@ -1660,10 +1675,11 @@ void MainWindow::applySessionDialogResult(
             const SerialConfig& config = configs.at(index);
             if (index == 0 && editingSessionId) {
                 _sessionPanel->updateSerial(*editingSessionId, config);
-            } else if (index == 0 && editingTerminal) {
+            }
+            if (index == 0 && editingTerminal) {
                 static_cast<void>(_terminalPage->replaceTerminalTab(
                     editingTerminal, config));
-            } else {
+            } else if (index != 0 || !editingSessionId) {
                 const auto historyId = _sessionPanel->recordSerial(config);
                 _terminalPage->addSerialTerminalTab(config, historyId);
             }
@@ -1675,10 +1691,11 @@ void MainWindow::applySessionDialogResult(
         _pendingSshSession.reset();
         if (editingSessionId) {
             _sessionPanel->updateSsh(*editingSessionId, config);
-        } else if (editingTerminal) {
+        }
+        if (editingTerminal) {
             static_cast<void>(_terminalPage->replaceTerminalTab(
                 editingTerminal, config));
-        } else {
+        } else if (!editingSessionId) {
             const auto historyId = _sessionPanel->recordSsh(config);
             _terminalPage->addSshTerminalTab(config, historyId);
         }
@@ -1689,10 +1706,11 @@ void MainWindow::applySessionDialogResult(
         _pendingTelnetSession.reset();
         if (editingSessionId) {
             _sessionPanel->updateTelnet(*editingSessionId, config);
-        } else if (editingTerminal) {
+        }
+        if (editingTerminal) {
             static_cast<void>(_terminalPage->replaceTerminalTab(
                 editingTerminal, config));
-        } else {
+        } else if (!editingSessionId) {
             const auto historyId = _sessionPanel->recordTelnet(config);
             _terminalPage->addTelnetTerminalTab(config, historyId);
         }

@@ -52,6 +52,8 @@ public:
     TerminalView* addSshTerminalTab(const SshConfig& config, SessionId historyId = {});
     TerminalView* addTelnetTerminalTab(const TelnetConfig& config, SessionId historyId = {});
 
+    SessionId tabHistoryId(TerminalView* view) const;
+
     /** 用新参数重建指定运行标签；确认编辑后由 MainWindow 调用。 */
     bool replaceTerminalTab(TerminalView* terminalView,
                             TerminalView::LocalShellType type,
@@ -115,6 +117,7 @@ private:
     {
         RuntimeConfig runtime;
         QByteArray secret;
+        SessionId historyId;
     };
 
     QWidget* buildEmptyState();
@@ -129,6 +132,7 @@ private:
                            TransportKind kind);
     void activateTerminal(TerminalView* terminalView);
     std::shared_ptr<NovaTerm::HistoryCompressionService> _historyRuntime;
+    void setEditSnapshot(TerminalView* view, RuntimeConfig runtime, QByteArray secret = {});
     void registerTerminalView(TerminalView* terminalView, SessionId historyId);
     void setTerminalTabTitle(TerminalView* terminalView, const QString& title);
     void restartTerminalWhenClosed(TerminalView* terminalView,

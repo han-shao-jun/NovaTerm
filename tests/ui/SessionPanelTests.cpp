@@ -398,13 +398,26 @@ void SessionPanelTests::relaxedPreferenceFollowsHistoryEntry()
     }
     SessionPanel reopened(nullptr, isolation.historyPath());
     reopened.bindHistory(&first, id);
+    QCOMPARE(reopened.boundHistoryId(&first), id);
     QVERIFY(!reopened.relaxedPreference(&first));
     reopened.setRelaxedPreference(&first, true);
     config.portName += QStringLiteral("-other");
     reopened.updateSerial(id, config);
+    QVERIFY(reopened.boundHistoryId(&first).isNull());
     reopened.setRelaxedPreference(&first, true);
     reopened.bindHistory(&second, id);
+    QCOMPARE(reopened.boundHistoryId(&second), id);
     QVERIFY(!reopened.relaxedPreference(&second));
+
+    SessionPanel edited(nullptr, isolation.historyPath());
+    auto* tree = edited.findChild<ElaTreeWidget*>();
+    QVERIFY(tree && tree->topLevelItemCount() == 1);
+    QCOMPARE(tree->topLevelItem(0)->childCount(), 1);
+    QSignalSpy reconnect(&edited, &SessionPanel::serialReconnectRequested);
+    tree->itemDoubleClicked(tree->topLevelItem(0)->child(0), 0);
+    QCOMPARE(reconnect.size(), 1);
+    QCOMPARE(reconnect.first().last().toUuid(), id);
+    QCOMPARE(reconnect.first().first().value<SerialConfig>().portName, config.portName);
 }
 
 void SessionPanelTests::serialCommandSettingsRoundTripThroughFormAndHistory()

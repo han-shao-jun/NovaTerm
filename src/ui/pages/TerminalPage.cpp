@@ -475,7 +475,7 @@ TerminalView* TerminalPage::addTerminalTab(const QString& title,
         ? tr("Terminal %1").arg(_terminalViews.size()) : title;
     attachTerminalTab(terminalView, tabTitle, TransportKind::LocalShell);
     static_cast<void>(replaceTerminalTab(
-        terminalView, type, wslDistribution, tabTitle, workingDirectory));
+        terminalView, type, wslDistribution, title, workingDirectory));
     return terminalView;
 }
 
@@ -511,14 +511,30 @@ TerminalView* TerminalPage::addSshTerminalTab(const SshConfig& config, SessionId
     return terminalView;
 }
 
+SessionId TerminalPage::tabHistoryId(TerminalView* view) const
+{
+    const auto it = _sessionEditSnapshots.constFind(view);
+    return it == _sessionEditSnapshots.cend() ? SessionId{} : it->historyId;
+}
+
+void TerminalPage::setEditSnapshot(TerminalView* view, RuntimeConfig runtime, QByteArray secret)
+{
+    auto& snapshot = _sessionEditSnapshots[view];
+    snapshot.runtime = std::move(runtime);
+    snapshot.secret = std::move(secret);
+}
+
 void TerminalPage::registerTerminalView(TerminalView* terminalView, SessionId historyId)
 {
     _terminalViews.append(terminalView);
+    _sessionEditSnapshots[terminalView].historyId = historyId;
     if (!historyId.isNull()) {
         connect(terminalView, &TerminalView::transportAttached, this,
-                [this, historyId](ITransport* transport) {
-            emit historyTransportAttached(transport, historyId);
-        }, Qt::SingleShotConnection);
+                [this, terminalView](ITransport* transport) {
+            const SessionId currentId = tabHistoryId(terminalView);
+            if (!currentId.isNull())
+                emit historyTransportAttached(transport, currentId);
+        });
     }
     if (auto* service = Application::instance().mcpService())
         service->directory().add(terminalView->session());
@@ -714,17 +730,16 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
     if (index < 0)
         return false;
 
-    const QString title = label.trimmed().isEmpty()
-        ? tr("Terminal %1").arg(index + 1) : label.trimmed();
+    const QString trimmedLabel = label.trimmed();
+    const QString title = trimmedLabel.isEmpty()
+        ? tr("Terminal %1").arg(index + 1) : trimmedLabel;
     if (_tabStrip)
         _tabStrip->setTabTransportKind(terminalView, TransportKind::LocalShell);
     setTerminalTabTitle(terminalView, title);
     terminalView->setProperty("novatermSshSession", false);
     terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
-    _sessionEditSnapshots.insert(
-        terminalView,
-        SessionEditSnapshot{localRuntime(type, wslDistribution, title, workingDirectory), {}});
+    setEditSnapshot(terminalView, localRuntime(type, wslDistribution, trimmedLabel, workingDirectory));
 
     const QPointer<TerminalView> terminalGuard(terminalView);
     restartTerminalWhenClosed(terminalView,
@@ -761,8 +776,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
     terminalView->setProperty("novatermSerialSession", true);
     terminalView->renderer()->setHighlightRules(
         NovaTerm::serialLogHighlightRules());
-    _sessionEditSnapshots.insert(
-        terminalView, SessionEditSnapshot{serialRuntime(config), {}});
+    setEditSnapshot(terminalView, serialRuntime(config));
 
     const QPointer<TerminalView> terminalGuard(terminalView);
     restartTerminalWhenClosed(terminalView, [this, terminalGuard, config]() {
@@ -799,8 +813,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
     terminalView->setProperty("novatermSshSession", false);
     terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
-    _sessionEditSnapshots.insert(
-        terminalView, SessionEditSnapshot{telnetRuntime(config), {}});
+    setEditSnapshot(terminalView, telnetRuntime(config));
 
     const QPointer<TerminalView> terminalGuard(terminalView);
     restartTerminalWhenClosed(terminalView, [this, terminalGuard, config]() {
@@ -834,9 +847,7 @@ bool TerminalPage::replaceTerminalTab(TerminalView* terminalView,
     terminalView->setProperty("novatermSshSession", true);
     terminalView->setProperty("novatermSerialSession", false);
     terminalView->renderer()->setHighlightRules({});
-    _sessionEditSnapshots.insert(
-        terminalView,
-        SessionEditSnapshot{sshRuntime(config), sshSecret(config)});
+    setEditSnapshot(terminalView, sshRuntime(config), sshSecret(config));
 
     const QPointer<TerminalView> terminalGuard(terminalView);
     restartTerminalWhenClosed(terminalView, [this, terminalGuard, config]() {

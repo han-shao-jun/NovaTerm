@@ -248,11 +248,12 @@ private:
                         const QString& replacePaneId = {});
     /** @brief label 非空时锁定自定义标签；replacePaneId 非空时只允许同类型原位替换。 */
     TerminalPaneController* allocatePane(const QString& label, const QString& defaultTitle,
-                                         const QString& replacePaneId, TransportKind kind);
+                                         const QString& replacePaneId, const RuntimeConfig& runtime,
+                                         const QString& secret = {});
     int indexOfPaneId(const QString& paneId) const;
     void notifyRowChanged(TerminalPaneController* pane);
     void emitActivePanelContexts();
-    bool reloadHistoryForConnection();
+    bool reloadHistoryForConnection(bool notify = true);
     void bindHistory(TerminalPaneController* pane, const QString& historySessionId);
     void markPaneActivity(TerminalPaneController* pane);
     void clearPaneActivity(TerminalPaneController* pane);
