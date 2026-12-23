@@ -31,6 +31,7 @@ class SessionHistoryModel : public QAbstractListModel
     Q_OBJECT
     Q_PROPERTY(QString filterText READ filterText WRITE setFilterText NOTIFY filterTextChanged)
     Q_PROPERTY(int totalCount READ totalCount NOTIFY countChanged)
+    Q_PROPERTY(bool loadFailed READ loadFailed NOTIFY loadFailedChanged)
 
 public:
     enum Roles
@@ -57,6 +58,7 @@ public:
     [[nodiscard]] QString filterText() const { return _filterText; }
     void setFilterText(const QString& text);
     [[nodiscard]] int totalCount() const noexcept { return static_cast<int>(_allSessions.size()); }
+    [[nodiscard]] bool loadFailed() const noexcept { return _loadFailed; }
 
     /** @brief 强制从磁盘重读；读取或解析失败时清空缓存并返回 false。 */
     Q_INVOKABLE bool reload();
@@ -91,6 +93,7 @@ public:
 signals:
     void filterTextChanged();
     void countChanged();
+    void loadFailedChanged();
 
 private:
     /** @brief 会话的缓存展示文本，载入或修改该会话时计算一次。 */

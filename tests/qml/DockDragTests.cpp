@@ -1516,6 +1516,67 @@ private slots:
 
         window->close();
     }
+
+    void historySidebarReloadsAndRecoversFromLoadFailure()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(QStringLiteral("sessions.json"));
+        SessionHistoryModel history(path);
+        const auto id = history.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}));
+        QVERIFY(!id.isEmpty());
+        QFile backup(path);
+        QVERIFY(backup.open(QIODevice::ReadOnly));
+        const QByteArray validJson = backup.readAll();
+        backup.close();
+
+        WorkspaceController workspace(nullptr, nullptr, {}, &history);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("historyModel"), QVariant::fromValue<QObject*>(&history)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        // 破坏文件后打开侧栏，应触发 reload 并展示加载失败与“重新加载”入口。
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("[{"), 2);
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSessionsPanel"));
+        QVERIFY(history.loadFailed());
+        auto* emptyState = window->findChild<QQuickItem*>(QStringLiteral("sidebarEmptyState"));
+        QVERIFY(emptyState);
+        QVERIFY(emptyState->property("loadFailed").toBool());
+        QCOMPARE(emptyState->property("actionText").toString(), QStringLiteral("Reload"));
+
+        // 修复文件后点击空态“重新加载”应直接恢复会话列表。
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(validJson), validJson.size());
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(emptyState, "actionTriggered"));
+        QVERIFY(!history.loadFailed());
+        QCOMPARE(history.totalCount(), 1);
+        QVERIFY(!emptyState->property("visible").toBool());
+
+        // 再次破坏并关闭侧栏，修复后重新打开侧栏应自动 reload 恢复。
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("[{"), 2);
+        file.close();
+        QVERIFY(!history.reload());
+        QVERIFY(history.loadFailed());
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSessionsPanel")); // 关闭
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write(validJson), validJson.size());
+        file.close();
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSessionsPanel")); // 重新打开
+        QVERIFY(!history.loadFailed());
+        QCOMPARE(history.totalCount(), 1);
+
+        window->close();
+    }
 };
 
 QTEST_MAIN(DockDragTests)

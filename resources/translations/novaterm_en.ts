@@ -4133,6 +4133,18 @@ Overwrite it?</translation>
         <source>Clear search</source>
         <translation>Clear search</translation>
     </message>
+    <message>
+        <source>Could not load saved sessions</source>
+        <translation>Could not load saved sessions</translation>
+    </message>
+    <message>
+        <source>Check the session history file and reload.</source>
+        <translation>Check the session history file and reload.</translation>
+    </message>
+    <message>
+        <source>Reload</source>
+        <translation>Reload</translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialog</name>

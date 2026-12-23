@@ -119,7 +119,11 @@ bool SessionHistoryModel::reload()
 {
     QString error;
     _allSessions = _store.load(&error);
-    _loadFailed = !error.isEmpty();
+    const bool failed = !error.isEmpty();
+    if (_loadFailed != failed) {
+        _loadFailed = failed;
+        emit loadFailedChanged();
+    }
     rebuildCaches();
     rebuildRows();
     return !_loadFailed;

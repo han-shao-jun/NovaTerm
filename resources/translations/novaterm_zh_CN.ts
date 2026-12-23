@@ -4132,6 +4132,18 @@ Overwrite it?</source>
         <source>Clear search</source>
         <translation>清除搜索</translation>
     </message>
+    <message>
+        <source>Could not load saved sessions</source>
+        <translation>无法加载已保存的会话</translation>
+    </message>
+    <message>
+        <source>Check the session history file and reload.</source>
+        <translation>请检查会话历史文件后重新加载。</translation>
+    </message>
+    <message>
+        <source>Reload</source>
+        <translation>重新加载</translation>
+    </message>
 </context>
 <context>
     <name>SettingsDialog</name>

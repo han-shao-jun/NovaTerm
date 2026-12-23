@@ -338,6 +338,8 @@ HusWindow {
             return;
         }
         closeRegularDialogs();
+        if (root.historyModel)
+            root.historyModel.reload();
         root.sessionsPanelOpen = true;
         sessionSidebar.focusSearch();
     }

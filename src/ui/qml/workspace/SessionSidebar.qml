@@ -605,18 +605,34 @@ Rectangle {
             }
         }
 
-        // 空状态（区分无历史记录与搜索无结果），居中覆盖在列表区域上
+        // 空状态（区分加载失败、无历史记录与搜索无结果），居中覆盖在列表区域上
         EmptyState {
-            readonly property bool searching: searchInput.text.trim().length > 0
+            id: sidebarEmptyState
+            objectName: "sidebarEmptyState"
+            readonly property bool loadFailed: sidebarRoot.historyModel !== null && sidebarRoot.historyModel.loadFailed
+            readonly property bool searching: !loadFailed && searchInput.text.trim().length > 0
             parent: groupedList
             anchors.centerIn: parent
             visible: groupedList.count === 0
             maximumTextWidth: Math.max(120, groupedList.width - 32)
-            iconSource: searching ? HusIcon.FileSearchOutlined : HusIcon.HistoryOutlined
-            title: searching ? qsTr("No matching sessions") : qsTr("No saved sessions yet")
-            description: searching ? "" : qsTr("Connected sessions are saved here for quick reconnect.")
-            actionText: searching ? qsTr("Clear search") : ""
+            iconSource: loadFailed
+                ? HusIcon.ExclamationCircleOutlined
+                : (searching ? HusIcon.FileSearchOutlined : HusIcon.HistoryOutlined)
+            title: loadFailed
+                ? qsTr("Could not load saved sessions")
+                : (searching ? qsTr("No matching sessions") : qsTr("No saved sessions yet"))
+            description: loadFailed
+                ? qsTr("Check the session history file and reload.")
+                : (searching ? "" : qsTr("Connected sessions are saved here for quick reconnect."))
+            actionText: loadFailed
+                ? qsTr("Reload")
+                : (searching ? qsTr("Clear search") : "")
             onActionTriggered: {
+                if (loadFailed) {
+                    if (sidebarRoot.historyModel)
+                        sidebarRoot.historyModel.reload();
+                    return;
+                }
                 searchInput.text = "";
                 searchInput.forceActiveFocus();
             }

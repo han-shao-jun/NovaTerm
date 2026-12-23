@@ -579,11 +579,15 @@ private slots:
         workspace.disconnectPane(paneId);
         QTRY_VERIFY(!workspace.activePane()->isConnected());
 
+        QSignalSpy loadFailedSpy(&model, &SessionHistoryModel::loadFailedChanged);
+        QVERIFY(!model.loadFailed());
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
         QCOMPARE(file.write("[{"), 2);
         file.close();
         QVERIFY(workspace.openSavedSession(id).isEmpty());
+        QVERIFY(model.loadFailed());
+        QCOMPARE(loadFailedSpy.size(), 1);
         QVERIFY(prompts.hasActivePrompt());
         prompts.respond(prompts.activeRequestId(), true);
         workspace.reconnectPane(paneId);
@@ -591,6 +595,15 @@ private slots:
         QVERIFY(prompts.hasActivePrompt());
         prompts.respond(prompts.activeRequestId(), true);
         QCOMPARE(workspace.rowCount(), 1);
+
+        // 修复文件后重读应解除 loadFailed 并恢复保存能力。
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        QCOMPARE(file.write("[]"), 2);
+        file.close();
+        QVERIFY(model.reload());
+        QVERIFY(!model.loadFailed());
+        QCOMPARE(loadFailedSpy.size(), 2);
+        QVERIFY(!model.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {})).isEmpty());
     }
 
     void relaxedPreferenceFollowsSourceHistory()
