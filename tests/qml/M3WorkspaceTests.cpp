@@ -121,9 +121,10 @@ private slots:
         cfg.interactiveShellKind = QStringLiteral("posix");
         const auto id = model.recordSession(NovaTerm::RuntimeConfigCodec::fromSsh(cfg));
         QVERIFY(workspace.openSavedSession(id).isEmpty());
+        SessionHistoryModel other(dir.filePath(QStringLiteral("sessions.json")));
         cfg.username = QStringLiteral("changed");
-        QVERIFY(model.updateSession(id, NovaTerm::RuntimeConfigCodec::fromSsh(cfg)));
-        QVERIFY(model.setRelaxedPermissions(id, true));
+        QVERIFY(other.updateSession(id, NovaTerm::RuntimeConfigCodec::fromSsh(cfg)));
+        QVERIFY(other.setRelaxedPermissions(id, true));
         QVERIFY(workspace.reconnectSavedSsh(id, QStringLiteral("test")).isEmpty());
         QCOMPARE(workspace.rowCount(), 0);
         QVERIFY(workspace.openSavedSession(id).isEmpty());
@@ -446,6 +447,157 @@ private slots:
         prompts.respond(prompts.activeRequestId(), true);
         QVERIFY(!model.findById(id));
         QVERIFY(!credentials.get(ref));
+    }
+
+    void relaxedPreferenceAvailableOnFirstReady()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        const auto id = model.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}));
+        QVERIFY(model.setRelaxedPermissions(id, true));
+        model.reload();
+        PromptService prompts;
+        SessionDirectory directory;
+        // 同步就绪的传输要求在 attach 时就能读到来源偏好。
+        std::optional<bool> firstAttached;
+        std::optional<bool> firstReady;
+        WorkspaceController workspace(&prompts, &directory, {}, &model);
+        connect(&directory, &SessionDirectory::changed, &workspace, [&] {
+            for (const auto& entry : directory.entries()) {
+                if (!firstAttached && entry.transport)
+                    firstAttached = workspace.relaxedPreference(entry.transport);
+                if (!firstReady && entry.state == SessionState::Running && entry.transport)
+                    firstReady = workspace.relaxedPreference(entry.transport);
+            }
+        });
+        QVERIFY(!workspace.openSavedSession(id).isEmpty());
+        QTRY_VERIFY(firstReady.has_value());
+        QVERIFY(firstAttached.value_or(false));
+        QVERIFY(*firstReady);
+        workspace.closeAllPanes();
+    }
+
+    void defaultLocalDoesNotOverwriteUnreadableHistory()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile file(dir.filePath(QStringLiteral("sessions.json")));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("[{"), 2);
+        file.close();
+        SessionHistoryModel model(file.fileName());
+        QVERIFY(model.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {})).isEmpty());
+        WorkspaceController workspace(nullptr, nullptr, {}, &model);
+        QVERIFY(!workspace.createLocalShellTab().isEmpty());
+        QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray("[{"));
+    }
+
+    void defaultLocalRelaxedPreferenceSurvivesRestart()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(QStringLiteral("sessions.json"));
+        PromptService prompts;
+        {
+            SessionHistoryModel model(path);
+            WorkspaceController workspace(&prompts, nullptr, {}, &model);
+            QVERIFY(!workspace.createLocalShellTab().isEmpty());
+            workspace.setRelaxedPreference(workspace.activePane()->transport(), true);
+            QVERIFY(!workspace.createLocalShellTab(QStringLiteral("Dev"), dir.path()).isEmpty());
+            QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
+        }
+        SessionHistoryModel model(path);
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        QVERIFY(!workspace.createLocalShellTab().isEmpty());
+        auto* transport = workspace.activePane()->transport();
+        QVERIFY(workspace.relaxedPreference(transport));
+        QCOMPARE(model.totalCount(), 2);
+        workspace.setRelaxedPreference(transport, false);
+        model.reload();
+        QVERIFY(!workspace.relaxedPreference(transport));
+        // 另一实例更新默认本地终端偏好后，再次新建默认本地终端应同步读取最新偏好。
+        SessionHistoryModel other(path);
+        const auto defaultId = other.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}));
+        QVERIFY(!defaultId.isEmpty());
+        QVERIFY(other.setRelaxedPermissions(defaultId, true));
+        QVERIFY(!workspace.createLocalShellTab().isEmpty());
+        QVERIFY(workspace.relaxedPreference(workspace.activePane()->transport()));
+    }
+
+    void savedConnectionsReloadHistoryBeforeOpeningAndReconnecting()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(QStringLiteral("sessions.json"));
+        PromptService prompts;
+        SessionHistoryModel model(path);
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        const auto id = model.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}));
+        SessionHistoryModel other(path);
+        QVERIFY(other.setRelaxedPermissions(id, true));
+        const auto paneId = workspace.openSavedSession(id);
+        QVERIFY(!paneId.isEmpty());
+        QVERIFY(workspace.relaxedPreference(workspace.activePane()->transport()));
+
+        // 断连后外部关闭宽松权限，手动重连应先重读并恢复连接。
+        workspace.disconnectPane(paneId);
+        QTRY_VERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(other.setRelaxedPermissions(id, false));
+        workspace.reconnectPane(paneId);
+        QTRY_VERIFY(workspace.activePane()->isConnected());
+        QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
+
+        // 外部修改连接参数后，原标签重连应被中止并提示重新选择。
+        workspace.disconnectPane(paneId);
+        QTRY_VERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(other.updateSession(id, NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, QStringLiteral("Changed"), {})));
+        workspace.reconnectPane(paneId);
+        QVERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), true);
+
+        // 外部删除记录后，打开与重连均应被中止。
+        QVERIFY(other.removeSession(id));
+        QVERIFY(workspace.openSavedSession(id).isEmpty());
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), true);
+        workspace.reconnectPane(paneId);
+        QVERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), true);
+        QCOMPARE(workspace.rowCount(), 1);
+    }
+
+    void brokenHistoryDoesNotReuseCachedPermission()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath(QStringLiteral("sessions.json"));
+        PromptService prompts;
+        SessionHistoryModel model(path);
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        const auto id = model.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}));
+        QVERIFY(model.setRelaxedPermissions(id, true));
+        const auto paneId = workspace.openSavedSession(id);
+        QVERIFY(!paneId.isEmpty());
+        workspace.disconnectPane(paneId);
+        QTRY_VERIFY(!workspace.activePane()->isConnected());
+
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write("[{"), 2);
+        file.close();
+        QVERIFY(workspace.openSavedSession(id).isEmpty());
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), true);
+        workspace.reconnectPane(paneId);
+        QVERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(prompts.hasActivePrompt());
+        prompts.respond(prompts.activeRequestId(), true);
+        QCOMPARE(workspace.rowCount(), 1);
     }
 
     void relaxedPreferenceFollowsSourceHistory()

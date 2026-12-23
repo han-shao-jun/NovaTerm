@@ -2500,6 +2500,10 @@ Overwrite it?</source>
         <translation>已保存的会话发生变化，请重新打开。</translation>
     </message>
     <message>
+        <source>Could not reload the saved sessions. Check the session history file and try again.</source>
+        <translation>无法重新加载已保存的会话，请检查会话历史文件后重试。</translation>
+    </message>
+    <message>
         <location line="-495"/>
         <source>Could not save the SSH session or credential.</source>
         <translation>无法保存 SSH 会话或凭据。</translation>

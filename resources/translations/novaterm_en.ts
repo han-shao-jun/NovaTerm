@@ -2501,6 +2501,10 @@ Overwrite it?</translation>
         <translation>The saved session changed. Open it again.</translation>
     </message>
     <message>
+        <source>Could not reload the saved sessions. Check the session history file and try again.</source>
+        <translation>Could not reload the saved sessions. Check the session history file and try again.</translation>
+    </message>
+    <message>
         <location line="-495"/>
         <source>Could not save the SSH session or credential.</source>
         <translation>Could not save the SSH session or credential.</translation>

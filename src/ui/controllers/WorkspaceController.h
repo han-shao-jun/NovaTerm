@@ -25,7 +25,10 @@ class ITransport;
 class SerialFileTransferController;
 class SessionDirectory;
 class SshTransport;
+struct RuntimeConfig;
+struct SerialConfig;
 struct SshConfig;
+struct TelnetConfig;
 class TerminalSession;
 
 namespace NovaTerm {
@@ -185,6 +188,7 @@ public:
                                        const QString& interactiveLineEnding,
                                        bool interactiveRemoteEcho);
 
+    /** @brief 从磁盘重新加载历史记录后按会话 ID 打开。 */
     Q_INVOKABLE QString openSavedSession(const QString& sessionId);
     /**
      * @brief 经 PromptService 危险确认后删除已保存会话（同时清除密钥环凭据）。
@@ -201,6 +205,7 @@ public:
     Q_INVOKABLE void activateIndex(int index);
     Q_INVOKABLE void activatePane(const QString& paneId);
     Q_INVOKABLE void disconnectPane(const QString& paneId);
+    /** @brief 已绑定历史的标签重连前重新读取偏好，并验证原连接目标。 */
     Q_INVOKABLE void reconnectPane(const QString& paneId);
     Q_INVOKABLE void closePane(const QString& paneId);
     Q_INVOKABLE void closeOtherPanes(const QString& paneId);
@@ -233,14 +238,21 @@ private:
     };
 
     HistoryBinding _pendingSsh;
+    QString startLocalShell(const RuntimeConfig& runtime, const QString& historyId,
+                            const QString& replacePaneId = {});
     QString startSsh(SshConfig cfg, bool saveHistory, const QString& savedId = {},
                      const QString& replacePaneId = {});
+    QString startTelnet(const TelnetConfig& cfg, bool saveHistory, const QString& savedId = {},
+                        const QString& replacePaneId = {});
+    QString startSerial(const SerialConfig& cfg, bool saveHistory, const QString& savedId = {},
+                        const QString& replacePaneId = {});
     /** @brief label 非空时锁定自定义标签；replacePaneId 非空时只允许同类型原位替换。 */
     TerminalPaneController* allocatePane(const QString& label, const QString& defaultTitle,
                                          const QString& replacePaneId, TransportKind kind);
     int indexOfPaneId(const QString& paneId) const;
     void notifyRowChanged(TerminalPaneController* pane);
     void emitActivePanelContexts();
+    bool reloadHistoryForConnection();
     void bindHistory(TerminalPaneController* pane, const QString& historySessionId);
     void markPaneActivity(TerminalPaneController* pane);
     void clearPaneActivity(TerminalPaneController* pane);

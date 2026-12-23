@@ -40,6 +40,24 @@ constexpr TransportKind GroupOrder[] = {
     TransportKind::Custom,
 };
 
+bool isDefaultLocalShellTransport(const QVariantMap& values)
+{
+    if (values.value(QStringLiteral("shellType")).toInt() != 0
+        || !values.value(QStringLiteral("wslDistribution")).toString().isEmpty()
+        || !values.value(QStringLiteral("workingDirectory")).toString().isEmpty()
+        || !values.value(QStringLiteral("label")).toString().isEmpty()) {
+        return false;
+    }
+    for (auto it = values.cbegin(); it != values.cend(); ++it) {
+        const QString& key = it.key();
+        if (key != QStringLiteral("shellType") && key != QStringLiteral("wslDistribution")
+            && key != QStringLiteral("workingDirectory") && key != QStringLiteral("label")) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int SessionHistoryModel::rowCount(const QModelIndex& parent) const
@@ -115,11 +133,14 @@ void SessionHistoryModel::setFilterText(const QString& text)
     rebuildRows();
 }
 
-void SessionHistoryModel::reload()
+bool SessionHistoryModel::reload()
 {
-    _allSessions = _store.load();
+    QString error;
+    _allSessions = _store.load(&error);
+    _loadFailed = !error.isEmpty();
     rebuildCaches();
     rebuildRows();
+    return !_loadFailed;
 }
 
 void SessionHistoryModel::retranslate()
@@ -268,17 +289,21 @@ QString SessionHistoryModel::groupTitleFor(TransportKind kind)
 
 bool SessionHistoryModel::saveAll()
 {
-    return _store.save(_allSessions);
+    return !_loadFailed && _store.save(_allSessions);
 }
 
 QString SessionHistoryModel::runtimeKey(const RuntimeConfig& runtime)
 {
     const auto& values = runtime.transport;
     switch (runtime.transportKind) {
-    case TransportKind::LocalShell:
+    case TransportKind::LocalShell: {
+        // 默认启动终端单独去重，不能覆盖同类型但带标签或工作目录的历史记录。
+        if (isDefaultLocalShellTransport(values))
+            return QStringLiteral("local:default");
         return QStringLiteral("local:%1:%2")
             .arg(values.value(QStringLiteral("shellType")).toInt())
             .arg(values.value(QStringLiteral("wslDistribution")).toString());
+    }
     case TransportKind::Ssh:
         return QStringLiteral("ssh:%1@%2:%3:%4")
             .arg(values.value(QStringLiteral("username")).toString(),
@@ -314,7 +339,12 @@ QString SessionHistoryModel::recordSession(const RuntimeConfig& runtime,
     }
 
     if (existingIndex >= 0) {
-        const auto id = _allSessions.at(existingIndex).sessionId.toString(QUuid::WithoutBraces);
+        const auto& existing = _allSessions.at(existingIndex);
+        const auto id = existing.sessionId.toString(QUuid::WithoutBraces);
+        if (runtime.transportKind == TransportKind::LocalShell
+            && existing.runtimeSnapshot.transport == runtime.transport
+            && existing.runtimeSnapshot.title == runtime.title)
+            return id;
         // 替换凭据与编辑历史使用同一提交路径，写入失败保留原记录。
         RuntimeConfig updated = runtime;
         updated.credentialRef = credentialRef;

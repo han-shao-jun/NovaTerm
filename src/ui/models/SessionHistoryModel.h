@@ -58,7 +58,8 @@ public:
     void setFilterText(const QString& text);
     [[nodiscard]] int totalCount() const noexcept { return static_cast<int>(_allSessions.size()); }
 
-    Q_INVOKABLE void reload();
+    /** @brief 强制从磁盘重读；读取或解析失败时清空缓存并返回 false。 */
+    Q_INVOKABLE bool reload();
     /** @brief 语言切换后刷新组头标题（会话行文本不含可翻译内容）。 */
     Q_INVOKABLE void retranslate();
     Q_INVOKABLE void toggleGroup(int transportKind);
@@ -121,6 +122,7 @@ private:
 
     CredentialStore* _credentials{nullptr};
     SessionStore _store;
+    bool _loadFailed{false}; ///< 读取失败时禁止用空列表覆盖原历史。
     QString _filterText;
     QList<SessionRestoreMetadata> _allSessions;
     QList<DisplayCache> _display;

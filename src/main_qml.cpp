@@ -422,7 +422,8 @@ int main(int argc, char* argv[])
             return true;
         });
 
-    workspaceController.createLocalShellTab(QString{}, QString{}, /*saveHistory=*/false);
+    // 普通启动复用默认本地会话；带启动命令的临时终端不继承历史授权。
+    workspaceController.createLocalShellTab(QString{}, QString{}, /*saveHistory=*/!isolatedPreview && initialCmd.isEmpty());
 
     if (!initialCmd.isEmpty()) {
         auto* pane = workspaceController.activePane();

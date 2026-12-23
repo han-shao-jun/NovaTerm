@@ -386,23 +386,32 @@ QString WorkspaceController::createLocalShellTab(const QString& label,
                                                  const QString& wslDistribution,
                                                  const QString& replacePaneId)
 {
-    LocalShellConfig cfg;
-    cfg.profile = resolveLocalShellProfile(shellType, wslDistribution);
-    cfg.workingDirectory = workingDir.trimmed();
-    const QString trimmedLabel = label.trimmed();
-    const QString trimmedDistro = wslDistribution.trimmed();
-    _lastCreateError.clear();
-    QString historyId;
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromLocalShell(
-        shellType, trimmedDistro, trimmedLabel, cfg.workingDirectory);
-    if (saveHistory && replacePaneId.isEmpty() && _historyModel)
+        shellType, wslDistribution, label, workingDir);
+    QString historyId;
+    if (saveHistory && replacePaneId.isEmpty() && _historyModel && _historyModel->reload())
         historyId = _historyModel->recordSession(runtime);
-    TerminalPaneController* pane = allocatePane(trimmedLabel,
+    return startLocalShell(runtime, historyId, replacePaneId);
+}
+
+QString WorkspaceController::startLocalShell(const RuntimeConfig& runtime, const QString& historyId,
+                                             const QString& replacePaneId)
+{
+    _lastCreateError.clear();
+    const auto& values = runtime.transport;
+    LocalShellConfig cfg;
+    cfg.profile = resolveLocalShellProfile(values.value(QStringLiteral("shellType")).toInt(),
+                                           values.value(QStringLiteral("wslDistribution")).toString());
+    cfg.workingDirectory = values.value(QStringLiteral("workingDirectory")).toString().trimmed();
+    const QString label = values.value(QStringLiteral("label"), runtime.title).toString().trimmed();
+    TerminalPaneController* pane = allocatePane(label,
         cfg.profile.name.isEmpty() ? QStringLiteral("Local Shell") : cfg.profile.name,
         replacePaneId, runtime.transportKind);
     if (!pane)
         return {};
-    bindHistory(pane, historyId);
+    // 本地 Shell 可能同步就绪，MCP 首次读取权限前必须已绑定原始历史快照。
+    if (!historyId.isEmpty())
+        _historyBindings.insert(pane, HistoryBinding{historyId, runtime.transport});
     pane->startLocalShell(cfg, runtime);
     emitActivePanelContexts();
     return pane->paneId();
@@ -495,6 +504,12 @@ QString WorkspaceController::createTelnetTab(const QString& host,
     cfg.naws = naws;
     cfg.binaryMode = binaryMode;
 
+    return startTelnet(cfg, saveHistory, {}, replacePaneId);
+}
+
+QString WorkspaceController::startTelnet(const TelnetConfig& cfg, bool saveHistory, const QString& savedId,
+                                         const QString& replacePaneId)
+{
     if (!cfg.isValid()) {
         _lastCreateError = tr("Provide a host address and a valid port.");
         return {};
@@ -502,7 +517,7 @@ QString WorkspaceController::createTelnetTab(const QString& host,
     _lastCreateError.clear();
 
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromTelnet(cfg);
-    QString historyId;
+    QString historyId = savedId;
     if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
@@ -546,13 +561,19 @@ QString WorkspaceController::createSerialTab(const QString& portName,
         cfg.interactiveLineEnding = interactiveLineEnding.trimmed();
     cfg.interactiveRemoteEcho = interactiveRemoteEcho;
 
+    return startSerial(cfg, saveHistory, {}, replacePaneId);
+}
+
+QString WorkspaceController::startSerial(const SerialConfig& cfg, bool saveHistory, const QString& savedId,
+                                         const QString& replacePaneId)
+{
     const QString error = serialConfigError(cfg);
     _lastCreateError = error;
     if (!error.isEmpty())
         return {};
 
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSerial(cfg);
-    QString historyId;
+    QString historyId = savedId;
     if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
 
@@ -685,9 +706,19 @@ bool WorkspaceController::updateSavedSerial(const QString& sessionId,
     return _historyModel->updateSession(sessionId, NovaTerm::RuntimeConfigCodec::fromSerial(cfg));
 }
 
+bool WorkspaceController::reloadHistoryForConnection()
+{
+    if (_historyModel && _historyModel->reload())
+        return true;
+    _lastCreateError = tr("Could not reload the saved sessions. Check the session history file and try again.");
+    if (_promptService)
+        _promptService->notify(tr("Open Session"), _lastCreateError);
+    return false;
+}
+
 QString WorkspaceController::openSavedSession(const QString& sessionId)
 {
-    if (!_historyModel)
+    if (!reloadHistoryForConnection())
         return {};
     auto found = _historyModel->findById(sessionId);
     if (!found) {
@@ -700,12 +731,7 @@ QString WorkspaceController::openSavedSession(const QString& sessionId)
     QString paneId;
     switch (rt.transportKind) {
     case TransportKind::LocalShell:
-        paneId = createLocalShellTab(
-            rt.transport.value(QStringLiteral("label"), rt.title).toString(),
-            rt.transport.value(QStringLiteral("workingDirectory")).toString(),
-            /*saveHistory=*/false,
-            rt.transport.value(QStringLiteral("shellType")).toInt(),
-            rt.transport.value(QStringLiteral("wslDistribution")).toString());
+        paneId = startLocalShell(rt, sessionId);
         break;
     case TransportKind::Ssh: {
         auto cfg = NovaTerm::RuntimeConfigCodec::toSsh(
@@ -735,24 +761,13 @@ QString WorkspaceController::openSavedSession(const QString& sessionId)
     case TransportKind::Telnet: {
         const auto cfg = NovaTerm::RuntimeConfigCodec::toTelnet(
             rt, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
-        paneId = createTelnetTab(cfg.host, cfg.port, cfg.keepAliveSeconds,
-                                 cfg.label, /*saveHistory=*/false,
-                                 cfg.terminalType, cfg.naws, cfg.binaryMode);
+        paneId = startTelnet(cfg, /*saveHistory=*/false, sessionId);
         break;
     }
     case TransportKind::Serial: {
         const auto cfg = NovaTerm::RuntimeConfigCodec::toSerial(
             rt, NovaTerm::RuntimeConfigCodec::DecodeMode::WithDefaults);
-        paneId = createSerialTab(cfg.portName, cfg.baudRate,
-                                 static_cast<int>(cfg.dataBits),
-                                 static_cast<int>(cfg.parity),
-                                 static_cast<int>(cfg.stopBits),
-                                 static_cast<int>(cfg.flowControl),
-                                 cfg.lfImpliesCr, cfg.reconnectSeconds,
-                                 cfg.label, /*saveHistory=*/false,
-                                 cfg.interactivePromptPattern,
-                                 cfg.interactiveLineEnding,
-                                 cfg.interactiveRemoteEcho);
+        paneId = startSerial(cfg, /*saveHistory=*/false, sessionId);
         break;
     }
     case TransportKind::Custom:
@@ -767,12 +782,6 @@ QString WorkspaceController::openSavedSession(const QString& sessionId)
             _promptService->notify(tr("Open Session"), reason);
         }
         return {};
-    }
-    const int row = indexOfPaneId(paneId);
-    if (row >= 0) {
-        // 记录窗格来源的历史会话，供 MCP 宽松权限偏好读取与回写。
-        TerminalPaneController* pane = _panes.at(row);
-        _historyBindings.insert(pane, HistoryBinding{sessionId, rt.transport});
     }
     return paneId;
 }
@@ -899,8 +908,25 @@ void WorkspaceController::disconnectPane(const QString& paneId)
 void WorkspaceController::reconnectPane(const QString& paneId)
 {
     const int idx = indexOfPaneId(paneId);
-    if (idx >= 0 && _panes.at(idx))
-        _panes.at(idx)->reconnect();
+    if (idx < 0)
+        return;
+    QPointer<TerminalPaneController> pane = _panes.at(idx);
+    if (_historyBindings.contains(pane)) {
+        // 重置模型会同步通知界面，不能跨重载持有旧行号或绑定引用。
+        if (!reloadHistoryForConnection() || !pane)
+            return;
+        const auto binding = _historyBindings.constFind(pane);
+        if (binding == _historyBindings.cend())
+            return;
+        const auto saved = _historyModel->findById(binding->sessionId);
+        if (!saved || saved->runtimeSnapshot.transport != binding->transport
+            || static_cast<int>(saved->runtimeSnapshot.transportKind) != transportKindFor(pane)) {
+            if (_promptService)
+                _promptService->notify(tr("Open Session"), tr("The saved session changed. Open it again."));
+            return;
+        }
+    }
+    pane->reconnect();
 }
 
 void WorkspaceController::closePane(const QString& paneId)
@@ -975,7 +1001,10 @@ void WorkspaceController::closeAllPanes()
 
 QString WorkspaceController::reconnectSavedSsh(const QString& sessionId, const QString& secret)
 {
-    const auto saved = _historyModel ? _historyModel->findById(sessionId) : std::nullopt;
+    // 补输凭据期间，其他实例可能已经修改了原记录。
+    if (!reloadHistoryForConnection())
+        return {};
+    const auto saved = _historyModel->findById(sessionId);
     if (!saved || _pendingSsh.sessionId != sessionId || saved->runtimeSnapshot.transportKind != TransportKind::Ssh
         || _pendingSsh.transport != saved->runtimeSnapshot.transport) {
         _lastCreateError = tr("The saved session changed. Open it again.");
