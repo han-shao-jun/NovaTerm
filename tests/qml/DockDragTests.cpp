@@ -1476,10 +1476,30 @@ private slots:
                                 .arg(newBtnRight).arg(sftpLeft)));
 
         const QPoint start = tabList->mapToScene(QPointF(30, 14)).toPoint();
-        dragWindowPoints(window, start, start + QPoint(235, 0));
+        auto* dragged = tabList->property("currentItem").value<QQuickItem*>();
+        QVERIFY(dragged);
+        const QPoint before = itemCenterInWindow(dragged);
+        auto* neighbor = dragged->parentItem()->childAt(dragged->x() + dragged->width() + 20, 14);
+        QVERIFY(neighbor);
+        const QPoint neighborBefore = itemCenterInWindow(neighbor);
+        dragWindowPoints(window, start, start + QPoint(235, 20), [&] {
+            QCOMPARE(workspace.activeIndex(), 0);
+            QVERIFY(itemCenterInWindow(dragged).x() > before.x() + 100);
+            QTRY_VERIFY(itemCenterInWindow(neighbor).x() < neighborBefore.x() - 50);
+        });
         QTRY_VERIFY_WITH_TIMEOUT(workspace.activeIndex() > 0, 1500);
         QCOMPARE(workspace.activePaneId(), firstId);
         const int movedIndex = workspace.activeIndex();
+        QTRY_VERIFY(qAbs(dragged->mapToItem(dragged->parentItem(), QPointF()).x() - dragged->x()) < 1);
+
+        // 拖出纵向容差外时，相邻标签应恢复原位预览，松手后取消重排。
+        const QPoint movedStart = itemCenterInWindow(dragged);
+        dragWindowPoints(window, movedStart, movedStart + QPoint(-200, 90), [&] {
+            QCOMPARE(workspace.activeIndex(), movedIndex);
+            QTRY_COMPARE(tabList->property("dropIndex").toInt(), movedIndex);
+        });
+        QCOMPARE(workspace.activeIndex(), movedIndex);
+        QCOMPARE(workspace.activePaneId(), firstId);
 
         // 当前页原位重连后，复用的终端视口必须绑定新会话。
         const auto replacement = workspace.createLocalShellTab(QStringLiteral("Edited"), {}, false, 0, {}, firstId);

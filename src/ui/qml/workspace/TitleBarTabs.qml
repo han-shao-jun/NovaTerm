@@ -101,7 +101,56 @@ Item {
             readonly property bool canScrollLeft: contentX > 1
             readonly property bool canScrollRight: contentWidth > tabStripHost.width + 1 && contentX < contentWidth - tabStripHost.width - 1
 
+            // 只预览视觉位置，目标判断始终使用 ListView 未变换的布局坐标。
+            readonly property real dragVerticalTolerance: 36
+            property Item dragSource: null
+            property int dropIndex: -1
+            property real dragX: 0
+            property bool settling: false
+            property int dragRevision: 0
+
+            function isWithinDropZone(pt: point): bool {
+                return pt.x >= -24 && pt.x <= tabStripHost.width + 24
+                    && pt.y >= -dragVerticalTolerance
+                    && pt.y <= tabStripHost.height + dragVerticalTolerance;
+            }
+
+            function preview(source: Item, left: real, inZone: bool) {
+                dragX = Math.max(contentX, Math.min(left, contentX + tabStripHost.width - source.width));
+                let target = source.index;
+                if (inZone) {
+                    const step = dragX >= source.x ? 1 : -1;
+                    const edge = step > 0 ? dragX + source.width : dragX;
+                    while (target + step >= 0 && target + step < count) {
+                        const next = itemAtIndex(target + step);
+                        if (!next || step * (edge - next.x - next.width / 2) <= 0)
+                            break;
+                        target += step;
+                    }
+                }
+                dropIndex = target;
+                dragSource = source;
+            }
+
+            function finishDrag(commit: bool) {
+                if (!dragSource)
+                    return;
+                const from = dragSource.index;
+                const to = dropIndex;
+                settling = true;
+                dragSource = null;
+                dropIndex = -1;
+                if (!commit)
+                    ++dragRevision;
+                if (commit && from !== to && tabsRoot.workspaceController) {
+                    tabsRoot.workspaceController.movePane(from, to);
+                    forceLayout();
+                }
+                settling = false;
+            }
+
             WheelHandler {
+                enabled: !tabListView.dragSource
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                 onWheel: function(event) {
                     if (tabListView.contentWidth <= tabStripHost.width)
@@ -119,6 +168,7 @@ Item {
                     tabsRoot.positionActiveTab();
                 }
                 function onCountChanged() {
+                    tabListView.finishDrag(false);
                     Qt.callLater(tabsRoot.positionActiveTab);
                 }
             }
@@ -136,7 +186,31 @@ Item {
                 readonly property bool active: tabsRoot.workspaceController !== null
                     && tabsRoot.workspaceController.activeIndex === index
                 readonly property bool showReconnectBtn: !connected && canReconnect
-                readonly property bool highlighted: active || tabHoverHandler.hovered
+                readonly property bool held: tabListView.dragSource === this
+                readonly property bool highlighted: active || held || tabHoverHandler.hovered
+                // 对绝对位置做动画，避免提交排序时布局 x 改变造成二次跳动。
+                property real visualX: {
+                    const source = tabListView.dragSource;
+                    if (!source)
+                        return x;
+                    if (source === tabChip)
+                        return tabListView.dragX;
+                    if (index > source.index && index <= tabListView.dropIndex)
+                        return x - source.width - tabListView.spacing;
+                    if (index < source.index && index >= tabListView.dropIndex)
+                        return x + source.width + tabListView.spacing;
+                    return x;
+                }
+                transform: Translate { x: tabChip.visualX - tabChip.x }
+                z: held ? 3 : (slide.running ? 2 : 1)
+                Behavior on visualX {
+                    enabled: tabListView.settling || (tabListView.dragSource !== null && !tabChip.held)
+                    NumberAnimation {
+                        id: slide
+                        duration: Tokens.durationMid
+                        easing.type: Easing.OutCubic
+                    }
+                }
                 readonly property color fgColor: highlighted ? tabsRoot.activeTextColor : tabsRoot.mutedTextColor
                 readonly property real maxTitleWidth: Math.max(
                     24,
@@ -150,7 +224,7 @@ Item {
                 topRightRadius: 7
                 bottomLeftRadius: 0
                 bottomRightRadius: 0
-                color: active
+                color: active || held
                     ? tabsRoot.activeTabColor
                     : (tabHoverHandler.hovered ? tabsRoot.inactiveHoverColor : "transparent")
 
@@ -166,26 +240,37 @@ Item {
                     id: tabMouseArea
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                    cursorShape: Qt.PointingHandCursor
+                    cursorShape: tabChip.held ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                     preventStealing: true
                     property real pressX: 0
                     property bool dragging: false
+                    property int pressDragRevision: 0
                     onPressed: function(mouse) {
                         pressX = mouse.x;
                         dragging = false;
+                        pressDragRevision = tabListView.dragRevision;
                     }
                     onPositionChanged: function(mouse) {
-                        if ((mouse.buttons & Qt.LeftButton) && !dragging
-                                && Math.abs(mouse.x - pressX) >= Qt.styleHints.startDragDistance)
-                            dragging = true;
-                    }
-                    onReleased: function(mouse) {
-                        if (!dragging || mouse.button !== Qt.LeftButton)
+                        if (!(mouse.buttons & Qt.LeftButton) || tabListView.count < 2
+                            || pressDragRevision !== tabListView.dragRevision)
                             return;
                         const pt = mapToItem(tabListView.contentItem, mouse.x, mouse.y);
-                        const target = tabListView.indexAt(pt.x, pt.y);
-                        if (target >= 0 && target !== tabChip.index)
-                            tabsRoot.workspaceController.movePane(tabChip.index, target);
+                        const left = pt.x - pressX;
+                        if (!dragging && Math.abs(left - tabChip.x) < Qt.styleHints.startDragDistance)
+                            return;
+                        dragging = true;
+                        const stripPt = mapToItem(tabStripHost, mouse.x, mouse.y);
+                        tabListView.preview(tabChip, left, tabListView.isWithinDropZone(stripPt));
+                    }
+                    onReleased: function(mouse) {
+                        if (!tabChip.held || mouse.button !== Qt.LeftButton)
+                            return;
+                        const stripPt = mapToItem(tabStripHost, mouse.x, mouse.y);
+                        tabListView.finishDrag(tabListView.isWithinDropZone(stripPt));
+                    }
+                    onCanceled: {
+                        if (tabChip.held)
+                            tabListView.finishDrag(false);
                     }
                     onClicked: function(mouse) {
                         if (dragging)
