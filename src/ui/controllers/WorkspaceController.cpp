@@ -389,7 +389,7 @@ QString WorkspaceController::createLocalShellTab(const QString& label,
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromLocalShell(
         shellType, wslDistribution, label, workingDir);
     QString historyId;
-    if (saveHistory && replacePaneId.isEmpty() && _historyModel && _historyModel->reload())
+    if (saveHistory && replacePaneId.isEmpty() && _historyModel)
         historyId = _historyModel->recordSession(runtime);
     return startLocalShell(runtime, historyId, replacePaneId);
 }

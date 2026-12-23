@@ -40,24 +40,6 @@ constexpr TransportKind GroupOrder[] = {
     TransportKind::Custom,
 };
 
-bool isDefaultLocalShellTransport(const QVariantMap& values)
-{
-    if (values.value(QStringLiteral("shellType")).toInt() != 0
-        || !values.value(QStringLiteral("wslDistribution")).toString().isEmpty()
-        || !values.value(QStringLiteral("workingDirectory")).toString().isEmpty()
-        || !values.value(QStringLiteral("label")).toString().isEmpty()) {
-        return false;
-    }
-    for (auto it = values.cbegin(); it != values.cend(); ++it) {
-        const QString& key = it.key();
-        if (key != QStringLiteral("shellType") && key != QStringLiteral("wslDistribution")
-            && key != QStringLiteral("workingDirectory") && key != QStringLiteral("label")) {
-            return false;
-        }
-    }
-    return true;
-}
-
 } // namespace
 
 int SessionHistoryModel::rowCount(const QModelIndex& parent) const
@@ -298,7 +280,7 @@ QString SessionHistoryModel::runtimeKey(const RuntimeConfig& runtime)
     switch (runtime.transportKind) {
     case TransportKind::LocalShell: {
         // 默认启动终端单独去重，不能覆盖同类型但带标签或工作目录的历史记录。
-        if (isDefaultLocalShellTransport(values))
+        if (values == NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}).transport)
             return QStringLiteral("local:default");
         return QStringLiteral("local:%1:%2")
             .arg(values.value(QStringLiteral("shellType")).toInt())

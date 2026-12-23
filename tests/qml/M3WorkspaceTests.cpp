@@ -518,13 +518,6 @@ private slots:
         workspace.setRelaxedPreference(transport, false);
         model.reload();
         QVERIFY(!workspace.relaxedPreference(transport));
-        // 另一实例更新默认本地终端偏好后，再次新建默认本地终端应同步读取最新偏好。
-        SessionHistoryModel other(path);
-        const auto defaultId = other.recordSession(NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}));
-        QVERIFY(!defaultId.isEmpty());
-        QVERIFY(other.setRelaxedPermissions(defaultId, true));
-        QVERIFY(!workspace.createLocalShellTab().isEmpty());
-        QVERIFY(workspace.relaxedPreference(workspace.activePane()->transport()));
     }
 
     void savedConnectionsReloadHistoryBeforeOpeningAndReconnecting()

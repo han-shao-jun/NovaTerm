@@ -619,10 +619,6 @@ Rectangle {
                         required property int permissions
                         // 拖选跨越长列表滚动时保活起始行，防止 MouseArea 被回收而中断选区。
                         ListView.delayRemove: rowHover.selecting && fileListView.dragSelecting
-                        Component.onDestruction: {
-                            if (fileListView.hoveredRowItem === fileRow)
-                                fileListView.hoveredRowItem = null;
-                        }
                         width: fileListView.width
                         height: 26
                         radius: Tokens.radiusSmall
@@ -685,17 +681,8 @@ Rectangle {
                                 if (!(mouse.buttons & Qt.LeftButton) || !fileListView.count)
                                     return;
                                 const pt = mapToItem(fileListView.contentItem, mouse.x, mouse.y);
-                                let row = fileListView.indexAt(width / 2, pt.y);
-                                if (row < 0) {
-                                    if (pt.y <= 0)
-                                        row = 0;
-                                    else if (pt.y >= fileListView.contentHeight)
-                                        row = fileListView.count - 1;
-                                    else {
-                                        const pitch = fileRow.height + fileListView.spacing;
-                                        row = Math.max(0, Math.min(fileListView.count - 1, Math.floor(pt.y / pitch)));
-                                    }
-                                }
+                                const row = Math.max(0, Math.min(fileListView.count - 1,
+                                    Math.floor(pt.y / (fileRow.height + fileListView.spacing))));
                                 if (row === (selecting ? sftpRoot.currentRow : fileRow.index))
                                     return;
                                 if (!selecting) {
