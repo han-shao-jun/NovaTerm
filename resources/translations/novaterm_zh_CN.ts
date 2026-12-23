@@ -4771,6 +4771,18 @@ Overwrite it?</source>
         <source>Select local download directory</source>
         <translation>选择本地下载目录</translation>
     </message>
+    <message>
+        <source>Download %1 items</source>
+        <translation>下载 %1 项</translation>
+    </message>
+    <message>
+        <source>Modified (local): %1</source>
+        <translation>修改时间（本地）：%1</translation>
+    </message>
+    <message>
+        <source>Modification time unavailable</source>
+        <translation>无修改时间信息</translation>
+    </message>
 </context>
 <context>
     <name>SftpPanel</name>

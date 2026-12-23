@@ -4772,6 +4772,18 @@ Overwrite it?</translation>
         <source>Select local download directory</source>
         <translation>Select local download directory</translation>
     </message>
+    <message>
+        <source>Download %1 items</source>
+        <translation>Download %1 items</translation>
+    </message>
+    <message>
+        <source>Modified (local): %1</source>
+        <translation>Modified (local): %1</translation>
+    </message>
+    <message>
+        <source>Modification time unavailable</source>
+        <translation>Modification time unavailable</translation>
+    </message>
 </context>
 <context>
     <name>SftpPanel</name>

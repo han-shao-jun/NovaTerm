@@ -1253,6 +1253,7 @@ private slots:
         SftpFileInfo b, c;
         b.name = QStringLiteral("b");
         b.path = QStringLiteral("/b");
+        b.modifiedSeconds = 1700000000;
         c.name = QStringLiteral("c");
         c.path = QStringLiteral("/c");
         emit backend->directoryListed(QStringLiteral("/"), {entry, b, c});
@@ -1262,6 +1263,14 @@ private slots:
             return list->mapToScene(QPointF(20, 13 + row * 27)).toPoint();
         };
         QTRY_VERIFY(list->height() > 80);
+        // 列表只应存在单个共享修改时间提示，不随文件行数量增长。
+        QCOMPARE(list->findChildren<QObject*>(QStringLiteral("sftpRowModifiedTip")).size(), 1);
+        dragWindowPoints(window, rowCenter(2), rowCenter(0));
+        QCOMPARE(pane->property("selectionCount").toInt(), 3);
+        auto* model = panel.fileModel();
+        const int modifiedRole = model->roleNames().key("modifiedSeconds", -1);
+        QVERIFY(modifiedRole >= Qt::UserRole);
+        QCOMPARE(model->data(model->index(model->rowForPath(b.path), 0), modifiedRole).toLongLong(), b.modifiedSeconds);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, rowCenter(0));
         QCOMPARE(pane->property("selectionCount").toInt(), 1);
         QTest::mouseClick(window, Qt::LeftButton, Qt::ControlModifier, rowCenter(1));

@@ -170,6 +170,8 @@ Rectangle {
             sftpRoot.inlinePromptError = "";
             sftpRoot.editPath = "";
             sftpRoot.clearSelection();
+            fileListView.hoveredRowItem = null;
+            fileListView.dragSelecting = false;
             downloadFolderDialog.paths = [];
             downloadFolderDialog.close();
             uploadMenu.close();
@@ -356,9 +358,10 @@ Rectangle {
                     iconSize: 13
                     type: HusButton.Type_Text
                     enabled: parent.ready && sftpRoot.selectionCount > 0
-                    Accessible.name: qsTr("Download")
+                    Accessible.name: sftpRoot.selectionCount > 1
+                        ? qsTr("Download %1 items").arg(sftpRoot.selectionCount) : qsTr("Download")
                     onClicked: downloadFolderDialog.open()
-                    HusToolTip { visible: sftpDownloadBtn.hovered; text: qsTr("Download"); position: HusToolTip.Position_Bottom }
+                    HusToolTip { visible: sftpDownloadBtn.hovered; text: sftpDownloadBtn.Accessible.name; position: HusToolTip.Position_Bottom }
                 }
             }
 
@@ -510,6 +513,33 @@ Rectangle {
                     ScrollBar.vertical: HusScrollBar { policy: ScrollBar.AsNeeded }
                     model: sftpRoot.controller ? sftpRoot.controller.fileModel : null
 
+                    property Item hoveredRowItem: null
+                    property real hoveredModifiedSeconds: 0
+                    property bool dragSelecting: false
+
+                    // 列表级共享修改时间提示，避免每个文件行各自实例化 Popup/Canvas/阴影。
+                    Item {
+                        id: rowTooltipAnchor
+                        x: 0
+                        y: fileListView.hoveredRowItem ? fileListView.hoveredRowItem.y - fileListView.contentY : 0
+                        width: fileListView.width
+                        height: fileListView.hoveredRowItem ? fileListView.hoveredRowItem.height : 0
+                        z: 2
+
+                        HusToolTip {
+                            id: rowModifiedTip
+                            objectName: "sftpRowModifiedTip"
+                            visible: fileListView.hoveredRowItem !== null
+                                && !fileListView.dragSelecting && !sftpRoot.contextMenuOpen
+                            text: visible
+                                ? (fileListView.hoveredModifiedSeconds > 0
+                                    ? qsTr("Modified (local): %1").arg(Qt.formatDateTime(
+                                        new Date(fileListView.hoveredModifiedSeconds * 1000), "yyyy-MM-dd HH:mm:ss"))
+                                    : qsTr("Modification time unavailable"))
+                                : ""
+                        }
+                    }
+
                     // 键盘导航、操作与原有 Delete 删除（非行内编辑时）。
                     Keys.onPressed: function(event) {
                         if (sftpRoot.inlinePromptMode.length > 0)
@@ -566,6 +596,8 @@ Rectangle {
                     Connections {
                         target: sftpRoot.controller ? sftpRoot.controller.fileModel : null
                         function onModelReset() {
+                            fileListView.hoveredRowItem = null;
+                            fileListView.dragSelecting = false;
                             const row = sftpRoot.controller && sftpRoot.selectedPath
                                 ? sftpRoot.controller.fileModel.rowForPath(sftpRoot.selectedPath) : -1;
                             if (row < 0)
@@ -581,9 +613,16 @@ Rectangle {
                         required property string name
                         required property string remotePath
                         required property string sizeText
+                        required property real modifiedSeconds
                         required property bool isDirectory
                         required property bool canEnter
                         required property int permissions
+                        // 拖选跨越长列表滚动时保活起始行，防止 MouseArea 被回收而中断选区。
+                        ListView.delayRemove: rowHover.selecting && fileListView.dragSelecting
+                        Component.onDestruction: {
+                            if (fileListView.hoveredRowItem === fileRow)
+                                fileListView.hoveredRowItem = null;
+                        }
                         width: fileListView.width
                         height: 26
                         radius: Tokens.radiusSmall
@@ -627,10 +666,63 @@ Rectangle {
 
                         MouseArea {
                             id: rowHover
+                            preventStealing: true
+                            property bool selecting: false
+                            onContainsMouseChanged: {
+                                if (containsMouse && !pressed) {
+                                    fileListView.hoveredRowItem = fileRow;
+                                    fileListView.hoveredModifiedSeconds = fileRow.modifiedSeconds;
+                                } else if (fileListView.hoveredRowItem === fileRow) {
+                                    fileListView.hoveredRowItem = null;
+                                }
+                            }
+                            onPressed: {
+                                selecting = false;
+                                if (fileListView.hoveredRowItem === fileRow)
+                                    fileListView.hoveredRowItem = null;
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (!(mouse.buttons & Qt.LeftButton) || !fileListView.count)
+                                    return;
+                                const pt = mapToItem(fileListView.contentItem, mouse.x, mouse.y);
+                                let row = fileListView.indexAt(width / 2, pt.y);
+                                if (row < 0) {
+                                    if (pt.y <= 0)
+                                        row = 0;
+                                    else if (pt.y >= fileListView.contentHeight)
+                                        row = fileListView.count - 1;
+                                    else {
+                                        const pitch = fileRow.height + fileListView.spacing;
+                                        row = Math.max(0, Math.min(fileListView.count - 1, Math.floor(pt.y / pitch)));
+                                    }
+                                }
+                                if (row === (selecting ? sftpRoot.currentRow : fileRow.index))
+                                    return;
+                                if (!selecting) {
+                                    selecting = true;
+                                    fileListView.dragSelecting = true;
+                                    sftpRoot.anchorRow = fileRow.index;
+                                    fileListView.forceActiveFocus();
+                                }
+                                sftpRoot.selectEntryAt(row, Qt.ShiftModifier);
+                            }
+                            onReleased: {
+                                fileListView.dragSelecting = false;
+                                if (containsMouse) {
+                                    fileListView.hoveredRowItem = fileRow;
+                                    fileListView.hoveredModifiedSeconds = fileRow.modifiedSeconds;
+                                }
+                            }
+                            onCanceled: {
+                                selecting = false;
+                                fileListView.dragSelecting = false;
+                            }
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onClicked: function(mouse) {
+                                if (selecting)
+                                    return;
                                 if (mouse.button !== Qt.RightButton || !fileRow.selected)
                                     sftpRoot.selectEntryAt(fileRow.index, mouse.button === Qt.RightButton ? 0 : mouse.modifiers);
                                 fileListView.forceActiveFocus();

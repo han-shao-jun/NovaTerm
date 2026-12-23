@@ -76,6 +76,8 @@ QVariant SftpFileListModel::data(const QModelIndex& index, int role) const
         return entry.symbolicLink;
     case PermissionsRole:
         return entry.permissions & 07777u;
+    case ModifiedSecondsRole:
+        return entry.modifiedSeconds;
     case PermissionsOctalRole:
         return QStringLiteral("%1").arg(entry.permissions & 07777u, 4, 8, QLatin1Char('0'));
     }
@@ -94,6 +96,7 @@ QHash<int, QByteArray> SftpFileListModel::roleNames() const
         {IsSymbolicLinkRole, QByteArrayLiteral("isSymbolicLink")},
         {PermissionsRole, QByteArrayLiteral("permissions")},
         {PermissionsOctalRole, QByteArrayLiteral("permissionsOctal")},
+        {ModifiedSecondsRole, QByteArrayLiteral("modifiedSeconds")},
     };
 }
 

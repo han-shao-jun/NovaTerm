@@ -47,6 +47,7 @@ public:
         IsSymbolicLinkRole,
         PermissionsRole,
         PermissionsOctalRole,
+        ModifiedSecondsRole, ///< Unix 时间戳（秒），0 表示未提供。
     };
 
     explicit SftpFileListModel(QObject* parent = nullptr);
