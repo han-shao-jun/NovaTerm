@@ -132,13 +132,13 @@ cmake --build build --parallel 4
 将 `CMAKE_PREFIX_PATH` 替换为本机 Qt SDK 路径。项目也提供按平台预置的路径，
 与本机一致时可以省略该参数。已有构建目录应继续使用原生成器；切换生成器请新建目录。
 
-QML 版 `NovaTermQml` 默认不构建。配置时加 `-DNOVATERM_BUILD_QML=ON` 启用，需要 Qt Quick、Quick Controls 2
+QML 版 `NovaTermQml` 默认直接构建，需要 Qt Quick、Quick Controls 2
 与 Qt Labs QmlModels 模块。界面库 HuskarUI 已随仓库提供于 `third_party/HuskarUI`。
 
 QML 版使用 `--no-mcp` 可禁用 MCP 接入并启用临时预览存储。传入 `--config`、`--sessions-file`、
 `--capture-png` 或 `--smoke-exit-ms` 也会进入预览模式，显式指定的配置和会话文件仍会保存。
 
-启用 QML 和基准目标后，可构建 `novaterm_render_compare`，在同一显示环境分别传入
+启用基准目标后，可构建 `novaterm_render_compare`，在同一显示环境分别传入
 `widgets` 和 `qml`，比较输入到渲染版本追平的耗时、进程 CPU 时间和连续输出吞吐。
 对比时请核对两次输出的终端行列数一致。
 
@@ -168,8 +168,7 @@ cmake --build build-vs --config Release
 
 ## 打包与安装
 
-QWidget 和 QML 版共用项目版本号，分别打包。默认只启用 QWidget 版。需要 QML 版时，
-在上面的 CMake 配置命令中加入 `-DNOVATERM_BUILD_QML=ON`，然后按需执行以下命令。
+QWidget 和 QML 版共用项目版本号，默认同时启用并可分别打包，按需执行以下命令。
 每条命令会构建对应的主程序及其依赖，产物写入构建目录。
 
 ```bash

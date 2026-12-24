@@ -1169,30 +1169,28 @@ if(NOVATERM_BUILD_BENCHMARKS)
             ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
             ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
     )
-    if(NOVATERM_BUILD_QML)
-        qt_add_executable(novaterm_render_compare
-            benchmarks/renderer/RenderCompare.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderCommandBuffer.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalRenderer.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
-            ${NOVATERM_P5_RENDERER_SOURCES}
-        )
-        target_include_directories(novaterm_render_compare PRIVATE ${PROJECT_SOURCE_DIR}/src)
-        target_link_libraries(novaterm_render_compare PRIVATE novaterm_core Qt6::Quick Qt6::Widgets Qt6::GuiPrivate)
-        qt_add_shaders(novaterm_render_compare compare_shaders
-            BASE ${PROJECT_SOURCE_DIR}
-            PREFIX "/shaders"
-            FILES
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
-        )
-    endif()
+    qt_add_executable(novaterm_render_compare
+        benchmarks/renderer/RenderCompare.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderCommandBuffer.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalRenderer.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
+        ${NOVATERM_P5_RENDERER_SOURCES}
+    )
+    target_include_directories(novaterm_render_compare PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(novaterm_render_compare PRIVATE novaterm_core Qt6::Quick Qt6::Widgets Qt6::GuiPrivate)
+    qt_add_shaders(novaterm_render_compare compare_shaders
+        BASE ${PROJECT_SOURCE_DIR}
+        PREFIX "/shaders"
+        FILES
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.vert
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_texture.frag
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
+    )
     if(BUILD_TESTING AND NOVATERM_RUN_GPU_ACCEPTANCE_TESTS)
         add_test(NAME novaterm_renderer_p5_gpu_acceptance
             COMMAND novaterm_renderer_p5_gpu_benchmark
@@ -1392,480 +1390,478 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
-    if(NOVATERM_BUILD_QML)
-        qt_add_executable(novaterm_sg_tests
-            scenegraph/SceneGraphRenderNodeTests.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
-        )
-        qt_add_shaders(novaterm_sg_tests novaterm_sg_tests_shaders
-            BASE ${PROJECT_SOURCE_DIR}
-            PREFIX "/shaders"
-            FILES
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
-        )
-        target_include_directories(novaterm_sg_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-        # 仅 SG 回归测试编译 M1 固定字符集 fixture；生产目标未绑定核心时只画背景。
-        target_compile_definitions(novaterm_sg_tests PRIVATE NOVATERM_SG_TEST_FIXTURE=1)
-        target_link_libraries(novaterm_sg_tests PRIVATE
-            novaterm_core
-            Qt${QT_VERSION_MAJOR}::Qml
-            Qt${QT_VERSION_MAJOR}::Quick
-            Qt${QT_VERSION_MAJOR}::GuiPrivate
-            Qt${QT_VERSION_MAJOR}::Test
-        )
-        set_target_properties(novaterm_sg_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-        add_test(NAME novaterm_sg_tests COMMAND novaterm_sg_tests)
-        set_tests_properties(novaterm_sg_tests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-            LABELS "scenegraph;qml;m1"
-            TIMEOUT 60
-        )
-        add_dependencies(check novaterm_sg_tests)
+    qt_add_executable(novaterm_sg_tests
+        scenegraph/SceneGraphRenderNodeTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
+    )
+    qt_add_shaders(novaterm_sg_tests novaterm_sg_tests_shaders
+        BASE ${PROJECT_SOURCE_DIR}
+        PREFIX "/shaders"
+        FILES
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
+    )
+    target_include_directories(novaterm_sg_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    # 仅 SG 回归测试编译 M1 固定字符集 fixture；生产目标未绑定核心时只画背景。
+    target_compile_definitions(novaterm_sg_tests PRIVATE NOVATERM_SG_TEST_FIXTURE=1)
+    target_link_libraries(novaterm_sg_tests PRIVATE
+        novaterm_core
+        Qt${QT_VERSION_MAJOR}::Qml
+        Qt${QT_VERSION_MAJOR}::Quick
+        Qt${QT_VERSION_MAJOR}::GuiPrivate
+        Qt${QT_VERSION_MAJOR}::Test
+    )
+    set_target_properties(novaterm_sg_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_sg_tests COMMAND novaterm_sg_tests)
+    set_tests_properties(novaterm_sg_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "scenegraph;qml;m1"
+        TIMEOUT 60
+    )
+    add_dependencies(check novaterm_sg_tests)
 
-        qt_add_executable(novaterm_sg_frame_handoff_tests
-            scenegraph/FrameHandoffTests.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
-        )
-        target_include_directories(novaterm_sg_frame_handoff_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-        target_link_libraries(novaterm_sg_frame_handoff_tests PRIVATE
-            novaterm_core
-            Qt${QT_VERSION_MAJOR}::Test
-        )
-        set_target_properties(novaterm_sg_frame_handoff_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-        add_test(NAME novaterm_sg_frame_handoff_tests COMMAND novaterm_sg_frame_handoff_tests)
-        set_tests_properties(novaterm_sg_frame_handoff_tests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-            LABELS "scenegraph;renderer;m2"
-            TIMEOUT 30
-        )
-        add_dependencies(check novaterm_sg_frame_handoff_tests)
+    qt_add_executable(novaterm_sg_frame_handoff_tests
+        scenegraph/FrameHandoffTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
+    )
+    target_include_directories(novaterm_sg_frame_handoff_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(novaterm_sg_frame_handoff_tests PRIVATE
+        novaterm_core
+        Qt${QT_VERSION_MAJOR}::Test
+    )
+    set_target_properties(novaterm_sg_frame_handoff_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_sg_frame_handoff_tests COMMAND novaterm_sg_frame_handoff_tests)
+    set_tests_properties(novaterm_sg_frame_handoff_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "scenegraph;renderer;m2"
+        TIMEOUT 30
+    )
+    add_dependencies(check novaterm_sg_frame_handoff_tests)
 
-        set(_pane_platform_sources)
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            list(APPEND _pane_platform_sources
-                ${PROJECT_SOURCE_DIR}/src/platform/linux/pty/PtySession.cpp
-                ${PROJECT_SOURCE_DIR}/src/platform/linux/pty/PtySession.h
-            )
-        elseif(WIN32)
-            list(APPEND _pane_platform_sources
-                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.cpp
-                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.h
-                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.cpp
-                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.h
-                ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/WinHandle.h
-            )
-        endif()
-
-        qt_add_executable(novaterm_pane_and_prompt_tests
-            session/PaneControllerAndPromptTests.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
-            ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
-            ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
-            ${_pane_platform_sources}
+    set(_pane_platform_sources)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        list(APPEND _pane_platform_sources
+            ${PROJECT_SOURCE_DIR}/src/platform/linux/pty/PtySession.cpp
+            ${PROJECT_SOURCE_DIR}/src/platform/linux/pty/PtySession.h
         )
-        target_include_directories(novaterm_pane_and_prompt_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-        target_link_libraries(novaterm_pane_and_prompt_tests PRIVATE
-            novaterm_core
-            novaterm_session_automation
-            novaterm_serial_transfer
-            Qt${QT_VERSION_MAJOR}::Qml
-            Qt${QT_VERSION_MAJOR}::Quick
-            Qt${QT_VERSION_MAJOR}::GuiPrivate
-            Qt${QT_VERSION_MAJOR}::Network
-            Qt${QT_VERSION_MAJOR}::SerialPort
-            Qt${QT_VERSION_MAJOR}::Test
-            ssh::ssh
-            OpenSSL::Crypto
-            OpenSSL::SSL
+    elseif(WIN32)
+        list(APPEND _pane_platform_sources
+            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.cpp
+            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtyApi.h
+            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.cpp
+            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/ConPtySession.h
+            ${PROJECT_SOURCE_DIR}/src/platform/windows/conpty/WinHandle.h
         )
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            target_link_libraries(novaterm_pane_and_prompt_tests PRIVATE util)
-        elseif(WIN32)
-            target_link_libraries(novaterm_pane_and_prompt_tests PRIVATE ws2_32 crypt32 user32)
-        endif()
-        set_target_properties(novaterm_pane_and_prompt_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-        add_test(NAME novaterm_pane_and_prompt_tests COMMAND novaterm_pane_and_prompt_tests)
-        set_tests_properties(novaterm_pane_and_prompt_tests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-            LABELS "session;security;m2"
-            TIMEOUT 60
-        )
-        add_dependencies(check novaterm_pane_and_prompt_tests)
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::QOffscreenIntegrationPlugin)
-            add_test(NAME novaterm_terminal_screen_change_tests
-                COMMAND novaterm_pane_and_prompt_tests
-                    -platform "offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/session/terminal-screens.json"
-                    gridFollowsWindowScreen)
-            set_tests_properties(novaterm_terminal_screen_change_tests PROPERTIES
-                LABELS "qml;session;dpi" TIMEOUT 30)
-        endif()
-
-        qt_add_executable(novaterm_m3_workspace_tests
-            ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
-            qml/M3WorkspaceTests.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.h
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
-            ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
-            ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
-            ${_pane_platform_sources}
-        )
-        novaterm_add_scheme_resources(novaterm_m3_workspace_tests)
-        novaterm_add_ui_theme_resources(novaterm_m3_workspace_tests)
-        target_include_directories(novaterm_m3_workspace_tests PRIVATE
-            ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/third_party/libtelnet
-        )
-        target_compile_definitions(novaterm_m3_workspace_tests PRIVATE
-            BUILD_HUSKARUI_STATIC_LIBRARY
-            HUSKARUI_IMPORT_PATH="${CMAKE_BINARY_DIR}/HuskarUI/qml"
-            NOVATERM_DIALOG_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/dialogs/ConnectionDialog.qml"
-            NOVATERM_TOKENS_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/Tokens.qml"
-        )
-        target_link_libraries(novaterm_m3_workspace_tests PRIVATE
-            ${NOVATERM_SECRET_SERVICE_LIBS}
-            HuskarUIBasic HuskarUIImplPlugin HuskarUIBasicPlugin
-            Qt${QT_VERSION_MAJOR}::QuickControls2
-            novaterm_core
-            novaterm_session_automation
-            novaterm_serial_transfer
-            libtelnet
-            Qt${QT_VERSION_MAJOR}::Qml
-            Qt${QT_VERSION_MAJOR}::Quick
-            Qt${QT_VERSION_MAJOR}::GuiPrivate
-            Qt${QT_VERSION_MAJOR}::Network
-            Qt${QT_VERSION_MAJOR}::SerialPort
-            Qt${QT_VERSION_MAJOR}::Test
-            ssh::ssh
-            OpenSSL::Crypto
-            OpenSSL::SSL
-        )
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            target_link_libraries(novaterm_m3_workspace_tests PRIVATE util)
-        elseif(WIN32)
-            target_link_libraries(novaterm_m3_workspace_tests PRIVATE ws2_32 crypt32 user32 advapi32)
-        endif()
-        set_target_properties(novaterm_m3_workspace_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-        add_test(NAME novaterm_m3_workspace_tests COMMAND novaterm_m3_workspace_tests)
-        set_tests_properties(novaterm_m3_workspace_tests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-            LABELS "qml;workspace;m3"
-            TIMEOUT 60
-        )
-        add_dependencies(check novaterm_m3_workspace_tests)
-
-        qt_add_executable(novaterm_m4_controllers_tests
-            qml/M4ControllersTests.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
-            ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.h
-            ${PROJECT_SOURCE_DIR}/src/session/SftpSession.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SftpSession.h
-            ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SerialTransferBridge.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SerialTransferBridge.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/HistoryRecordingController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/HistoryRecordingController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/McpAccessController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/McpAccessController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.h
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionPermissionModel.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionPermissionModel.h
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SettingsController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SettingsController.h
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.h
-        )
-        target_include_directories(novaterm_m4_controllers_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-        target_link_libraries(novaterm_m4_controllers_tests PRIVATE
-            ${NOVATERM_SECRET_SERVICE_LIBS}
-            novaterm_core
-            novaterm_session_automation
-            novaterm_serial_transfer
-            novaterm_mcp_file_io
-            novaterm_mcp_runtime
-            novaterm_history_recording
-            novaterm_resource_sharing
-            Qt${QT_VERSION_MAJOR}::Gui
-            Qt${QT_VERSION_MAJOR}::Network
-            Qt${QT_VERSION_MAJOR}::SerialPort
-            Qt${QT_VERSION_MAJOR}::Test
-            ssh::ssh
-            OpenSSL::Crypto
-            OpenSSL::SSL
-        )
-        if(WIN32)
-            # CredentialStore 的 Windows 后端使用凭据管理器。
-            target_link_libraries(novaterm_m4_controllers_tests PRIVATE crypt32 advapi32)
-        endif()
-        set_target_properties(novaterm_m4_controllers_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-        add_test(NAME novaterm_m4_controllers_tests COMMAND novaterm_m4_controllers_tests)
-        set_tests_properties(novaterm_m4_controllers_tests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-            LABELS "qml;controllers;m4"
-            TIMEOUT 60
-        )
-        add_dependencies(check novaterm_m4_controllers_tests)
-
-        qt_add_executable(novaterm_qml_dock_drag_tests
-            qml/DockDragTests.cpp
-            ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.h
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
-            ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.h
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.h
-            ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.h
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
-            ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
-            ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
-            ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
-            ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SftpSession.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SftpSession.h
-            ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
-            ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
-            ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.cpp
-            ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.h
-            ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
-            ${_pane_platform_sources}
-        )
-        qt_add_shaders(novaterm_qml_dock_drag_tests novaterm_dock_sg_shaders
-            BASE ${PROJECT_SOURCE_DIR}
-            PREFIX "/shaders"
-            FILES
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
-                ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
-        )
-        novaterm_add_scheme_resources(novaterm_qml_dock_drag_tests)
-        novaterm_add_ui_theme_resources(novaterm_qml_dock_drag_tests)
-        qt_add_resources(novaterm_qml_dock_drag_tests "novaterm_dock_test_icons"
-            PREFIX "/"
-            BASE "${PROJECT_SOURCE_DIR}/resources"
-            FILES ${PROJECT_SOURCE_DIR}/resources/icons/app_logo.svg
-        )
-        target_include_directories(novaterm_qml_dock_drag_tests PRIVATE
-            ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/third_party/libtelnet
-        )
-        target_compile_definitions(novaterm_qml_dock_drag_tests PRIVATE
-            BUILD_HUSKARUI_STATIC_LIBRARY
-            HUSKARUI_IMPORT_PATH="${CMAKE_BINARY_DIR}/HuskarUI/qml"
-            NOVATERM_APPSHELL_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/AppShell.qml"
-            NOVATERM_TOKENS_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/Tokens.qml"
-        )
-        target_link_libraries(novaterm_qml_dock_drag_tests PRIVATE
-            ${NOVATERM_SECRET_SERVICE_LIBS}
-            HuskarUIBasic HuskarUIImplPlugin HuskarUIBasicPlugin
-            Qt${QT_VERSION_MAJOR}::QuickControls2
-            novaterm_core
-            novaterm_session_automation
-            novaterm_serial_transfer
-            novaterm_mcp_file_io
-            libtelnet
-            Qt${QT_VERSION_MAJOR}::Qml
-            Qt${QT_VERSION_MAJOR}::Quick
-            Qt${QT_VERSION_MAJOR}::GuiPrivate
-            Qt${QT_VERSION_MAJOR}::Network
-            Qt${QT_VERSION_MAJOR}::SerialPort
-            Qt${QT_VERSION_MAJOR}::Test
-            ssh::ssh
-            OpenSSL::Crypto
-            OpenSSL::SSL
-        )
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-            target_link_libraries(novaterm_qml_dock_drag_tests PRIVATE util)
-        elseif(WIN32)
-            target_link_libraries(novaterm_qml_dock_drag_tests PRIVATE ws2_32 crypt32 user32 advapi32)
-        endif()
-        set_target_properties(novaterm_qml_dock_drag_tests PROPERTIES WIN32_EXECUTABLE FALSE)
-        add_test(NAME novaterm_qml_dock_drag_tests COMMAND novaterm_qml_dock_drag_tests)
-        set_tests_properties(novaterm_qml_dock_drag_tests PROPERTIES
-            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-            LABELS "qml;ui;dock"
-            TIMEOUT 60
-        )
-        add_dependencies(check novaterm_qml_dock_drag_tests)
     endif()
+
+    qt_add_executable(novaterm_pane_and_prompt_tests
+        session/PaneControllerAndPromptTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
+        ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
+        ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
+        ${_pane_platform_sources}
+    )
+    target_include_directories(novaterm_pane_and_prompt_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(novaterm_pane_and_prompt_tests PRIVATE
+        novaterm_core
+        novaterm_session_automation
+        novaterm_serial_transfer
+        Qt${QT_VERSION_MAJOR}::Qml
+        Qt${QT_VERSION_MAJOR}::Quick
+        Qt${QT_VERSION_MAJOR}::GuiPrivate
+        Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::SerialPort
+        Qt${QT_VERSION_MAJOR}::Test
+        ssh::ssh
+        OpenSSL::Crypto
+        OpenSSL::SSL
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(novaterm_pane_and_prompt_tests PRIVATE util)
+    elseif(WIN32)
+        target_link_libraries(novaterm_pane_and_prompt_tests PRIVATE ws2_32 crypt32 user32)
+    endif()
+    set_target_properties(novaterm_pane_and_prompt_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_pane_and_prompt_tests COMMAND novaterm_pane_and_prompt_tests)
+    set_tests_properties(novaterm_pane_and_prompt_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "session;security;m2"
+        TIMEOUT 60
+    )
+    add_dependencies(check novaterm_pane_and_prompt_tests)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::QOffscreenIntegrationPlugin)
+        add_test(NAME novaterm_terminal_screen_change_tests
+            COMMAND novaterm_pane_and_prompt_tests
+                -platform "offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/session/terminal-screens.json"
+                gridFollowsWindowScreen)
+        set_tests_properties(novaterm_terminal_screen_change_tests PROPERTIES
+            LABELS "qml;session;dpi" TIMEOUT 30)
+    endif()
+
+    qt_add_executable(novaterm_m3_workspace_tests
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
+        qml/M3WorkspaceTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.h
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
+        ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
+        ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
+        ${_pane_platform_sources}
+    )
+    novaterm_add_scheme_resources(novaterm_m3_workspace_tests)
+    novaterm_add_ui_theme_resources(novaterm_m3_workspace_tests)
+    target_include_directories(novaterm_m3_workspace_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/third_party/libtelnet
+    )
+    target_compile_definitions(novaterm_m3_workspace_tests PRIVATE
+        BUILD_HUSKARUI_STATIC_LIBRARY
+        HUSKARUI_IMPORT_PATH="${CMAKE_BINARY_DIR}/HuskarUI/qml"
+        NOVATERM_DIALOG_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/dialogs/ConnectionDialog.qml"
+        NOVATERM_TOKENS_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/Tokens.qml"
+    )
+    target_link_libraries(novaterm_m3_workspace_tests PRIVATE
+        ${NOVATERM_SECRET_SERVICE_LIBS}
+        HuskarUIBasic HuskarUIImplPlugin HuskarUIBasicPlugin
+        Qt${QT_VERSION_MAJOR}::QuickControls2
+        novaterm_core
+        novaterm_session_automation
+        novaterm_serial_transfer
+        libtelnet
+        Qt${QT_VERSION_MAJOR}::Qml
+        Qt${QT_VERSION_MAJOR}::Quick
+        Qt${QT_VERSION_MAJOR}::GuiPrivate
+        Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::SerialPort
+        Qt${QT_VERSION_MAJOR}::Test
+        ssh::ssh
+        OpenSSL::Crypto
+        OpenSSL::SSL
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(novaterm_m3_workspace_tests PRIVATE util)
+    elseif(WIN32)
+        target_link_libraries(novaterm_m3_workspace_tests PRIVATE ws2_32 crypt32 user32 advapi32)
+    endif()
+    set_target_properties(novaterm_m3_workspace_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_m3_workspace_tests COMMAND novaterm_m3_workspace_tests)
+    set_tests_properties(novaterm_m3_workspace_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "qml;workspace;m3"
+        TIMEOUT 60
+    )
+    add_dependencies(check novaterm_m3_workspace_tests)
+
+    qt_add_executable(novaterm_m4_controllers_tests
+        qml/M4ControllersTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
+        ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.h
+        ${PROJECT_SOURCE_DIR}/src/session/SftpSession.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SftpSession.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SerialTransferBridge.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SerialTransferBridge.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/HistoryRecordingController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/HistoryRecordingController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/McpAccessController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/McpAccessController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/models/HistoryCaptureModel.h
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionPermissionModel.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionPermissionModel.h
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SettingsController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SettingsController.h
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.h
+    )
+    target_include_directories(novaterm_m4_controllers_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_link_libraries(novaterm_m4_controllers_tests PRIVATE
+        ${NOVATERM_SECRET_SERVICE_LIBS}
+        novaterm_core
+        novaterm_session_automation
+        novaterm_serial_transfer
+        novaterm_mcp_file_io
+        novaterm_mcp_runtime
+        novaterm_history_recording
+        novaterm_resource_sharing
+        Qt${QT_VERSION_MAJOR}::Gui
+        Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::SerialPort
+        Qt${QT_VERSION_MAJOR}::Test
+        ssh::ssh
+        OpenSSL::Crypto
+        OpenSSL::SSL
+    )
+    if(WIN32)
+        # CredentialStore 的 Windows 后端使用凭据管理器。
+        target_link_libraries(novaterm_m4_controllers_tests PRIVATE crypt32 advapi32)
+    endif()
+    set_target_properties(novaterm_m4_controllers_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_m4_controllers_tests COMMAND novaterm_m4_controllers_tests)
+    set_tests_properties(novaterm_m4_controllers_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "qml;controllers;m4"
+        TIMEOUT 60
+    )
+    add_dependencies(check novaterm_m4_controllers_tests)
+
+    qt_add_executable(novaterm_qml_dock_drag_tests
+        qml/DockDragTests.cpp
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/credential/CredentialStore.h
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ConfigManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/LanguageManager.h
+        ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/ResourcePrefetch.h
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/TerminalSchemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/service/UiThemeStore.h
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/profile/ProfileStore.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/AppController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/PromptService.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SftpPanelController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/SystemMonitorController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SerialHighlightRules.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/TerminalPaneController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/controllers/WorkspaceController.h
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/models/SessionHistoryModel.h
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.cpp
+        ${PROJECT_SOURCE_DIR}/src/ui/terminal/TerminalItem.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/RenderScheduler.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/TerminalColorScheme.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/engine/FrameHandoffCoordinator.h
+        ${PROJECT_SOURCE_DIR}/src/renderer/font/FontManager.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphAtlas.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphCache.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/glyph/GlyphRasterizer.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.cpp
+        ${PROJECT_SOURCE_DIR}/src/renderer/scenegraph/TerminalRenderNode.h
+        ${PROJECT_SOURCE_DIR}/src/session/LocalShellProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SftpSession.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SftpSession.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionStore.h
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputPump.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionInputArbiter.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveCommandProfile.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/InteractiveStreamFramer.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionCommandCoordinator.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/SessionTerminalController.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/ShellIntegration.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.cpp
+        ${PROJECT_SOURCE_DIR}/src/session/TerminalSession.h
+        ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/LocalShellTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SshTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/SshMonitorProtocol.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/SerialTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.cpp
+        ${PROJECT_SOURCE_DIR}/src/transport/TelnetTransport.h
+        ${PROJECT_SOURCE_DIR}/src/transport/ITransport.h
+        ${_pane_platform_sources}
+    )
+    qt_add_shaders(novaterm_qml_dock_drag_tests novaterm_dock_sg_shaders
+        BASE ${PROJECT_SOURCE_DIR}
+        PREFIX "/shaders"
+        FILES
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.vert
+            ${PROJECT_SOURCE_DIR}/src/renderer/shaders/terminal_sg.frag
+    )
+    novaterm_add_scheme_resources(novaterm_qml_dock_drag_tests)
+    novaterm_add_ui_theme_resources(novaterm_qml_dock_drag_tests)
+    qt_add_resources(novaterm_qml_dock_drag_tests "novaterm_dock_test_icons"
+        PREFIX "/"
+        BASE "${PROJECT_SOURCE_DIR}/resources"
+        FILES ${PROJECT_SOURCE_DIR}/resources/icons/app_logo.svg
+    )
+    target_include_directories(novaterm_qml_dock_drag_tests PRIVATE
+        ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/third_party/libtelnet
+    )
+    target_compile_definitions(novaterm_qml_dock_drag_tests PRIVATE
+        BUILD_HUSKARUI_STATIC_LIBRARY
+        HUSKARUI_IMPORT_PATH="${CMAKE_BINARY_DIR}/HuskarUI/qml"
+        NOVATERM_APPSHELL_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/AppShell.qml"
+        NOVATERM_TOKENS_PATH="${PROJECT_SOURCE_DIR}/src/ui/qml/Tokens.qml"
+    )
+    target_link_libraries(novaterm_qml_dock_drag_tests PRIVATE
+        ${NOVATERM_SECRET_SERVICE_LIBS}
+        HuskarUIBasic HuskarUIImplPlugin HuskarUIBasicPlugin
+        Qt${QT_VERSION_MAJOR}::QuickControls2
+        novaterm_core
+        novaterm_session_automation
+        novaterm_serial_transfer
+        novaterm_mcp_file_io
+        libtelnet
+        Qt${QT_VERSION_MAJOR}::Qml
+        Qt${QT_VERSION_MAJOR}::Quick
+        Qt${QT_VERSION_MAJOR}::GuiPrivate
+        Qt${QT_VERSION_MAJOR}::Network
+        Qt${QT_VERSION_MAJOR}::SerialPort
+        Qt${QT_VERSION_MAJOR}::Test
+        ssh::ssh
+        OpenSSL::Crypto
+        OpenSSL::SSL
+    )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_libraries(novaterm_qml_dock_drag_tests PRIVATE util)
+    elseif(WIN32)
+        target_link_libraries(novaterm_qml_dock_drag_tests PRIVATE ws2_32 crypt32 user32 advapi32)
+    endif()
+    set_target_properties(novaterm_qml_dock_drag_tests PROPERTIES WIN32_EXECUTABLE FALSE)
+    add_test(NAME novaterm_qml_dock_drag_tests COMMAND novaterm_qml_dock_drag_tests)
+    set_tests_properties(novaterm_qml_dock_drag_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        LABELS "qml;ui;dock"
+        TIMEOUT 60
+    )
+    add_dependencies(check novaterm_qml_dock_drag_tests)
 endif()
