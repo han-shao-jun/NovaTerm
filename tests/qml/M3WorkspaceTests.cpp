@@ -48,9 +48,26 @@ Q_IMPORT_QML_PLUGIN(HuskarUI_BasicPlugin)
 
 using namespace NovaTerm::Ui;
 
+namespace {
+
+/** @brief 等待当前标签真正连上后断开，直到会话可重连；isConnected() 在异步关闭完成前就已为 false。 */
+bool disconnectActivePane(WorkspaceController& workspace)
+{
+    auto* session = workspace.activePane()->session();
+    if (!QTest::qWaitFor([&] { return session->state() == SessionState::Running; }))
+        return false;
+    workspace.disconnectPane(workspace.activePaneId());
+    return QTest::qWaitFor([&] { return session->state() == SessionState::Failed; }, 10000);
+}
+
+} // namespace
+
 class M3WorkspaceTests : public QObject
 {
     Q_OBJECT
+
+    // HuskarUI 的 QML 单例归首个引擎所有并随其销毁，各用例必须共用同一引擎。
+    std::unique_ptr<QQmlApplicationEngine> _engine;
 
 private slots:
     void initTestCase()
@@ -60,7 +77,12 @@ private slots:
         qmlRegisterUncreatableType<SessionHistoryModel>("NovaTerm.App", 1, 0, "SessionHistoryModel", reason);
         qmlRegisterUncreatableType<WorkspaceController>("NovaTerm.App", 1, 0, "WorkspaceController", reason);
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(NOVATERM_TOKENS_PATH)), "NovaTerm.App", 1, 0, "Tokens");
+        _engine = std::make_unique<QQmlApplicationEngine>();
+        HusApp::initialize(_engine.get());
+        _engine->addImportPath(QStringLiteral(HUSKARUI_IMPORT_PATH));
     }
+
+    void cleanupTestCase() { _engine.reset(); }
 
     void defaultStorePathMatchesLegacyWidgets()
     {
@@ -221,10 +243,7 @@ private slots:
         SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
         PromptService prompts;
         WorkspaceController workspace(&prompts, nullptr, {}, &model);
-        QQmlApplicationEngine engine;
-        HusApp::initialize(&engine);
-        engine.addImportPath(QStringLiteral(HUSKARUI_IMPORT_PATH));
-        QQmlComponent component(&engine, QUrl::fromLocalFile(QStringLiteral(NOVATERM_DIALOG_PATH)));
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_DIALOG_PATH)));
         QVERIFY2(component.isReady(), qPrintable(component.errorString()));
         QQuickWindow window;
         window.resize(1280, 800);
@@ -260,13 +279,13 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(dialog.get(), "openNew", Q_ARG(QVariant, QVariant(2))));
         form->setProperty("serialPorts", QStringList{QStringLiteral("testA"), QStringLiteral("testB")});
         multi->setProperty("checked", true);
-        auto picker = engine.newQObject(serialPicker);
+        auto picker = _engine->newQObject(serialPicker);
         for (const auto& port : {QStringLiteral("testA"), QStringLiteral("testB"), QStringLiteral("testA")})
             picker.property(QStringLiteral("appendTag")).callWithInstance(picker, {QJSValue(port)});
         // 用脚本替身捕获提交参数，不启动真实串口。
-        const auto mock = engine.evaluate(QStringLiteral(
+        const auto mock = _engine->evaluate(QStringLiteral(
             "({ calls: [], createSerialTab: function() { this.calls.push(Array.from(arguments)); return 'tab'; } })"));
-        auto jsForm = engine.newQObject(form);
+        auto jsForm = _engine->newQObject(form);
         const auto result = jsForm.property(QStringLiteral("submit")).callWithInstance(
             jsForm, {mock, QJSValue(QString{}), QJSValue(QString{})});
         QCOMPARE(result.toString(), QString{});
@@ -536,32 +555,117 @@ private slots:
         QVERIFY(workspace.relaxedPreference(workspace.activePane()->transport()));
 
         // 断连后外部关闭宽松权限，手动重连应先重读并恢复连接。
-        workspace.disconnectPane(paneId);
-        QTRY_VERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(disconnectActivePane(workspace));
         QVERIFY(other.setRelaxedPermissions(id, false));
         workspace.reconnectPane(paneId);
         QTRY_VERIFY(workspace.activePane()->isConnected());
         QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
 
-        // 外部修改连接参数后，原标签重连应被中止并提示重新选择。
-        workspace.disconnectPane(paneId);
-        QTRY_VERIFY(!workspace.activePane()->isConnected());
+        // 外部修改连接参数后，原标签仍按自身参数重连，但不沿用新记录的授权。
+        QVERIFY(disconnectActivePane(workspace));
         QVERIFY(other.updateSession(id, NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, QStringLiteral("Changed"), {})));
+        QVERIFY(other.setRelaxedPermissions(id, true));
         workspace.reconnectPane(paneId);
-        QVERIFY(!workspace.activePane()->isConnected());
-        QVERIFY(prompts.hasActivePrompt());
-        prompts.respond(prompts.activeRequestId(), true);
+        QTRY_VERIFY(workspace.activePane()->isConnected());
+        QVERIFY(!prompts.hasActivePrompt());
+        QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
 
-        // 外部删除记录后，打开与重连均应被中止。
+        // 外部删除记录后，不能再从历史打开，原标签仍可重连。
+        QVERIFY(disconnectActivePane(workspace));
         QVERIFY(other.removeSession(id));
         QVERIFY(workspace.openSavedSession(id).isEmpty());
         QVERIFY(prompts.hasActivePrompt());
         prompts.respond(prompts.activeRequestId(), true);
         workspace.reconnectPane(paneId);
-        QVERIFY(!workspace.activePane()->isConnected());
-        QVERIFY(prompts.hasActivePrompt());
-        prompts.respond(prompts.activeRequestId(), true);
+        QTRY_VERIFY(workspace.activePane()->isConnected());
+        QVERIFY(!prompts.hasActivePrompt());
         QCOMPARE(workspace.rowCount(), 1);
+    }
+
+    void reconnectRightAfterDisconnectRestartsShell()
+    {
+        PromptService prompts;
+        WorkspaceController workspace(&prompts, nullptr, {}, nullptr);
+        const auto paneId = workspace.createLocalShellTab({}, {}, false);
+        QVERIFY(!paneId.isEmpty());
+        auto* session = workspace.activePane()->session();
+        QTRY_COMPARE(session->state(), SessionState::Running);
+        const auto generation = session->statistics().generation;
+
+        // 旧 Shell 异步关闭期间立即点击重连，关闭完成后应自动启动新 Shell。
+        workspace.disconnectPane(paneId);
+        QVERIFY(!workspace.activePane()->isConnected());
+        workspace.reconnectPane(paneId);
+        QTRY_VERIFY_WITH_TIMEOUT(session->statistics().generation > generation
+                                 && session->state() == SessionState::Running, 10000);
+        QVERIFY(workspace.activePane()->isConnected());
+        workspace.closeAllPanes();
+    }
+
+    void overwrittenHistoryKeepsOriginalTabUsable()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        PromptService prompts;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        const auto first = workspace.createLocalShellTab(QStringLiteral("Dev"), dir.path());
+        QVERIFY(!first.isEmpty());
+        // 同类本地终端共用一条历史，后开的标签会改写先开标签关联的记录。
+        QVERIFY(!workspace.createLocalShellTab(QStringLiteral("Ops"), dir.path()).isEmpty());
+        QCOMPARE(model.totalCount(), 1);
+        auto* opsTransport = workspace.activePane()->transport();
+        workspace.setRelaxedPreference(opsTransport, true);
+        QVERIFY(workspace.relaxedPreference(opsTransport));
+
+        workspace.activatePane(first);
+        QVERIFY(disconnectActivePane(workspace));
+        workspace.reconnectPane(first);
+        QTRY_VERIFY(workspace.activePane()->isConnected());
+        QVERIFY(!prompts.hasActivePrompt());
+        QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
+
+        // 编辑先开的标签只替换自身，不改写也不继承后开标签的记录。
+        const auto edited = workspace.createLocalShellTab(
+            QStringLiteral("Dev2"), dir.path(), false, 0, {}, first);
+        QVERIFY2(!edited.isEmpty(), qPrintable(workspace.lastCreateError()));
+        QCOMPARE(workspace.activePaneId(), edited);
+        QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
+        QCOMPARE(model.totalCount(), 1);
+        QCOMPARE(model.data(model.index(1), SessionHistoryModel::TitleRole).toString(), QStringLiteral("Ops"));
+        QVERIFY(workspace.relaxedPreference(opsTransport));
+        workspace.closeAllPanes();
+    }
+
+    void editingDefaultLocalTabKeepsDefaultRecord()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        PromptService prompts;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        const auto first = workspace.createLocalShellTab();
+        QVERIFY(!first.isEmpty());
+        QVERIFY(!workspace.createLocalShellTab().isEmpty());
+        QCOMPARE(model.totalCount(), 1);
+        auto* defaultTransport = workspace.activePane()->transport();
+        workspace.setRelaxedPreference(defaultTransport, true);
+
+        // 默认终端记录由所有默认标签共用，编辑其中一个应另存，不改写默认记录。
+        const auto edited = workspace.createLocalShellTab(QStringLiteral("build"), {}, false, 0, {}, first);
+        QVERIFY(!edited.isEmpty());
+        QCOMPARE(model.totalCount(), 2);
+        workspace.activatePane(edited);
+        QVERIFY(!workspace.relaxedPreference(workspace.activePane()->transport()));
+        QVERIFY(workspace.relaxedPreference(defaultTransport));
+
+        // 改回默认参数时复用原默认记录，不产生遮蔽它的重复条目。
+        QVERIFY(!workspace.createLocalShellTab({}, {}, false, 0, {}, edited).isEmpty());
+        QCOMPARE(model.totalCount(), 2);
+        QVERIFY(!workspace.createLocalShellTab().isEmpty());
+        QCOMPARE(model.totalCount(), 2);
+        QVERIFY(workspace.relaxedPreference(workspace.activePane()->transport()));
+        workspace.closeAllPanes();
     }
 
     void brokenHistoryDoesNotReuseCachedPermission()
@@ -576,8 +680,7 @@ private slots:
         QVERIFY(model.setRelaxedPermissions(id, true));
         const auto paneId = workspace.openSavedSession(id);
         QVERIFY(!paneId.isEmpty());
-        workspace.disconnectPane(paneId);
-        QTRY_VERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(disconnectActivePane(workspace));
 
         QSignalSpy loadFailedSpy(&model, &SessionHistoryModel::loadFailedChanged);
         QVERIFY(!model.loadFailed());
@@ -637,13 +740,28 @@ private slots:
         SessionHistoryModel other(path);
         cfg.port = 4;
         QVERIFY(other.updateSession(id, NovaTerm::RuntimeConfigCodec::fromTelnet(cfg)));
-        QVERIFY(workspace.createTelnetTab(cfg.host, 5, 0, {}, false, {}, true, false, pane).isEmpty());
+        // 记录已被改为其他目标：标签照常替换，但不覆盖该记录。
+        pane = workspace.createTelnetTab(cfg.host, 5, 0, {}, false, {}, true, false, pane);
+        QVERIFY(!pane.isEmpty());
         QCOMPARE(workspace.activePaneId(), pane);
         QVERIFY(other.reload());
         QVERIFY(other.findById(id));
         QCOMPARE(other.findById(id)->runtimeSnapshot.transport.value(QStringLiteral("port")).toInt(), 4);
 
-        // 历史文件损坏时编辑标签只返回内联错误，不叠加弹窗。
+        // 重载历史期间标签被同步关闭时，不得改写历史也不得创建新标签。
+        pane = workspace.openSavedSession(id);
+        QVERIFY(!pane.isEmpty());
+        QMetaObject::Connection closeOnReload;
+        closeOnReload = QObject::connect(&model, &QAbstractItemModel::modelReset, &workspace, [&] {
+            QObject::disconnect(closeOnReload);
+            workspace.closePane(pane);
+        });
+        QVERIFY(workspace.createTelnetTab(cfg.host, 9, 0, {}, false, {}, true, false, pane).isEmpty());
+        QCOMPARE(model.findById(id)->runtimeSnapshot.transport.value(QStringLiteral("port")).toInt(), 4);
+
+        // 历史文件损坏时编辑关联标签只返回内联错误，不叠加弹窗。
+        pane = workspace.openSavedSession(id);
+        QVERIFY(!pane.isEmpty());
         QFile broken(path);
         QVERIFY(broken.open(QIODevice::WriteOnly | QIODevice::Truncate));
         QCOMPARE(broken.write("[{"), 2);
@@ -653,7 +771,7 @@ private slots:
         QVERIFY(!prompts.hasActivePrompt());
     }
 
-    void sshTabEditPreservesShellKindAndClearsRemovedPassphrase()
+    void sshTabEditKeepsBlankSecretUnlessCleared()
     {
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
@@ -695,18 +813,156 @@ private slots:
         QVERIFY(!credentials.get(oldRef));
         const QString secondRef = saved->runtimeSnapshot.credentialRef;
 
-        // 改为无口令私钥：清除历史中的旧凭据引用，同时继续保留 interactiveShellKind。
+        // 只改标签名、口令留空：历史凭据不变，新连接仍带原口令。
+        const auto passphrase = [&workspace] {
+            return qobject_cast<SshTransport*>(workspace.activePane()->transport())->sessionConfig().keyPassphrase;
+        };
+        QVERIFY(workspace.paneDataForEdit(pane).value(QStringLiteral("hasSecret")).toBool());
+        pane = workspace.createSshTab(
+            cfg.host, cfg.port, cfg.username, {}, cfg.privateKeyPath,
+            cfg.keepAliveSeconds, QStringLiteral("renamed"), false, cfg.authMethod,
+            {}, cfg.terminalType, pane);
+        QVERIFY(!pane.isEmpty());
+        QCOMPARE(passphrase(), QStringLiteral("new-pass"));
+        QCOMPARE(model.findById(id)->runtimeSnapshot.credentialRef, secondRef);
+        QCOMPARE(model.sshSecret(model.findById(id)->runtimeSnapshot), QStringLiteral("new-pass"));
+
+        // 明确清除：即使调用方同时带入非空口令，仍按清除处理并保留 interactiveShellKind。
         pane = workspace.createSshTab(
             cfg.host, cfg.port, cfg.username, {}, cfg.privateKeyPath,
             cfg.keepAliveSeconds, cfg.label, false, cfg.authMethod,
-            {}, cfg.terminalType, pane);
+            QStringLiteral("ignored-pass"), cfg.terminalType, pane, /*clearSecret=*/true);
         QVERIFY(!pane.isEmpty());
+        QVERIFY(passphrase().isEmpty());
+        QVERIFY(!workspace.paneDataForEdit(pane).value(QStringLiteral("hasSecret")).toBool());
         saved = model.findById(id);
         QVERIFY(saved);
         QCOMPARE(NovaTerm::RuntimeConfigCodec::toSsh(saved->runtimeSnapshot).interactiveShellKind,
                  QStringLiteral("posix"));
         QVERIFY(saved->runtimeSnapshot.credentialRef.isEmpty());
         QVERIFY(!credentials.get(secondRef));
+
+        // 侧栏更新同样以 clearSecret 为准，忽略同时传入的残留文本。
+        QVERIFY(workspace.updateSavedSsh(
+            id, cfg.host, cfg.port, cfg.username, cfg.privateKeyPath,
+            cfg.keepAliveSeconds, cfg.label, cfg.authMethod, cfg.terminalType,
+            QStringLiteral("restored-pass")));
+        QCOMPARE(model.sshSecret(model.findById(id)->runtimeSnapshot), QStringLiteral("restored-pass"));
+        QVERIFY(workspace.updateSavedSsh(
+            id, cfg.host, cfg.port, cfg.username, cfg.privateKeyPath,
+            cfg.keepAliveSeconds, cfg.label, cfg.authMethod, cfg.terminalType,
+            QStringLiteral("ignored-pass"), /*clearSecret=*/true));
+        QVERIFY(model.findById(id)->runtimeSnapshot.credentialRef.isEmpty());
+    }
+
+    void sshTabEditNeverSendsKeptPasswordToAnotherTarget()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MemoryCredentialStore credentials;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        model.setCredentialStore(&credentials);
+        PromptService prompts;
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        const auto open = [&workspace](const QString& host, const QString& password, const QString& replace) {
+            return workspace.createSshTab(host, 1, QStringLiteral("alice"), password, {}, 0, {},
+                                          replace.isEmpty(), QStringLiteral("password"), {}, {}, replace);
+        };
+        const auto first = open(QStringLiteral("127.0.0.1"), QStringLiteral("pw"), {});
+        QVERIFY(!first.isEmpty());
+        const auto kept = open(QStringLiteral("127.0.0.1"), {}, first);
+        QVERIFY(!kept.isEmpty());
+        QCOMPARE(qobject_cast<SshTransport*>(workspace.activePane()->transport())->sessionConfig().password,
+                 QStringLiteral("pw"));
+
+        // 换主机必须重新输入密码；拒绝后原标签与已存凭据不变。
+        QVERIFY(open(QStringLiteral("127.0.0.2"), {}, kept).isEmpty());
+        QVERIFY(!workspace.lastCreateError().isEmpty());
+        QCOMPARE(workspace.activePaneId(), kept);
+        const auto id = model.data(model.index(1), SessionHistoryModel::SessionIdRole).toString();
+        QCOMPARE(model.sshSecret(model.findById(id)->runtimeSnapshot), QStringLiteral("pw"));
+    }
+
+    void sshEditDialogKeepsOrClearsPassphrase()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        MemoryCredentialStore credentials;
+        SessionHistoryModel model(dir.filePath(QStringLiteral("sessions.json")));
+        model.setCredentialStore(&credentials);
+        PromptService prompts;
+        WorkspaceController workspace(&prompts, nullptr, {}, &model);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_DIALOG_PATH)));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QQuickWindow window;
+        window.resize(1280, 800);
+        std::unique_ptr<QObject> dialog(component.createWithInitialProperties({
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("historyModel"), QVariant::fromValue<QObject*>(&model)}
+        }));
+        auto* overlay = qobject_cast<QQuickItem*>(dialog.get());
+        QVERIFY(overlay);
+        overlay->setParentItem(window.contentItem());
+        window.show();
+        auto* clear = overlay->findChild<QQuickItem*>(QStringLiteral("sshClearPassphraseCheck"));
+        auto* host = overlay->findChild<QQuickItem*>(QStringLiteral("sshHostInput"));
+        auto* input = overlay->findChild<QQuickItem*>(QStringLiteral("sshPassphraseInput"));
+        QVERIFY(clear && host && input);
+
+        SshConfig cfg;
+        cfg.host = QStringLiteral("127.0.0.1");
+        cfg.port = 1;
+        cfg.username = QStringLiteral("alice");
+        cfg.authMethod = QStringLiteral("publickey");
+        cfg.privateKeyPath = QStringLiteral("/tmp/id_ed25519");
+        const auto runtime = NovaTerm::RuntimeConfigCodec::fromSsh(cfg);
+        // 标签与历史侧栏两个编辑入口的含义一致。
+        for (const bool fromTab : {true, false}) {
+            const auto id = model.recordSession(runtime, {}, QStringLiteral("key-pass"));
+            QVERIFY(!id.isEmpty());
+            QString pane = fromTab ? workspace.openSavedSession(id) : QString{};
+            const auto edit = [&](const QString& label) {
+                if (fromTab)
+                    pane = workspace.activePaneId();
+                QVariantMap data = fromTab ? workspace.paneDataForEdit(pane) : model.sessionDataForEdit(id);
+                data.insert(QStringLiteral("label"), label);
+                return QMetaObject::invokeMethod(dialog.get(), "openEdit", Q_ARG(QVariant, QVariant(data)));
+            };
+            QVERIFY(edit(QStringLiteral("renamed")));
+            QVERIFY(clear->isVisible());
+            QVERIFY(!clear->property("checked").toBool());
+            // 改主机后不能沿用，提示与清除选项随之消失，改回后恢复。
+            const auto keepHint = input->property("placeholderText").toString();
+            host->setProperty("text", QStringLiteral("127.0.0.2"));
+            QVERIFY(!clear->isVisible());
+            QVERIFY(input->property("placeholderText").toString() != keepHint);
+            host->setProperty("text", cfg.host);
+            QVERIFY(clear->isVisible());
+            QVERIFY(QMetaObject::invokeMethod(dialog.get(), "submitForm"));
+            QVERIFY(!dialog->property("open").toBool());
+            QCOMPARE(model.findById(id)->runtimeSnapshot.title, QStringLiteral("renamed"));
+            QCOMPARE(model.sshSecret(model.findById(id)->runtimeSnapshot), QStringLiteral("key-pass"));
+
+            QVERIFY(edit(QStringLiteral("cleared")));
+            // 勾选清除后改主机应自动取消勾选，再输入文本并改回原主机后勾选清除，须清空残留文本。
+            clear->setProperty("checked", true);
+            host->setProperty("text", QStringLiteral("127.0.0.2"));
+            QVERIFY(!clear->isVisible());
+            QVERIFY(!clear->property("checked").toBool());
+            input->setProperty("text", QStringLiteral("temp-pass"));
+            host->setProperty("text", cfg.host);
+            QVERIFY(clear->isVisible());
+            QVERIFY(!clear->property("checked").toBool());
+            clear->setProperty("checked", true);
+            QVERIFY(input->property("text").toString().isEmpty());
+            QVERIFY(QMetaObject::invokeMethod(dialog.get(), "submitForm"));
+            QVERIFY(!dialog->property("open").toBool());
+            QVERIFY(model.findById(id)->runtimeSnapshot.credentialRef.isEmpty());
+            QVERIFY(edit(QStringLiteral("cleared")));
+            QVERIFY(!clear->isVisible());
+            dialog->setProperty("open", false);
+        }
+        workspace.closeAllPanes();
     }
 
     void relaxedPreferenceFollowsSourceHistory()

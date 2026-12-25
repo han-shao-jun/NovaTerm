@@ -100,7 +100,12 @@ public:
     void syncActiveSshPath(const QString& path);
     void requestActiveSshWorkingDirectory();
 
-    /** @brief 返回当前标签的非敏感编辑参数；创建接口传入 replacePaneId 时只替换原标签，不写历史。 */
+    /**
+     * @brief 返回当前标签的非敏感编辑参数。
+     *
+     * 创建接口传入 replacePaneId 时替换原标签，并同步更新其关联的历史条目；默认本地终端条目
+     * 由多个标签共用，改出或改回默认参数时按新会话登记。条目已被改写或删除时只替换标签并解除关联。
+     */
     Q_INVOKABLE QVariantMap paneDataForEdit(const QString& paneId) const;
 
     Q_INVOKABLE QString createLocalShellTab(const QString& label = {},
@@ -113,6 +118,7 @@ public:
     /** @brief 补输仅接受凭据，连接参数来自发起请求时的历史记录。 */
     Q_INVOKABLE QString reconnectSavedSsh(const QString& sessionId, const QString& secret);
 
+    /** @brief 替换标签时凭据留空且连接目标未变则沿用原凭据；clearSecret 为 true 时改为清除。 */
     Q_INVOKABLE QString createSshTab(const QString& host,
                                      int port,
                                      const QString& username,
@@ -124,7 +130,8 @@ public:
                                      const QString& authMethod = {},
                                      const QString& keyPassphrase = {},
                                      const QString& terminalType = {},
-                                     const QString& replacePaneId = {});
+                                     const QString& replacePaneId = {},
+                                     bool clearSecret = false);
 
     Q_INVOKABLE QString createTelnetTab(const QString& host,
                                         int port,
@@ -156,6 +163,7 @@ public:
                                            const QString& workingDir,
                                            int shellType = 0,
                                            const QString& wslDistribution = {});
+    /** @brief secret 留空且连接目标未变则保留已存凭据；clearSecret 为 true 时改为清除。 */
     Q_INVOKABLE bool updateSavedSsh(const QString& sessionId,
                                     const QString& host,
                                     int port,
@@ -165,7 +173,8 @@ public:
                                     const QString& label,
                                     const QString& authMethod,
                                     const QString& terminalType,
-                                    const QString& secret = {});
+                                    const QString& secret = {},
+                                    bool clearSecret = false);
     Q_INVOKABLE bool updateSavedTelnet(const QString& sessionId,
                                        const QString& host,
                                        int port,
@@ -205,7 +214,7 @@ public:
     Q_INVOKABLE void activateIndex(int index);
     Q_INVOKABLE void activatePane(const QString& paneId);
     Q_INVOKABLE void disconnectPane(const QString& paneId);
-    /** @brief 已绑定历史的标签重连前重新读取偏好，并验证原连接目标。 */
+    /** @brief 按标签自身参数重连；已绑定历史时先重读偏好，条目已改变则不沿用其授权。 */
     Q_INVOKABLE void reconnectPane(const QString& paneId);
     Q_INVOKABLE void closePane(const QString& paneId);
     Q_INVOKABLE void closeOtherPanes(const QString& paneId);
@@ -241,7 +250,7 @@ private:
     QString startLocalShell(const RuntimeConfig& runtime, const QString& historyId,
                             const QString& replacePaneId = {});
     QString startSsh(SshConfig cfg, bool saveHistory, const QString& savedId = {},
-                     const QString& replacePaneId = {});
+                     const QString& replacePaneId = {}, bool clearSecret = false);
     QString startTelnet(const TelnetConfig& cfg, bool saveHistory, const QString& savedId = {},
                         const QString& replacePaneId = {});
     QString startSerial(const SerialConfig& cfg, bool saveHistory, const QString& savedId = {},
@@ -249,7 +258,7 @@ private:
     /** @brief label 非空时锁定自定义标签；replacePaneId 非空时只允许同类型原位替换。 */
     TerminalPaneController* allocatePane(const QString& label, const QString& defaultTitle,
                                          const QString& replacePaneId, const RuntimeConfig& runtime,
-                                         const QString& secret = {});
+                                         const QString& secret = {}, bool keepCredential = true);
     int indexOfPaneId(const QString& paneId) const;
     void notifyRowChanged(TerminalPaneController* pane);
     void emitActivePanelContexts();

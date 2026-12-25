@@ -13,6 +13,12 @@ ColumnLayout {
     property bool showSshPassword: false
     property bool showKeyPassphrase: false
     property int authMethodIndex: 0
+    property bool hasSecret: false
+    property string originalTarget: ""
+    // 与控制器沿用凭据的条件一致：主机、端口、用户、认证方式和私钥路径均未改变。
+    readonly property string target: JSON.stringify([sshHostInput.text.trim(), sshPortSpin.value,
+        sshUserInput.text.trim(), sshAuthCombo.currentIndex, sshKeyInput.text.trim()])
+    readonly property bool keepsSecret: hasSecret && !credentialsOnly && target === originalTarget
     signal submitRequested()
 
     function clearSecrets() {
@@ -20,6 +26,7 @@ ColumnLayout {
         sshPassphraseInput.text = "";
         showSshPassword = false;
         showKeyPassphrase = false;
+        clearPassphraseCheck.checked = false;
     }
 
     function dismissActivePopup(): bool {
@@ -39,6 +46,8 @@ ColumnLayout {
         sshKeyInput.text = data.privateKeyPath || "";
         sshKeepAliveSpin.value = (data.keepAliveSeconds !== undefined) ? data.keepAliveSeconds : 30;
         sshLabelInput.text = data.label || "";
+        hasSecret = data.hasSecret ?? false;
+        originalTarget = target;
     }
 
     function submit(workspaceController, editingSessionId, reconnecting, editingPaneId) {
@@ -52,8 +61,9 @@ ColumnLayout {
         }
         const authMethod = sshAuthCombo.currentIndex === 1 ? "publickey" : "password";
         const termType = sshTermTypeCombo.currentText;
-        const secret = authMethod === "password" ? sshPassInput.text : sshPassphraseInput.text;
-        if ((reconnecting || !editingSessionId) && authMethod === "password" && !secret) {
+        const clearSecret = clearPassphraseCheck.visible && clearPassphraseCheck.checked;
+        const secret = clearSecret ? "" : (authMethod === "password" ? sshPassInput.text : sshPassphraseInput.text);
+        if ((reconnecting || !editingSessionId) && authMethod === "password" && !secret && !keepsSecret) {
             return qsTr("Please enter the SSH password.");
         }
         if (reconnecting) {
@@ -63,15 +73,15 @@ ColumnLayout {
             if (!workspaceController.updateSavedSsh(
                 editingSessionId, host, sshPortSpin.value, user,
                 sshKeyInput.text, sshKeepAliveSpin.value, sshLabelInput.text,
-                authMethod, termType, secret)) {
+                authMethod, termType, secret, clearSecret)) {
                 return workspaceController.lastCreateError()
                     || qsTr("Could not save the SSH session or credential.");
             }
         } else {
             const paneId = workspaceController.createSshTab(
-                host, sshPortSpin.value, user, sshPassInput.text,
+                host, sshPortSpin.value, user, clearSecret ? "" : sshPassInput.text,
                 sshKeyInput.text, sshKeepAliveSpin.value, sshLabelInput.text,
-                !editingPaneId, authMethod, sshPassphraseInput.text, termType, editingPaneId);
+                !editingPaneId, authMethod, clearSecret ? "" : sshPassphraseInput.text, termType, editingPaneId, clearSecret);
             // 控制器在输入边界校验失败时不启动会话、不写历史，并给出原因。
             if (!paneId)
                 return workspaceController.lastCreateError() || qsTr("Could not open the SSH session.");
@@ -192,7 +202,8 @@ ColumnLayout {
                         id: sshPassInput
                         Layout.fillWidth: true
                         echoMode: form.showSshPassword ? TextInput.Normal : TextInput.Password
-                        placeholderText: qsTr("Password")
+                        placeholderText: form.keepsSecret
+                            ? qsTr("Leave blank to keep the current password") : qsTr("Password")
                         onAccepted: form.submitRequested()
                     }
                     HusIconButton {
@@ -237,9 +248,12 @@ ColumnLayout {
                     spacing: 6
                     HusInput {
                         id: sshPassphraseInput
+                        objectName: "sshPassphraseInput"
+                        enabled: !clearPassphraseCheck.visible || !clearPassphraseCheck.checked
                         Layout.fillWidth: true
                         echoMode: form.showKeyPassphrase ? TextInput.Normal : TextInput.Password
-                        placeholderText: qsTr("Optional passphrase")
+                        placeholderText: form.keepsSecret
+                            ? qsTr("Leave blank to keep the current passphrase") : qsTr("Optional passphrase")
                         onAccepted: form.submitRequested()
                     }
                     HusIconButton {
@@ -256,6 +270,16 @@ ColumnLayout {
                             position: HusToolTip.Position_Top
                         }
                     }
+                }
+
+                Item { visible: clearPassphraseCheck.visible; Layout.preferredWidth: 140 }
+                HusCheckBox {
+                    id: clearPassphraseCheck
+                    objectName: "sshClearPassphraseCheck"
+                    visible: form.keepsSecret && sshAuthCombo.currentIndex === 1
+                    text: qsTr("Clear the saved passphrase")
+                    onVisibleChanged: if (!visible) checked = false
+                    onCheckedChanged: if (checked) sshPassphraseInput.text = ""
                 }
             }
         }

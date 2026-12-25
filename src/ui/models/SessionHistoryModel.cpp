@@ -201,6 +201,7 @@ QVariantMap SessionHistoryModel::sessionDataForEdit(const QString& sessionId) co
     out.insert(QStringLiteral("sessionId"), sessionId);
     out.insert(QStringLiteral("transportKind"), static_cast<int>(rt.transportKind));
     out.insert(QStringLiteral("title"), rt.title);
+    out.insert(QStringLiteral("hasSecret"), !rt.credentialRef.isEmpty());
     return out;
 }
 
@@ -212,6 +213,13 @@ QString SessionHistoryModel::sshSecret(const RuntimeConfig& runtime) const
     return secret ? QString::fromUtf8(*secret) : QString{};
 }
 
+bool SessionHistoryModel::sameSshCredentialTarget(const SshConfig& before, const SshConfig& after)
+{
+    return before.host == after.host && before.port == after.port
+        && before.username == after.username && before.authMethod == after.authMethod
+        && before.privateKeyPath == after.privateKeyPath;
+}
+
 bool SessionHistoryModel::updateSession(const QString& sessionId, const RuntimeConfig& runtime,
                                         const QString& secret, bool keepCredential)
 {
@@ -221,17 +229,14 @@ bool SessionHistoryModel::updateSession(const QString& sessionId, const RuntimeC
     const auto& old = previous->runtimeSnapshot;
     RuntimeConfig updated = runtime;
     if (runtime.transportKind == TransportKind::Ssh) {
-        const auto before = NovaTerm::RuntimeConfigCodec::toSsh(old);
-        const auto after = NovaTerm::RuntimeConfigCodec::toSsh(runtime);
         if (!secret.isEmpty()) {
             // 先写独立引用，历史文件提交成功后再释放旧凭据。
             const QString ref = QStringLiteral("history-") + QUuid::createUuid().toString(QUuid::WithoutBraces);
             if (!_credentials || !_credentials->put(ref, secret.toUtf8()))
                 return false;
             updated.credentialRef = ref;
-        } else if (keepCredential && before.host == after.host && before.port == after.port
-                   && before.username == after.username && before.authMethod == after.authMethod
-                   && before.privateKeyPath == after.privateKeyPath) {
+        } else if (keepCredential && sameSshCredentialTarget(NovaTerm::RuntimeConfigCodec::toSsh(old),
+                                                             NovaTerm::RuntimeConfigCodec::toSsh(runtime))) {
             updated.credentialRef = old.credentialRef;
         }
     }
@@ -278,13 +283,18 @@ bool SessionHistoryModel::saveAll()
     return !_loadFailed && _store.save(_allSessions);
 }
 
+bool SessionHistoryModel::isDefaultLocalShell(const QVariantMap& transport)
+{
+    return transport == NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}).transport;
+}
+
 QString SessionHistoryModel::runtimeKey(const RuntimeConfig& runtime)
 {
     const auto& values = runtime.transport;
     switch (runtime.transportKind) {
     case TransportKind::LocalShell: {
         // 默认启动终端单独去重，不能覆盖同类型但带标签或工作目录的历史记录。
-        if (values == NovaTerm::RuntimeConfigCodec::fromLocalShell(0, {}, {}, {}).transport)
+        if (isDefaultLocalShell(values))
             return QStringLiteral("local:default");
         return QStringLiteral("local:%1:%2")
             .arg(values.value(QStringLiteral("shellType")).toInt())

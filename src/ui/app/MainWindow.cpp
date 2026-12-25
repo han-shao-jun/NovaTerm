@@ -1626,13 +1626,11 @@ void MainWindow::runSessionDialog(
     if (terminalToEdit) {
         const SessionId tabHistory = _terminalPage->tabHistoryId(terminalToEdit);
         if (!tabHistory.isNull()) {
-            const SessionId bound = _sessionPanel->boundHistoryId(terminalToEdit->transport());
-            if (bound != tabHistory) {
-                NovaTerm::Ui::warn(this, tr("Edit session"),
-                                   tr("The saved session changed. Open it again."));
-                return;
-            }
-            targetHistoryId = bound;
+            // 条目已被同类会话改写或删除时只替换标签；先解除关联，避免新传输继承该条目的授权。
+            if (_sessionPanel->boundHistoryId(terminalToEdit->transport()) == tabHistory)
+                targetHistoryId = tabHistory;
+            else
+                _terminalPage->clearTabHistory(terminalToEdit);
         }
     }
     applySessionDialogResult(targetHistoryId, terminalToEdit);

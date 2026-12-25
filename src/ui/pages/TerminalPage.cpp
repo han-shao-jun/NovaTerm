@@ -517,6 +517,13 @@ SessionId TerminalPage::tabHistoryId(TerminalView* view) const
     return it == _sessionEditSnapshots.cend() ? SessionId{} : it->historyId;
 }
 
+void TerminalPage::clearTabHistory(TerminalView* view)
+{
+    const auto it = _sessionEditSnapshots.find(view);
+    if (it != _sessionEditSnapshots.end())
+        it->historyId = {};
+}
+
 void TerminalPage::setEditSnapshot(TerminalView* view, RuntimeConfig runtime, QByteArray secret)
 {
     auto& snapshot = _sessionEditSnapshots[view];

@@ -1208,10 +1208,6 @@ Fingerprint: %4</translation>
 <context>
     <name>MainWindow</name>
     <message>
-        <source>The saved session changed. Open it again.</source>
-        <translation>The saved session changed. Open it again.</translation>
-    </message>
-    <message>
         <location filename="../../src/ui/app/MainWindow.cpp" line="+742"/>
         <location line="+3"/>
         <source>Exit</source>
@@ -5572,6 +5568,18 @@ Overwrite it?</translation>
 </context>
 <context>
     <name>SshForm</name>
+    <message>
+        <source>Leave blank to keep the current password</source>
+        <translation>Leave blank to keep the current password</translation>
+    </message>
+    <message>
+        <source>Leave blank to keep the current passphrase</source>
+        <translation>Leave blank to keep the current passphrase</translation>
+    </message>
+    <message>
+        <source>Clear the saved passphrase</source>
+        <translation>Clear the saved passphrase</translation>
+    </message>
     <message>
         <location filename="../../src/ui/qml/dialogs/SshForm.qml" line="+48"/>
         <source>Please enter the SSH host.</source>

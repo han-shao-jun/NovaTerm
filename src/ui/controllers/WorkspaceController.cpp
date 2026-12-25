@@ -218,6 +218,9 @@ QVariantMap WorkspaceController::paneDataForEdit(const QString& paneId) const
     QVariantMap data = config.transport;
     data.insert(QStringLiteral("paneId"), paneId);
     data.insert(QStringLiteral("transportKind"), static_cast<int>(config.transportKind));
+    // 只告知界面是否有凭据可沿用，不暴露内容。
+    if (const auto* ssh = qobject_cast<SshTransport*>(_panes.at(row)->transport()))
+        data.insert(QStringLiteral("hasSecret"), !NovaTerm::RuntimeConfigCodec::sshSecretBytes(ssh->sessionConfig()).isEmpty());
     return data;
 }
 
@@ -300,7 +303,8 @@ TerminalPaneController* WorkspaceController::allocatePane(const QString& label,
                                                             const QString& defaultTitle,
                                                             const QString& replacePaneId,
                                                             const RuntimeConfig& runtime,
-                                                            const QString& secret)
+                                                            const QString& secret,
+                                                            bool keepCredential)
 {
     QString editedHistoryId;
     QPointer<TerminalPaneController> previous;
@@ -313,20 +317,25 @@ TerminalPaneController* WorkspaceController::allocatePane(const QString& label,
         previous = _panes.at(replaceRow);
         const auto binding = _historyBindings.value(previous);
         if (!binding.sessionId.isEmpty()) {
-            if (!reloadHistoryForConnection(/*notify=*/false) || !previous)
+            if (!reloadHistoryForConnection(/*notify=*/false) || !previous || !_historyBindings.contains(previous))
                 return nullptr;
             const auto saved = _historyModel->findById(binding.sessionId);
-            if (!saved || saved->runtimeSnapshot.transport != binding.transport) {
-                _lastCreateError = tr("The saved session changed. Open it again.");
-                return nullptr;
+            // 记录可能已被同类会话改写或删除，此时只替换标签，不改动也不再关联该记录。
+            if (saved && saved->runtimeSnapshot.transport == binding.transport) {
+                // 默认本地终端的记录由多个标签共用，改出或改回默认参数都按新会话登记。
+                if (SessionHistoryModel::isDefaultLocalShell(binding.transport)
+                    || SessionHistoryModel::isDefaultLocalShell(runtime.transport)) {
+                    editedHistoryId = _historyModel->recordSession(runtime);
+                } else if (_historyModel->updateSession(binding.sessionId, runtime, secret, keepCredential)) {
+                    editedHistoryId = binding.sessionId;
+                }
+                if (editedHistoryId.isEmpty()) {
+                    _lastCreateError = tr("Could not save the session or credential.");
+                    return nullptr;
+                }
+                if (!previous || !_historyBindings.contains(previous))
+                    return nullptr;
             }
-            if (!_historyModel->updateSession(binding.sessionId, runtime, secret, /*keepCredential=*/false)) {
-                _lastCreateError = tr("Could not save the session or credential.");
-                return nullptr;
-            }
-            if (!previous)
-                return nullptr;
-            editedHistoryId = binding.sessionId;
         }
     }
     const bool custom = !label.isEmpty();
@@ -454,7 +463,8 @@ QString WorkspaceController::createSshTab(const QString& host,
                                           const QString& authMethod,
                                           const QString& keyPassphrase,
                                           const QString& terminalType,
-                                          const QString& replacePaneId)
+                                          const QString& replacePaneId,
+                                          bool clearSecret)
 {
     SshConfig cfg;
     cfg.host = host.trimmed();
@@ -475,12 +485,35 @@ QString WorkspaceController::createSshTab(const QString& host,
     cfg.keepAliveSeconds = std::max(0, keepAliveSeconds);
     cfg.label = label.trimmed();
 
-    return startSsh(std::move(cfg), saveHistory, {}, replacePaneId);
+    return startSsh(std::move(cfg), saveHistory, {}, replacePaneId, clearSecret);
 }
 
 QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QString& savedId,
-                                      const QString& replacePaneId)
+                                      const QString& replacePaneId, bool clearSecret)
 {
+    if (clearSecret) {
+        cfg.password.clear();
+        cfg.keyPassphrase.clear();
+    }
+    // 只有本次输入的凭据才写入密钥环，沿用的凭据不重写已保存的条目。
+    const QString secret = cfg.authMethod == QStringLiteral("password") ? cfg.password : cfg.keyPassphrase;
+    if (!replacePaneId.isEmpty()) {
+        const int row = indexOfPaneId(replacePaneId);
+        if (row >= 0 && _panes.at(row)->session()) {
+            // 编辑已有 SSH 标签时保留原会话的 interactiveShellKind（表单不编辑该字段）。
+            cfg.interactiveShellKind = NovaTerm::RuntimeConfigCodec::toSsh(
+                _panes.at(row)->session()->runtimeConfig()).interactiveShellKind;
+            // 凭据不回填表单，留空表示沿用原标签的凭据。
+            const auto* ssh = qobject_cast<SshTransport*>(_panes.at(row)->transport());
+            if (ssh && secret.isEmpty() && !clearSecret) {
+                const SshConfig previous = ssh->sessionConfig();
+                if (SessionHistoryModel::sameSshCredentialTarget(previous, cfg)) {
+                    cfg.password = previous.password;
+                    cfg.keyPassphrase = previous.keyPassphrase;
+                }
+            }
+        }
+    }
     if (!cfg.isValid()) {
         _lastCreateError = tr("Provide a host, user name and the credentials for the "
                               "selected authentication method.");
@@ -488,19 +521,9 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
     }
     _lastCreateError.clear();
 
-    // 编辑已有 SSH 标签时保留原会话的 interactiveShellKind（表单不编辑该字段）。
-    if (!replacePaneId.isEmpty()) {
-        const int row = indexOfPaneId(replacePaneId);
-        if (row >= 0 && _panes.at(row)->session()) {
-            cfg.interactiveShellKind = NovaTerm::RuntimeConfigCodec::toSsh(
-                _panes.at(row)->session()->runtimeConfig()).interactiveShellKind;
-        }
-    }
-
     const RuntimeConfig runtime = NovaTerm::RuntimeConfigCodec::fromSsh(cfg);
     cfg.environment = ShellIntegration::startupEnvironmentFor(runtime);
     QString historyId = savedId;
-    const auto& secret = cfg.authMethod == QStringLiteral("password") ? cfg.password : cfg.keyPassphrase;
     if (saveHistory && replacePaneId.isEmpty() && _historyModel) {
         historyId = _historyModel->recordSession(runtime, {}, secret);
         if (historyId.isEmpty() && _promptService)
@@ -509,7 +532,7 @@ QString WorkspaceController::startSsh(SshConfig cfg, bool saveHistory, const QSt
 
     TerminalPaneController* pane = allocatePane(cfg.label,
         cfg.username.isEmpty() ? cfg.host : QStringLiteral("%1@%2").arg(cfg.username, cfg.host),
-        replacePaneId, runtime, secret);
+        replacePaneId, runtime, secret, /*keepCredential=*/!clearSecret);
     if (!pane)
         return {};
     bindHistory(pane, historyId);
@@ -645,7 +668,8 @@ bool WorkspaceController::updateSavedSsh(const QString& sessionId,
                                          const QString& label,
                                          const QString& authMethod,
                                          const QString& terminalType,
-                                         const QString& secret)
+                                         const QString& secret,
+                                         bool clearSecret)
 {
     if (!_historyModel)
         return false;
@@ -673,7 +697,9 @@ bool WorkspaceController::updateSavedSsh(const QString& sessionId,
     _lastCreateError.clear();
     if (const auto previous = _historyModel->findById(sessionId))
         cfg.interactiveShellKind = NovaTerm::RuntimeConfigCodec::toSsh(previous->runtimeSnapshot).interactiveShellKind;
-    return _historyModel->updateSession(sessionId, NovaTerm::RuntimeConfigCodec::fromSsh(cfg), secret);
+    return _historyModel->updateSession(sessionId, NovaTerm::RuntimeConfigCodec::fromSsh(cfg),
+                                        clearSecret ? QString{} : secret,
+                                        /*keepCredential=*/!clearSecret);
 }
 
 bool WorkspaceController::updateSavedTelnet(const QString& sessionId,
@@ -947,19 +973,10 @@ void WorkspaceController::reconnectPane(const QString& paneId)
         return;
     QPointer<TerminalPaneController> pane = _panes.at(idx);
     if (_historyBindings.contains(pane)) {
-        // 重置模型会同步通知界面，不能跨重载持有旧行号或绑定引用。
-        if (!reloadHistoryForConnection() || !pane)
+        // 重连使用标签自身参数；记录已改写或删除时 relaxedPreference() 不再沿用其授权。
+        // 重置模型会同步通知界面，重读后须确认标签仍在。
+        if (!reloadHistoryForConnection() || !_historyBindings.contains(pane))
             return;
-        const auto binding = _historyBindings.constFind(pane);
-        if (binding == _historyBindings.cend())
-            return;
-        const auto saved = _historyModel->findById(binding->sessionId);
-        if (!saved || saved->runtimeSnapshot.transport != binding->transport
-            || static_cast<int>(saved->runtimeSnapshot.transportKind) != transportKindFor(pane)) {
-            if (_promptService)
-                _promptService->notify(tr("Open Session"), tr("The saved session changed. Open it again."));
-            return;
-        }
     }
     pane->reconnect();
 }

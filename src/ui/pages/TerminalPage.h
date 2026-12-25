@@ -53,6 +53,8 @@ public:
     TerminalView* addTelnetTerminalTab(const TelnetConfig& config, SessionId historyId = {});
 
     SessionId tabHistoryId(TerminalView* view) const;
+    /** 解除标签与历史条目的关联，之后接入的传输不再绑定该条目。 */
+    void clearTabHistory(TerminalView* view);
 
     /** 用新参数重建指定运行标签；确认编辑后由 MainWindow 调用。 */
     bool replaceTerminalTab(TerminalView* terminalView,

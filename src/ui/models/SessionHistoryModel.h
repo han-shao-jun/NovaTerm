@@ -85,6 +85,10 @@ public:
     Q_INVOKABLE QVariantMap rowAt(int row) const;
 
     [[nodiscard]] std::optional<SessionRestoreMetadata> findById(const QString& sessionId) const;
+    /** @brief 是否为普通启动所用的默认本地终端参数；该条目由所有默认标签共用。 */
+    [[nodiscard]] static bool isDefaultLocalShell(const QVariantMap& transport);
+    /** @brief 连接目标与认证方式未变时才可沿用已保存的 SSH 凭据，避免把凭据用于其他目标。 */
+    [[nodiscard]] static bool sameSshCredentialTarget(const SshConfig& before, const SshConfig& after);
     [[nodiscard]] static QString displayTitleFor(const SessionRestoreMetadata& meta);
     [[nodiscard]] static QString displaySubtitleFor(const SessionRestoreMetadata& meta);
     [[nodiscard]] static QString protocolNameFor(TransportKind kind);
