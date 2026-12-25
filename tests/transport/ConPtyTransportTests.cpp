@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -105,6 +106,18 @@ QByteArray collectUntilDisconnected(LocalShellTransport& transport,
     return output;
 }
 
+const QString HostExitArgument = QStringLiteral("--exit-after-process-create");
+
+/** @brief 以独立宿主进程启动会话，并在子进程刚创建时终止自身。 */
+int runExitingHost()
+{
+    NovaTerm::Windows::setConPtyFailureStageForTest(
+        NovaTerm::Windows::ConPtyFailureStage::HostExitAfterProcessCreate);
+    LocalShellTransport transport;
+    transport.setSessionConfig(childConfig({QStringLiteral("hold")}));
+    return transport.connectToHost() ? QCoreApplication::exec() : 1;
+}
+
 } // namespace
 
 class ConPtyTransportTests final : public QObject
@@ -121,6 +134,7 @@ private slots:
     void latestResizeWins();
     void startFailureRollsBackAndCanRestart();
     void injectedStartupStagesRollBack();
+    void hostExitDuringStartupLeavesNoChild();
     void repeatedLifecycleReturnsResourcesToBaseline();
     void bundledConPtyIsPreferredAndForwardsTuiModes();
 };
@@ -437,14 +451,13 @@ void ConPtyTransportTests::injectedStartupStagesRollBack()
         ConPtyFailureStage::InputPipe,
         ConPtyFailureStage::OutputPipe,
         ConPtyFailureStage::PseudoConsole,
+        ConPtyFailureStage::JobCreate,
+        ConPtyFailureStage::JobConfigure,
         ConPtyFailureStage::AttributeProbe,
         ConPtyFailureStage::AttributeInitialize,
         ConPtyFailureStage::AttributeUpdate,
-        ConPtyFailureStage::ProcessCreate,
-        ConPtyFailureStage::JobCreate,
-        ConPtyFailureStage::JobConfigure,
         ConPtyFailureStage::JobAssign,
-        ConPtyFailureStage::ResumeThread,
+        ConPtyFailureStage::ProcessCreate,
         ConPtyFailureStage::WorkerThreads,
         ConPtyFailureStage::ReaderThread,
         ConPtyFailureStage::WriterThread,
@@ -481,6 +494,21 @@ void ConPtyTransportTests::injectedStartupStagesRollBack()
     // 独立复现及关闭顺序对照见 conpty_handle_leak_repro.c；保留严格句柄断言，
     // 不按循环次数扣除平台泄漏，否则可能掩盖本项目新增的泄漏。
     QTRY_VERIFY_WITH_TIMEOUT(currentHandleCount() <= baselineHandles, 5000);
+}
+
+void ConPtyTransportTests::hostExitDuringStartupLeavesNoChild()
+{
+    const int baseline = currentTestChildProcessCount();
+    QVERIFY(baseline >= 0);
+    QProcess host;
+    host.setStandardOutputFile(QProcess::nullDevice());
+    host.setStandardErrorFile(QProcess::nullDevice());
+    host.start(QCoreApplication::applicationFilePath(), {HostExitArgument});
+    QVERIFY2(host.waitForFinished(10000), qPrintable(host.errorString()));
+    QCOMPARE(host.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(host.exitCode(), 0);
+    // 宿主在启动中途退出时，子进程须随 Job 一起结束，不能残留。
+    QTRY_COMPARE_WITH_TIMEOUT(currentTestChildProcessCount(), baseline, 5000);
 }
 
 void ConPtyTransportTests::repeatedLifecycleReturnsResourcesToBaseline()
@@ -521,7 +549,15 @@ void ConPtyTransportTests::repeatedLifecycleReturnsResourcesToBaseline()
     QTRY_COMPARE_WITH_TIMEOUT(currentHandleCount(), baselineHandles, 5000);
 }
 
-QTEST_GUILESS_MAIN(ConPtyTransportTests)
+int main(int argc, char* argv[])
+{
+    QCoreApplication app(argc, argv);
+    if (app.arguments().contains(HostExitArgument))
+        return runExitingHost();
+    ConPtyTransportTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+
 void ConPtyTransportTests::bundledConPtyIsPreferredAndForwardsTuiModes()
 {
     using NovaTerm::Windows::ConPtyApi;

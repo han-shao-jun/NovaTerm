@@ -2,7 +2,7 @@
  * @file   ConPtySession.cpp
  * @brief  ConPTY 会话实现：启动、I/O 线程与有序关闭。
  *
- * 启动阶段建立管道、伪控制台与进程（挂起→Job→恢复）。三个工作线程
+ * 启动阶段建立管道、伪控制台、Job 与进程（创建时即加入 Job）。三个工作线程
  * 分别负责读、写、进程等待。关闭流程顺序回收：writer→输入管道→进程→
  * 伪控制台（专用 closer 线程）→reader，避免队列满与 ConPTY 管道满死锁。
  */
@@ -126,7 +126,6 @@ struct ConPtySession::StartupResources
     WinHandle outputRead;
     WinHandle outputWrite;
     WinHandle process;
-    WinHandle primaryThread;
     WinHandle job;
     PseudoConsoleHandle pseudoConsole;
 };
@@ -276,7 +275,6 @@ void ConPtySession::start()
     _inputWrite = std::move(resources.inputWrite);
     _outputRead = std::move(resources.outputRead);
     _process = std::move(resources.process);
-    _primaryThread = std::move(resources.primaryThread);
     _job = std::move(resources.job);
     _pseudoConsole = std::move(resources.pseudoConsole);
     {
@@ -404,6 +402,33 @@ bool ConPtySession::launchProcess(StartupResources& resources, QString& error)
     if (executable.isEmpty())
         return false;
 
+#ifdef NOVATERM_CONPTY_TESTING
+    if (injectFailure(ConPtyFailureStage::JobCreate, error))
+        return false;
+#endif
+    resources.job.reset(CreateJobObjectW(nullptr, nullptr));
+    if (!resources.job) {
+        error = QStringLiteral("CreateJobObjectW failed: %1")
+                    .arg(windowsErrorMessage(GetLastError()));
+        return false;
+    }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+#ifdef NOVATERM_CONPTY_TESTING
+    if (injectFailure(ConPtyFailureStage::JobConfigure, error))
+        return false;
+#endif
+    if (!SetInformationJobObject(resources.job.get(),
+                                 JobObjectExtendedLimitInformation,
+                                 &limits, sizeof(limits))) {
+        error = QStringLiteral("SetInformationJobObject failed: %1")
+                    .arg(windowsErrorMessage(GetLastError()));
+        return false;
+    }
+
+    // 属性列表只保存指针，句柄变量须比列表活得更久。
+    HANDLE jobHandle = resources.job.get();
+    constexpr DWORD AttributeCount = 2;
     SIZE_T attributeBytes = 0;
 #ifdef NOVATERM_CONPTY_TESTING
     if (injectFailure(ConPtyFailureStage::AttributeProbe, error))
@@ -411,7 +436,7 @@ bool ConPtySession::launchProcess(StartupResources& resources, QString& error)
 #endif
     SetLastError(ERROR_SUCCESS);
     const BOOL probeResult = InitializeProcThreadAttributeList(
-        nullptr, 1, 0, &attributeBytes);
+        nullptr, AttributeCount, 0, &attributeBytes);
     const DWORD probeError = GetLastError();
     if (probeResult || probeError != ERROR_INSUFFICIENT_BUFFER
         || attributeBytes == 0) {
@@ -425,7 +450,7 @@ bool ConPtySession::launchProcess(StartupResources& resources, QString& error)
     if (injectFailure(ConPtyFailureStage::AttributeInitialize, error))
         return false;
 #endif
-    if (!InitializeProcThreadAttributeList(attributes.get(), 1, 0,
+    if (!InitializeProcThreadAttributeList(attributes.get(), AttributeCount, 0,
                                            &attributeBytes)) {
         error = QStringLiteral("InitializeProcThreadAttributeList failed: %1")
                     .arg(windowsErrorMessage(GetLastError()));
@@ -442,6 +467,20 @@ bool ConPtySession::launchProcess(StartupResources& resources, QString& error)
                                    pseudoConsole, sizeof(pseudoConsole),
                                    nullptr, nullptr)) {
         error = QStringLiteral("UpdateProcThreadAttribute failed: %1")
+                    .arg(windowsErrorMessage(GetLastError()));
+        return false;
+    }
+
+#ifdef NOVATERM_CONPTY_TESTING
+    if (injectFailure(ConPtyFailureStage::JobAssign, error))
+        return false;
+#endif
+    // 由内核在创建进程时加入 Job：宿主无论何时退出，都不会留下脱离 Job 的子进程。
+    if (!UpdateProcThreadAttribute(attributes.get(), 0,
+                                   PROC_THREAD_ATTRIBUTE_JOB_LIST,
+                                   &jobHandle, sizeof(jobHandle),
+                                   nullptr, nullptr)) {
+        error = QStringLiteral("UpdateProcThreadAttribute(job) failed: %1")
                     .arg(windowsErrorMessage(GetLastError()));
         return false;
     }
@@ -468,8 +507,7 @@ bool ConPtySession::launchProcess(StartupResources& resources, QString& error)
 #endif
     const BOOL created = CreateProcessW(
         application.c_str(), command.data(), nullptr, nullptr, FALSE,
-        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT
-            | CREATE_SUSPENDED,
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
         const_cast<wchar_t*>(environmentBlock.data()),
         currentDirectory.empty() ? nullptr : currentDirectory.c_str(),
         &startup.StartupInfo, &processInfo);
@@ -478,105 +516,16 @@ bool ConPtySession::launchProcess(StartupResources& resources, QString& error)
                     .arg(windowsErrorMessage(GetLastError()));
         return false;
     }
+#ifdef NOVATERM_CONPTY_TESTING
+    // 冻结子进程主线程，模拟宿主在子进程开始运行前退出。
+    if (injectFailure(ConPtyFailureStage::HostExitAfterProcessCreate, error)) {
+        SuspendThread(processInfo.hThread);
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
+#endif
     resources.process.reset(processInfo.hProcess);
-    resources.primaryThread.reset(processInfo.hThread);
-
-#ifdef NOVATERM_CONPTY_TESTING
-    if (injectFailure(ConPtyFailureStage::JobCreate, error)) {
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-#endif
-    resources.job.reset(CreateJobObjectW(nullptr, nullptr));
-    if (!resources.job) {
-        error = QStringLiteral("CreateJobObjectW failed: %1")
-                    .arg(windowsErrorMessage(GetLastError()));
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-#ifdef NOVATERM_CONPTY_TESTING
-    if (injectFailure(ConPtyFailureStage::JobConfigure, error)) {
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-#endif
-    if (!SetInformationJobObject(resources.job.get(),
-                                 JobObjectExtendedLimitInformation,
-                                 &limits, sizeof(limits))) {
-        error = QStringLiteral("SetInformationJobObject failed: %1")
-                    .arg(windowsErrorMessage(GetLastError()));
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-#ifdef NOVATERM_CONPTY_TESTING
-    if (injectFailure(ConPtyFailureStage::JobAssign, error)) {
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-#endif
-    if (!AssignProcessToJobObject(resources.job.get(), resources.process.get())) {
-        error = QStringLiteral("AssignProcessToJobObject failed: %1")
-                    .arg(windowsErrorMessage(GetLastError()));
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-#ifdef NOVATERM_CONPTY_TESTING
-    if (injectFailure(ConPtyFailureStage::ResumeThread, error)) {
-        terminateStartupProcess(resources, error);
-        return false;
-    }
-#endif
-    if (ResumeThread(resources.primaryThread.get()) == static_cast<DWORD>(-1)) {
-        error = QStringLiteral("ResumeThread failed: %1")
-                    .arg(windowsErrorMessage(GetLastError()));
-        terminateStartupProcess(resources, error);
-        return false;
-    }
+    CloseHandle(processInfo.hThread);
     return true;
-}
-
-bool ConPtySession::terminateStartupProcess(StartupResources& resources,
-                                            QString& error)
-{
-    bool cleaned = true;
-    if (resources.job) {
-        const HANDLE job = resources.job.get();
-        if (!CloseHandle(job)) {
-            error += QStringLiteral("; rollback CloseHandle(job) failed: %1")
-                         .arg(windowsErrorMessage(GetLastError()));
-            cleaned = false;
-        } else {
-            (void)resources.job.release();
-        }
-    }
-    if (resources.process) {
-        DWORD exitCode = STILL_ACTIVE;
-        if (!GetExitCodeProcess(resources.process.get(), &exitCode)) {
-            error += QStringLiteral("; rollback GetExitCodeProcess failed: %1")
-                         .arg(windowsErrorMessage(GetLastError()));
-            cleaned = false;
-        }
-        if (exitCode == STILL_ACTIVE
-            && !TerminateProcess(resources.process.get(), 1)) {
-            const DWORD terminateError = GetLastError();
-            if (terminateError != ERROR_ACCESS_DENIED) {
-                error += QStringLiteral("; rollback TerminateProcess failed: %1")
-                             .arg(windowsErrorMessage(terminateError));
-                cleaned = false;
-            }
-        }
-        const DWORD waitResult = WaitForSingleObject(resources.process.get(), 5000);
-        if (waitResult != WAIT_OBJECT_0) {
-            const DWORD waitError = waitResult == WAIT_FAILED
-                ? GetLastError() : WAIT_TIMEOUT;
-            error += QStringLiteral("; rollback process wait failed: %1")
-                         .arg(windowsErrorMessage(waitError));
-            cleaned = false;
-        }
-    }
-    return cleaned;
 }
 
 void ConPtySession::closeNativeHandle(WinHandle& handle,
@@ -1219,7 +1168,6 @@ void ConPtySession::finalizeClose()
     _processWaitStopping.store(true, std::memory_order_release);
     if (_processWaitThread.joinable())
         _processWaitThread.join();
-    closeNativeHandle(_primaryThread, QStringLiteral("CloseHandle(primary thread)"));
     closeNativeHandle(_process, QStringLiteral("CloseHandle(process)"));
     closeNativeHandle(_job, QStringLiteral("CloseHandle(job)"));
 

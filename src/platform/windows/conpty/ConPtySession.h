@@ -2,7 +2,7 @@
  * @file   ConPtySession.h
  * @brief  Windows ConPTY 会话：本地 shell 的伪控制台封装。
  *
- * 通过 CreatePseudoConsole 创建伪控制台，CreateProcessW 启动子进程并绑定
+ * 通过 CreatePseudoConsole 创建伪控制台，CreateProcessW 创建子进程时即加入
  * Job Object（kill-on-close）。读/写/进程等待分别运行在专用线程上，
  * 通过有界队列与 GUI 线程交互。关闭流程复杂：需有序回收 writer、进程、
  * 伪控制台、reader，避免队列满与 ConPTY 输出管道满互相死锁。
@@ -99,7 +99,7 @@ private:
     [[nodiscard]] bool createStartupResources(StartupResources& resources,
                                               QString& error);  ///< 创建管道与伪控制台
     [[nodiscard]] bool launchProcess(StartupResources& resources,
-                                     QString& error);          ///< 启动子进程并绑定 Job
+                                     QString& error);          ///< 创建 Job 并在其中启动子进程
     void readerMain();                    ///< 读取线程：从输出管道 drain
     void writerMain();                     ///< 写入线程：消费输入队列写入管道
     void processWaitMain();               ///< 进程等待线程：等待子进程退出
@@ -120,7 +120,6 @@ private:
     void finish(quint32 exitCode, TransportExitReason reason); ///< 发 exited + closed 信号
     void failStart(const QString& error);   ///< 启动失败收尾
     void closeNativeHandle(WinHandle& handle, const QString& operation); ///< 关闭并释放原生句柄
-    bool terminateStartupProcess(StartupResources& resources, QString& error); ///< 启动失败回滚
 
     LocalShellConfig _config;
     State _state{State::Idle};
@@ -130,7 +129,6 @@ private:
     WinHandle _inputWrite;
     WinHandle _outputRead;
     WinHandle _process;
-    WinHandle _primaryThread;
     WinHandle _job;
     PseudoConsoleHandle _pseudoConsole;
 
@@ -214,14 +212,14 @@ enum class ConPtyFailureStage
     InputPipe,
     OutputPipe,
     PseudoConsole,
+    JobCreate,
+    JobConfigure,
     AttributeProbe,
     AttributeInitialize,
     AttributeUpdate,
-    ProcessCreate,
-    JobCreate,
-    JobConfigure,
     JobAssign,
-    ResumeThread,
+    ProcessCreate,
+    HostExitAfterProcessCreate, ///< 创建子进程后宿主立即退出，不返回失败
     WorkerThreads,
     ReaderThread,
     WriterThread,
