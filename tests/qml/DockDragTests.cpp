@@ -1751,6 +1751,144 @@ Window {
 
         window->close();
     }
+
+    void sftpModifiedTooltipStaysAnchoredOnScrollAndDismiss()
+    {
+        PromptService prompts;
+        SshConfig config;
+        config.host = QStringLiteral("localhost");
+        SshTransport ssh(config);
+        SftpPanelController panel(&prompts);
+        panel.setSessionContext(QStringLiteral("test"), &ssh);
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&panel)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto* backend = panel.findChild<SftpSession*>();
+        auto* list = window->findChild<QQuickItem*>(QStringLiteral("sftpFileList"));
+        QVERIFY(backend && list);
+
+        QVector<SftpFileInfo> entries;
+        entries.reserve(40);
+        for (int i = 0; i < 40; ++i) {
+            SftpFileInfo info;
+            info.name = QStringLiteral("file_%1.txt").arg(i, 2, 10, QLatin1Char('0'));
+            info.path = QStringLiteral("/") + info.name;
+            info.modifiedSeconds = 1700000000 + i * 3600;
+            entries.push_back(info);
+        }
+        SshTransportTestAccess::connected(ssh);
+        emit backend->connected(QStringLiteral("/"));
+        emit backend->directoryListed(QStringLiteral("/"), entries);
+        QTRY_COMPARE(list->property("count").toInt(), entries.size());
+        QTRY_VERIFY(list->height() > 160.0);
+        QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 100.0);
+
+        const auto tips = list->findChildren<QObject*>(QStringLiteral("sftpRowModifiedTip"));
+        QCOMPARE(tips.size(), 1);
+        QObject* tip = tips.first();
+        auto* tipBg = tip->property("background").value<QQuickItem*>();
+        auto* popupItem = tipBg ? tipBg->parentItem() : nullptr;
+        QVERIFY(popupItem);
+
+        const auto rowViewportPoint = [list](qreal viewportY) {
+            return list->mapToScene(QPointF(40, viewportY)).toPoint();
+        };
+        const qreal row4TopViewportY = 4.0 * 27.0;
+
+        // 等待连接后工具栏/状态区布局稳定，再采样列表顶部坐标。
+        QTest::qWait(50);
+        const qreal listTopSceneY = list->mapToScene(QPointF(0, 0)).y();
+        const qreal row4TopSceneY = listTopSceneY + row4TopViewportY;
+
+        // 1. 未滚动时悬停第 4 行：提示紧贴该行上方，移出淡出期间不得跳回顶部或清空文本。
+        QTest::mouseMove(window, rowViewportPoint(row4TopViewportY + 13.0));
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("opened").toBool(), 2500);
+        QTRY_VERIFY(popupItem->isVisible() && popupItem->height() > 10.0);
+        const QString row4Text = tip->property("text").toString();
+        QVERIFY(!row4Text.isEmpty());
+        const qreal openPopupSceneY = popupItem->mapToScene(QPointF(0, 0)).y();
+        const qreal expectedOpenY = row4TopSceneY - popupItem->height() - 4.0;
+        QVERIFY2(qAbs(openPopupSceneY - expectedOpenY) <= 4.0,
+                 qPrintable(QStringLiteral("Unscrolled popup Y=%1 expected=%2 (listTop=%3)")
+                                .arg(openPopupSceneY).arg(expectedOpenY).arg(listTopSceneY)));
+
+        // 移出列表：淡出期间位置与文本应保持在原行附近，不闪现到面板顶部。
+        QTest::mouseMove(window, QPoint(5, 5));
+        QCoreApplication::processEvents();
+        if (popupItem->isVisible()) {
+            const qreal closingPopupSceneY = popupItem->mapToScene(QPointF(0, 0)).y();
+            QVERIFY2(qAbs(closingPopupSceneY - openPopupSceneY) <= 4.0,
+                     qPrintable(QStringLiteral("Dismissing popup jumped from %1 to %2 (listTop=%3)")
+                                    .arg(openPopupSceneY).arg(closingPopupSceneY).arg(listTopSceneY)));
+            QCOMPARE(tip->property("text").toString(), row4Text);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!tip->property("opened").toBool() && !popupItem->isVisible(), 2000);
+
+        // 2. 点击已弹出提示的行：按压收起与抬起期间不得跳回列表顶部。
+        QTest::mouseMove(window, rowViewportPoint(row4TopViewportY + 13.0));
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("opened").toBool(), 2500);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, rowViewportPoint(row4TopViewportY + 13.0));
+        QCoreApplication::processEvents();
+        if (popupItem->isVisible()) {
+            const qreal pressPopupSceneY = popupItem->mapToScene(QPointF(0, 0)).y();
+            QVERIFY2(qAbs(pressPopupSceneY - openPopupSceneY) <= 4.0,
+                     qPrintable(QStringLiteral("Press-dismiss popup jumped from %1 to %2")
+                                    .arg(openPopupSceneY).arg(pressPopupSceneY)));
+        }
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, rowViewportPoint(row4TopViewportY + 13.0));
+        QTest::mouseMove(window, QPoint(5, 5));
+        QTRY_VERIFY_WITH_TIMEOUT(!tip->property("opened").toBool() && !popupItem->isVisible(), 2000);
+
+        // 3. 向下滚动后悬停可视区域第 4 行（实际第 10 行）：位置与修改时间均应对应当前可视行。
+        const qreal scrollY = 6.0 * 27.0;
+        list->setProperty("contentY", scrollY);
+        QCoreApplication::processEvents();
+        QTest::mouseMove(window, rowViewportPoint(row4TopViewportY + 13.0));
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("opened").toBool(), 2500);
+        QTRY_VERIFY(popupItem->isVisible() && popupItem->height() > 10.0);
+        const QString row10Text = tip->property("text").toString();
+        QVERIFY(!row10Text.isEmpty() && row10Text != row4Text);
+        const qreal scrolledPopupSceneY = popupItem->mapToScene(QPointF(0, 0)).y();
+        QVERIFY2(qAbs(scrolledPopupSceneY - openPopupSceneY) <= 4.0,
+                 qPrintable(QStringLiteral("Scrolled popup Y=%1 expected=%2 (listTop=%3, scrollY=%4)")
+                                .arg(scrolledPopupSceneY).arg(openPopupSceneY).arg(listTopSceneY).arg(scrollY)));
+
+        // 滚动列表使新行（实际第 12 行）滑到光标下：提示不得跳回顶部，且内容切到新行修改时间。
+        list->setProperty("contentY", scrollY + 54.0);
+        QCoreApplication::processEvents();
+        if (popupItem->isVisible()) {
+            const qreal afterScrollY = popupItem->mapToScene(QPointF(0, 0)).y();
+            QVERIFY2(qAbs(afterScrollY - scrolledPopupSceneY) <= 4.0,
+                     qPrintable(QStringLiteral("Scroll popup jumped from %1 to %2")
+                                    .arg(scrolledPopupSceneY).arg(afterScrollY)));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("opened").toBool(), 2500);
+        const QString row12Text = tip->property("text").toString();
+        QVERIFY2(!row12Text.isEmpty() && row12Text != row10Text,
+                 qPrintable(QStringLiteral("Expected scrolled row text to update from '%1', got '%2'")
+                                .arg(row10Text, row12Text)));
+        QVERIFY2(qAbs(popupItem->mapToScene(QPointF(0, 0)).y() - scrolledPopupSceneY) <= 4.0,
+                 qPrintable(QStringLiteral("Post-scroll popup Y=%1 expected=%2")
+                                .arg(popupItem->mapToScene(QPointF(0, 0)).y()).arg(scrolledPopupSceneY)));
+
+        // 移出列表：再次确认淡出过程就地收起且最终关闭。
+        QTest::mouseMove(window, QPoint(5, 5));
+        QCoreApplication::processEvents();
+        if (popupItem->isVisible()) {
+            const qreal finalClosingY = popupItem->mapToScene(QPointF(0, 0)).y();
+            QVERIFY2(qAbs(finalClosingY - scrolledPopupSceneY) <= 4.0,
+                     qPrintable(QStringLiteral("Final dismiss popup jumped from %1 to %2")
+                                    .arg(scrolledPopupSceneY).arg(finalClosingY)));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(!tip->property("opened").toBool() && !popupItem->isVisible(), 2000);
+
+        window->close();
+    }
 };
 
 QTEST_MAIN(DockDragTests)
