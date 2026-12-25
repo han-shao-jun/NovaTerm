@@ -518,15 +518,15 @@ HTTP input公式对应当前实现49.1875MiB，不将原档案旧IPC握手/执�
 - 各轮构建、功能、性能与平台成绩在[验收档案](records/README.md)按日期保存；本页接口更新不产生测试通过结论。
 
 
-### 必填审批显示字段（2026-11-04）
+### 必填审批显示字段
 
-全部20工具输入统一要求 `1_action`、`2_target`、`3_content`；本文其他参数表列业务字段，调用时仍须提供这三项。
-每项是非空单行字符串、最多60 Unicode码点；拒绝控制/格式字符及不完整代理对。`1_action`另有const约束，等于工具title。
-数字前缀保证当前Codex按参数名排序的前三项是操作、目标和内容。参数名必须是ASCII：Anthropic API要求属性名匹配 `^[a-zA-Z0-9_.-]{1,64}$`，旧中文名 `1_操作/2_目标/3_内容` 会让Claude客户端丢弃工具，已改名且不再接受；中文只出现在值与title中。旧可选 `_action/_detail/_target` 不再接受。
+全部20工具输入统一要求 `a1_action`、`a2_target`、`a3_content`；本文其他参数表列业务字段，调用时仍须提供这三项。
+每项是非空单行字符串、最多60 Unicode码点；拒绝控制/格式字符及不完整代理对。`a1_action`另有const约束，等于工具英文title。
+字母加数字前缀（`a1_`、`a2_`、`a3_`）既是合法的 JS/TS/Gemini/Anthropic 标识符（避免 Antigravity 等客户端对数字开头键名加引号，且满足 Anthropic API 的 `^[a-zA-Z0-9_.-]{1,64}$`），又在按参数名排序时排在所有业务参数（最早为 `actions`）之前。工具参数名、title、const、描述、指引及缺项错误均使用英文，不使用中文。旧中文名 `1_操作/2_目标/3_内容`、旧数字前缀 `1_action/2_target/3_content` 及旧可选 `_action/_detail/_target` 均不再接受，升级后客户端须重新连接刷新工具目录。
 全部inputSchema顶层不使用oneOf/anyOf/allOf/not（Anthropic API拒绝）；query_task的taskId/operationId二选一、request_elevation的mode/command组合由服务端validate执行。
 缺项在业务准入之前拒绝，并提示重新加载工具目录；旧客户端首次原始参数审批仍由Codex掌控，不能由服务端阻止。
-目标/内容仍属调用方摘要，不是已验证的授权声明，不进入执行DTO或幂等指纹。会话操作（包括中断任务和取消文件传输）填写实际 `targetLabel`，列表填写查询范围，录制填写已知名称或 ID，任务和传输查询也可填写对应 ID。
-详见[MCP使用说明](../../../MCP_Usage.md#codex-工具确认提示必填中文字段)及[工程记录](records/Required_Approval_Presentation_2026-11-04.md)。
+目标/内容仍属调用方摘要，不是已验证的授权声明，不进入执行DTO或幂等指纹。会话操作（包括中断任务和取消文件传输）填写实际 `targetLabel`，列表填写 `NovaTerm connected terminals` 或 `NovaTerm saved recordings`，录制填写已知名称或 ID，任务和传输查询也可填写对应 ID。
+详见[MCP使用说明](../../../MCP_Usage.md#mcp-工具确认提示必填英文字段)及[工程记录](records/Required_Approval_Presentation_2026-11-04.md)。
 
 ### 默认直接输入准入（2026-11-04）
 

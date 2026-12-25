@@ -1,9 +1,10 @@
 /** @file ToolPresentation.h
  * Required approval presentation, never execution or authorization data.
  * Codex 0.166 sorts argument names and displays three values, each truncated to
- * 60 graphemes. Numeric prefixes keep the three readable fields before business parameters.
- * 参数名必须是 ASCII：Anthropic API 要求属性名匹配 ^[a-zA-Z0-9_.-]{1,64}$，
- * 中文名会让 Claude 客户端整组丢弃工具。中文只出现在值和 title 中。
+ * 60 graphemes. Letter+digit prefixes (a1_/a2_/a3_) keep the three readable
+ * fields before all business parameters (earliest is "actions") while staying
+ * valid JS/TS/Gemini/Anthropic identifiers so clients never quote or drop them.
+ * 接口参数名、固定 const 值、title、描述与错误提示均使用英文。
  */
 #pragma once
 #include <QJsonArray>
@@ -24,31 +25,31 @@ inline constexpr auto RecordingTarget = "Known recording name or captureId.";
 inline constexpr auto TaskTarget = "Observed targetLabel or exact taskId/operationId.";
 inline constexpr auto TransferTarget = "Observed targetLabel or exact transferId.";
 inline constexpr std::array Definitions{
-    Definition{"novaterm_list_sessions", "查看已连接终端", "NovaTerm 已连接终端", "Requested list size; no new connections."},
-    Definition{"novaterm_read_context", "读取目标终端", SessionTarget, "Screen, output, log bookmark or expanded detail; include any requested wait."},
-    Definition{"novaterm_search_context", "搜索终端输出", SessionTarget, "Literal query and search scope."},
-    Definition{"novaterm_interact_terminal", "操作目标终端", SessionTarget, "Literal command/text prefix or keys, action count and submission; distinguish release from interruption."},
-    Definition{"novaterm_request_elevation", "请求管理员权限", SessionTarget, "sudo/su and command prefix or administrator shell."},
-    Definition{"novaterm_list_captures", "查看历史录制", "NovaTerm 已有录制", "Requested list size; no new recording."},
-    Definition{"novaterm_read_history", "读取历史录制", RecordingTarget, "Recorded output and byte limit."},
-    Definition{"novaterm_search_history", "搜索历史录制", RecordingTarget, "Query prefix and text/raw-bytes mode."},
-    Definition{"novaterm_clear_terminal", "清空终端内容", SessionTarget, "Scrollback only or screen plus scrollback."},
-    Definition{"novaterm_wait_text", "等待终端输出", SessionTarget, "Expected texts, any/all, screen/log and wait duration."},
-    Definition{"novaterm_start_task", "启动终端任务", SessionTarget, "Literal command/input prefix, submission, extra actions and timeout."},
-    Definition{"novaterm_query_task", "查看任务进度", TaskTarget, "Known command or ID; read status/output."},
-    Definition{"novaterm_stop_task", "请求中断任务", SessionTarget, "Ctrl+C and known command or taskId; termination unconfirmed."},
-    Definition{"novaterm_upload_file", "上传文件到终端", SessionTarget, "Upload localPath -> remotePath, keep filenames and state overwrite policy."},
-    Definition{"novaterm_download_file", "下载终端文件", SessionTarget, "Download remotePath -> localPath, keep filenames and state overwrite policy."},
-    Definition{"novaterm_query_transfer", "查看文件传输进度", TransferTarget, "Known filename, direction and paths; status only."},
-    Definition{"novaterm_cancel_transfer", "取消文件传输", SessionTarget, "Request cancellation; show known direction and destination."},
-    Definition{"novaterm_upload_serial_file", "串口发送文件", SessionTarget, "ZMODEM localPath -> remoteName; receiver controls directory and overwrite."},
-    Definition{"novaterm_query_serial_transfer", "查看串口传输进度", TransferTarget, "ZMODEM progress and known filename; publication unknown."},
-    Definition{"novaterm_cancel_serial_transfer", "取消串口文件传输", SessionTarget, "Request ZMODEM cancellation; show known filename."},
+    Definition{"novaterm_list_sessions", "List connected terminals", "NovaTerm connected terminals", "Requested list size; no new connections."},
+    Definition{"novaterm_read_context", "Read target terminal", SessionTarget, "Screen, output, log bookmark or expanded detail; include any requested wait."},
+    Definition{"novaterm_search_context", "Search terminal output", SessionTarget, "Literal query and search scope."},
+    Definition{"novaterm_interact_terminal", "Interact with terminal", SessionTarget, "Literal command/text prefix or keys, action count and submission; distinguish release from interruption."},
+    Definition{"novaterm_request_elevation", "Request elevated access", SessionTarget, "sudo/su and command prefix or administrator shell."},
+    Definition{"novaterm_list_captures", "List saved recordings", "NovaTerm saved recordings", "Requested list size; no new recording."},
+    Definition{"novaterm_read_history", "Read saved recording", RecordingTarget, "Recorded output and byte limit."},
+    Definition{"novaterm_search_history", "Search saved recording", RecordingTarget, "Query prefix and text/raw-bytes mode."},
+    Definition{"novaterm_clear_terminal", "Clear terminal buffer", SessionTarget, "Scrollback only or screen plus scrollback."},
+    Definition{"novaterm_wait_text", "Wait for terminal output", SessionTarget, "Expected texts, any/all, screen/log and wait duration."},
+    Definition{"novaterm_start_task", "Start terminal task", SessionTarget, "Literal command/input prefix, submission, extra actions and timeout."},
+    Definition{"novaterm_query_task", "Query task progress", TaskTarget, "Known command or ID; read status/output."},
+    Definition{"novaterm_stop_task", "Request task interrupt", SessionTarget, "Ctrl+C and known command or taskId; termination unconfirmed."},
+    Definition{"novaterm_upload_file", "Upload file to terminal", SessionTarget, "Upload localPath -> remotePath, keep filenames and state overwrite policy."},
+    Definition{"novaterm_download_file", "Download file from terminal", SessionTarget, "Download remotePath -> localPath, keep filenames and state overwrite policy."},
+    Definition{"novaterm_query_transfer", "Query file transfer", TransferTarget, "Known filename, direction and paths; status only."},
+    Definition{"novaterm_cancel_transfer", "Cancel file transfer", SessionTarget, "Request cancellation; show known direction and destination."},
+    Definition{"novaterm_upload_serial_file", "Send file over serial", SessionTarget, "ZMODEM localPath -> remoteName; receiver controls directory and overwrite."},
+    Definition{"novaterm_query_serial_transfer", "Query serial transfer", TransferTarget, "ZMODEM progress and known filename; publication unknown."},
+    Definition{"novaterm_cancel_serial_transfer", "Cancel serial transfer", SessionTarget, "Request ZMODEM cancellation; show known filename."},
 };
 
-inline constexpr const char* ActionField = "1_action";
-inline constexpr const char* TargetField = "2_target";
-inline constexpr const char* ContentField = "3_content";
+inline constexpr const char* ActionField = "a1_action";
+inline constexpr const char* TargetField = "a2_target";
+inline constexpr const char* ContentField = "a3_content";
 inline constexpr std::array<const char*, 3> Fields{{ActionField, TargetField, ContentField}};
 
 inline bool isField(const QString& field)
@@ -60,7 +61,7 @@ inline QString missingFieldsMessage(const QJsonObject& arguments)
     for (const auto* field : Fields) {
         const auto name = QString::fromLatin1(field);
         if (!arguments.contains(name))
-            return QStringLiteral("缺少确认信息“%1”。请重新连接 NovaTerm MCP 以刷新工具定义，并填写 1_action、2_target、3_content。本次未执行任何操作。").arg(name);
+            return QStringLiteral("Missing display field \"%1\". Reconnect NovaTerm MCP to refresh tool definitions and provide a1_action, a2_target, and a3_content. No action was performed.").arg(name);
     }
     return {};
 }

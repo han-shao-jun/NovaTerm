@@ -45,9 +45,9 @@ def check_terminal_input_examples(input_schemas: dict) -> None:
         schema = input_schemas[name]
         validator = Draft202012Validator(schema)
         base = {
-            "1_action": schema["properties"]["1_action"]["const"],
-            "2_target": "测试终端",
-            "3_content": "验证动作参数",
+            "a1_action": schema["properties"]["a1_action"]["const"],
+            "a2_target": "Test terminal",
+            "a3_content": "Verify action arguments",
             "sessionId": str(uuid.uuid4()),
             "epoch": "fixture",
             "operationId": str(uuid.uuid4()),
@@ -73,17 +73,17 @@ async def check(config: dict) -> None:
             for tool in catalog.tools:
                 Draft202012Validator.check_schema(tool.inputSchema)
                 Draft202012Validator.check_schema(tool.outputSchema)
-                fields = ["1_action", "2_target", "3_content"]
+                fields = ["a1_action", "a2_target", "a3_content"]
                 assert set(fields) <= set(tool.inputSchema["required"])
                 assert sorted(tool.inputSchema["properties"])[:3] == fields
-                assert tool.inputSchema["properties"]["1_action"]["const"] == tool.title
+                assert tool.inputSchema["properties"]["a1_action"]["const"] == tool.title
             check_terminal_input_examples({tool.name: tool.inputSchema for tool in catalog.tools})
             missing_display = await session.call_tool("novaterm_list_sessions", {})
             assert missing_display.structuredContent["error"]["code"] == "INVALID_ARGUMENT"
 
 
             async def call(name: str, args: dict) -> dict:
-                args = {"1_action": presentation_titles[name], "2_target": "测试终端", "3_content": "互操作测试", **args}
+                args = {"a1_action": presentation_titles[name], "a2_target": "Test terminal", "a3_content": "Interop check", **args}
                 result = await session.call_tool(name, args)
                 payload = result.structuredContent
                 Draft202012Validator(schemas[name]).validate(payload)
@@ -119,8 +119,8 @@ async def check(config: dict) -> None:
                 async with ClientSession(other_read, other_write) as other:
                     await other.initialize()
                     independent = await other.call_tool("novaterm_read_context", {
-                        "1_action": presentation_titles["novaterm_read_context"],
-                        "2_target": "测试终端", "3_content": "独立客户端读取", **identity})
+                        "a1_action": presentation_titles["novaterm_read_context"],
+                        "a2_target": "Test terminal", "a3_content": "Independent client read", **identity})
                     assert independent.structuredContent["data"]["recentOutput"] == snapshot["recentOutput"]
             for retired in RETIRED_TOOLS:
                 try:
@@ -133,7 +133,7 @@ async def check(config: dict) -> None:
             assert not rejected["ok"] and rejected["error"]["code"] == "INVALID_ARGUMENT"
             await check_workflow(call, identity)
     await check_modern(settings)
-    print("PASS: official MCP SDK 2025 + raw 2026 HTTP, 20 schemas with required ordered Chinese approval fields, missing-display rejection, direct-path SFTP/UART stale-session refusal, paired confirmation parameters, retired grant-directory and saved-target tool rejection, history/terminal contracts and B3a wait/start/query/stop/replay")
+    print("PASS: official MCP SDK 2025 + raw 2026 HTTP, 20 schemas with required ordered English approval fields, missing-display rejection, direct-path SFTP/UART stale-session refusal, paired confirmation parameters, retired grant-directory and saved-target tool rejection, history/terminal contracts and B3a wait/start/query/stop/replay")
 
 
 def direct_transfer_arguments(serial: bool = False) -> dict:
@@ -231,8 +231,8 @@ async def check_modern(settings: dict) -> None:
         nonlocal request_id
         request_id += 1
         if method == "tools/call" and params.get("name") in presentation_titles:
-            params = {**params, "arguments": {"1_action": presentation_titles[params["name"]],
-                "2_target": "测试终端", "3_content": "互操作测试", **params.get("arguments", {})}}
+            params = {**params, "arguments": {"a1_action": presentation_titles[params["name"]],
+                "a2_target": "Test terminal", "a3_content": "Interop check", **params.get("arguments", {})}}
         request = {"jsonrpc": "2.0", "id": request_id,
                    "method": method, "params": params}
         headers = {**settings["headers"], "Accept": "application/json, text/event-stream",

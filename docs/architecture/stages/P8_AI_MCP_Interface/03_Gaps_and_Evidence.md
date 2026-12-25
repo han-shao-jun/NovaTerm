@@ -34,7 +34,7 @@
 
 - **G01～G03 / G06（日志与屏幕分离）**：B1 已通过 `read_context(source=log)` 实现稳定历史位置、真实重复行、UTF-8 分页与缺口报告，与屏幕观察显式分离。
 - **G04～G05（清空事务与代际失效）**：B2 已通过 `novaterm_clear_terminal`、Parser 队列屏障与统一缓存代际实现。
-- **G11（说明一致性）**：两代握手共用 `agentInstructions()`，与 20 工具目录及 `1_action`/`2_target`/`3_content` 必填字段对齐。
+- **G11（说明一致性）**：两代握手共用 `agentInstructions()`，与 20 工具目录及 `a1_action`/`a2_target`/`a3_content` 英文必填字段对齐。
 - **G13（基线清理）**：未发布 P4 工具、旧诊断/命令/脚本四工具及无消费者原型已删除。
 - **G14～G16（等待、长任务与文件交付）**：B3a/B3b 已实现 `wait_text`、`start_task`/`query_task`/`stop_task`、SFTP 上传/下载（含显式 `overwrite`）与 UART/ZMODEM 发送；真机验收归入 G12/B4。
 - **G17（目标连接）**：保存目标四工具已退役，现行契约固定为“用户本机建连，MCP 仅操作已连接会话”。

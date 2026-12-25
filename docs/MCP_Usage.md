@@ -13,7 +13,7 @@ NovaTerm 提供进程内 Streamable HTTP MCP 服务，可让支持 MCP 的 AI �
 此选项默认关闭，要求连接就绪且允许执行命令。历史会话会保存此选择，即使重启应用，从历史重连就绪后也会自动恢复，无需再次勾选。
 取消勾选、撤销读取或执行权限、修改历史条目的连接参数或删除条目会清除偏好。QML 版普通启动的默认本地终端使用独立的历史条目，不与自定义标签或工作目录共用偏好。带启动命令的临时终端和其他未关联历史条目的连接不保存此选择。
 
-QML 版从历史列表打开会话、补输 SSH 凭据后继续连接或手动重连已关联历史的标签时，都会先重读 `session-history.json`。读取或解析失败时中止连接且不覆写原文件，修复文件后打开历史侧栏或点击“重新加载”即可恢复；原标签对应的记录已删除或连接参数已改变时，请从历史列表重新选择目标。重读不会更改其他在线连接的当前授权。`session-history.json` 面向单实例持久化，不保证多实例并发写入合并。
+QML 版从历史列表打开会话、补输 SSH 凭据后继续连接或手动重连已关联历史的标签时，都会先重读 `session-history.json`。读取或解析失败时中止连接且不覆写原文件，修复文件后打开历史侧栏或点击“重新加载”即可恢复；原标签对应的记录已删除或连接参数已改变时，手动重连仍使用标签自身的参数，但不沿用该记录的宽松权限；补输 SSH 凭据时遇到此情况会中止，请从历史列表重新选择目标。重读不会更改其他在线连接的当前授权。`session-history.json` 面向单实例持久化，不保证多实例并发写入合并。
 
 AI 从 `novaterm_list_sessions` 的 `permissions.relaxedPermissions` 读取当前状态，
 `Server.instructions` 在 initialize 与 discover 中统一说明其含义。修改授权后应重新查询会话列表；
@@ -142,31 +142,30 @@ NovaTerm 收到请求后先记录内部控制凭据，保留到实际提交前�
 启用本轮改造需要运行新构建的 NovaTerm，并让 Codex 重新连接/刷新工具目录及 instructions。
 旧会话可能仍把 inputToken 视为必填并沿用旧调用方式。
 
-## Codex 工具确认提示（必填中文字段）
+## MCP 工具确认提示（必填英文字段）
 
-当前 20 个工具的每次调用必须提供三项单行显示信息，按以下名称和顺序填写：
+当前 20 个工具的每次调用必须提供三项英文单行显示信息，按以下名称和顺序填写：
 
 ```text
-1_action: 操作目标终端
-2_target: ssh · <实际IP>
-3_content: 安装软件：apk add nikki luci-app-nikki …
+a1_action: Interact with terminal
+a2_target: ssh · <actual IP>
+a3_content: Run apk add nikki luci-app-nikki ...
 ```
 
-数字前缀保证 Codex CLI 0.166.0 按参数名排序时，这三项排在 actions、epoch、inputToken 等技术参数之前。
-参数名为 ASCII，Claude Code 等按 Anthropic API 校验属性名的客户端同样可加载；旧中文参数名已停用，升级后须重新连接以刷新工具目录。
-`1_action` 必须使用对应工具 schema 的固定 const 名称，不能把上传、清空等操作伪装成读取。
-`2_target` 按工具填写。会话操作（包括中断任务和取消文件传输）使用实际 `targetLabel`（SSH 具体 IP 或串口号），列表写“NovaTerm 已连接终端”或“NovaTerm 已有录制”，录制读搜写已知名称或 ID，任务和传输查询也可填写对应 ID。
-`3_content`优先显示实际命令、文件名及方向、
+字母加数字前缀（`a1_`、`a2_`、`a3_`）既是合法的 ASCII 标识符（满足 Antigravity/Gemini/TS 与 Anthropic API 规则，避免客户端对数字开头键名加引号），又能保证 Codex CLI 0.166.0 按参数名排序时，这三项排在 `actions`、`epoch`、`inputToken` 等业务参数之前。工具参数名、固定 `const`、title、描述和缺项提示均使用英文；旧 `1_action/2_target/3_content` 与旧中文参数名已停用，升级后须重新连接以刷新工具目录。
+`a1_action` 必须严格复制对应工具 schema 的英文固定 `const` 名称，不能把上传、清空等操作伪装成读取。
+`a2_target` 按工具填写。会话操作（包括中断任务和取消文件传输）使用实际 `targetLabel`（SSH 具体 IP 或串口号），列表写 `NovaTerm connected terminals` 或 `NovaTerm saved recordings`，录制读搜写已知名称或 ID，任务和传输查询也可填写对应 ID。
+`a3_content` 用简短英文优先显示实际命令、文件名及方向、
 搜索词或读取范围；每项最多60个Unicode码点，建议54字以内。禁止空白行、控制/格式字符和不完整代理对。
 长命令仅预览保留开头并标注省略，长路径保留开头和末尾文件名；执行参数保持完整。
 
-读取示例是“读取目标终端 / ssh · 实际IP / 当前屏幕和最近输出”。文件传输显示文件名、来源→目标路径，
+读取示例是 `Read target terminal / ssh · <IP> / Current screen and recent output`。文件传输显示文件名、来源→目标路径，
 SSH说明是否覆盖，串口覆盖由接收端决定；停止明确请求中断，清空明确影响屏幕还是历史。
 不要使用会话昵称或“开发板”代替连接地址。没有可用IP时明确不可用，不把域名冒充IP。
 
-旧 `_action/_detail/_target` 可选字段已替换，不再作为兼容入口。缺少新字段或字段格式不合法时，
+旧 `_action/_detail/_target`、`1_操作/2_目标/3_内容` 与 `1_action/2_target/3_content` 字段均不再作为兼容入口。缺少新字段或字段格式不合法时，
 NovaTerm在进入业务后端前拒绝，并提示重新加载工具目录；不会静默接受旧布局。已有脚本客户端也必须更新。
-新构建启动后，需要重启/重新连接Codex以刷新工具目录；仅重启NovaTerm不会保证已有Codex会话重新生成参数。
+新构建启动后，需要重启/重新连接客户端以刷新工具目录；仅重启NovaTerm不会保证已有会话重新生成参数。
 
 **边界：这些改变保证服务端接受的调用包含三项显示信息，并不控制Codex的英文外框、按钮或截断排版。**
 旧/错误调用仍可能先在Codex弹出原始参数确认框，随后被服务端拒绝。固定操作名由服务端检查；目标和内容仍由
@@ -262,9 +261,9 @@ http_headers = { Authorization = "Bearer <从 NovaTerm 导出的接入令牌>" }
 
 ```json
 {
-  "1_action": "读取目标终端",
-  "2_target": "<targetLabel>",
-  "3_content": "读取历史日志",
+  "a1_action": "Read target terminal",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Bookmark log tail",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "source": "log",
@@ -276,9 +275,9 @@ http_headers = { Authorization = "Bearer <从 NovaTerm 导出的接入令牌>" }
 
 ```json
 {
-  "1_action": "读取目标终端",
-  "2_target": "<targetLabel>",
-  "3_content": "读取历史日志",
+  "a1_action": "Read target terminal",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Read committed log",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "source": "log",
@@ -315,9 +314,9 @@ status=gap 表示旧位置被淘汰；status=invalidated 表示本机 clear 或 
 
 ```json
 {
-  "1_action": "等待终端输出",
-  "2_target": "<targetLabel>",
-  "3_content": "等待TEST_PASS或TEST_FAIL",
+  "a1_action": "Wait for terminal output",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Wait for TEST_PASS or TEST_FAIL in log (30s)",
   "sessionId": "<id>",
   "epoch": "<epoch>",
   "source": "log",
@@ -341,9 +340,9 @@ status=gap 表示旧位置被淘汰；status=invalidated 表示本机 clear 或 
 
 ```json
 {
-  "1_action": "启动终端任务",
-  "2_target": "<targetLabel>",
-  "3_content": "运行 make test",
+  "a1_action": "Start terminal task",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Run make test (timeout 600s)",
   "sessionId": "<id>",
   "epoch": "<epoch>",
   "operationId": "<new UUID>",
@@ -383,9 +382,9 @@ status=gap 表示旧位置被淘汰；status=invalidated 表示本机 clear 或 
 
 ```json
 {
-  "1_action": "上传文件到终端",
-  "2_target": "<targetLabel>",
-  "3_content": "上传文件（不覆盖）；来源→目标见完整路径",
+  "a1_action": "Upload file to terminal",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Upload firmware.bin -> .../firmware.bin (no overwrite)",
   "sessionId": "<id>",
   "epoch": "<epoch>",
   "localPath": "D:/build/firmware.bin",
@@ -450,9 +449,9 @@ true明确授权可信目录中的目标路径替换，不是按文件身份执�
 
 ```json
 {
-  "1_action": "串口发送文件",
-  "2_target": "<targetLabel>",
-  "3_content": "串口发送文件；覆盖由接收端决定",
+  "a1_action": "Send file over serial",
+  "a2_target": "<targetLabel>",
+  "a3_content": "ZMODEM firmware.bin (receiver controls destination)",
   "sessionId": "<serial id>",
   "epoch": "<epoch>",
   "localPath": "D:/build/firmware.bin",
@@ -468,9 +467,9 @@ true明确授权可信目录中的目标路径替换，不是按文件身份执�
 
 ```json
 {
-  "1_action": "清空终端内容",
-  "2_target": "<targetLabel>",
-  "3_content": "清空本地历史滚动区",
+  "a1_action": "Clear terminal buffer",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Clear local scrollback only",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "operationId": "<new UUID>",
@@ -491,9 +490,9 @@ scope=all 同时清屏与历史；scrollback 仅清历史。成功表示 Parser 
 
 ```json
 {
-  "1_action": "读取目标终端",
-  "2_target": "<targetLabel>",
-  "3_content": "读取当前屏幕和最近输出",
+  "a1_action": "Read target terminal",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Read current screen and recent output",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "responseMode": "compact"
@@ -504,9 +503,9 @@ scope=all 同时清屏与历史；scrollback 仅清历史。成功表示 Parser 
 
 ```json
 {
-  "1_action": "操作目标终端",
-  "2_target": "<targetLabel>",
-  "3_content": "运行 pwd",
+  "a1_action": "Interact with terminal",
+  "a2_target": "<targetLabel>",
+  "a3_content": "Run pwd",
   "sessionId": "<session id>",
   "epoch": "<current epoch>",
   "operationId": "<new UUID>",
@@ -683,7 +682,7 @@ python tests/mcp/performance_check.py
 ```text
 通过NovaTerm MCP操作用户明确指定的已连接终端：
 1. 先list_sessions，再read_context；核对目标、sessionId、epoch、权限、提示符及是否已有命令。不要默认选择当前标签页或猜测IP、串口号。
-2. 每次调用填写1_action、2_target、3_content。操作名严格复制工具schema的const；目标按工具说明填写列表范围、实际targetLabel或已知ID；内容用简短中文说明真实命令、文件名/方向或读取范围。长内容仅缩短预览，执行参数保持完整。
+2. 每次调用填写a1_action、a2_target、a3_content，均使用英文。a1_action严格复制工具schema的const；a2_target按工具说明填写列表范围、实际targetLabel或已知ID；a3_content用简短英文说明真实命令、文件名/方向或读取范围。长内容仅缩短预览，执行参数保持完整。
 3. 新终端交互/任务启动默认省略inputToken。需要严格绑定旧观察时才显式提供有效令牌；不要把失效令牌请求暗中降级成直接调用。
 4. command动作仅用于工具确认可提交命令的环境。就绪检查失败后先重新观察。仅在canInteract=true且确认Shell空闲时使用text加单个line_ending，不绕过requireVerifiedReady。宽松会话的单条新命令必须带relaxedAdmission=true，活动命令应答只绑定replyToExecutionId，不带宽松标记。
 5. 长任务只start_task一次，保存operationId和taskId。按suggestedQueryMs用query_task查询，缺少taskId时改用原启动operationId，二者只传一个。RPC超时或串口静默都不表示远端结束。

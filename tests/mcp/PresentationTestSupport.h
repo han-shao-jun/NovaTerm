@@ -10,9 +10,9 @@ inline QJsonObject withToolPresentation(const QString& name, QJsonObject argumen
     for (const auto& value : ToolCodec::catalog()) {
         const auto tool = value.toObject();
         if (tool.value("name") != name) continue;
-        if (!arguments.contains("1_action")) arguments.insert("1_action", tool.value("title"));
-        if (!arguments.contains("2_target")) arguments.insert("2_target", "测试终端");
-        if (!arguments.contains("3_content")) arguments.insert("3_content", "测试请求");
+        if (!arguments.contains("a1_action")) arguments.insert("a1_action", tool.value("title"));
+        if (!arguments.contains("a2_target")) arguments.insert("a2_target", "Test terminal");
+        if (!arguments.contains("a3_content")) arguments.insert("a3_content", "Test request");
         break;
     }
     return arguments;

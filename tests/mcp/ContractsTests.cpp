@@ -125,9 +125,9 @@ private slots:
         args.insert("replyToExecutionId", "execution");
         QVERIFY(isError(decodeBusinessCall("novaterm_interact_terminal", args)));
     }
-    void chinesePresentationIsRequiredAndOccupiesFirstThreeRows()
+    void englishPresentationIsRequiredAndOccupiesFirstThreeRows()
     {
-        const QStringList fields{"1_action", "2_target", "3_content"};
+        const QStringList fields{"a1_action", "a2_target", "a3_content"};
         for (const auto& value : ToolCodec::catalog()) {
             const auto tool = value.toObject();
             const auto input = tool.value("inputSchema").toObject();
@@ -138,13 +138,27 @@ private slots:
                 QCOMPARE(std::count(required.begin(), required.end(), QJsonValue(field)), 1);
                 QCOMPARE(properties.value(field).toObject().value("type").toString(), QString("string"));
             }
-            QCOMPARE(properties.value("1_action").toObject().value("const"), tool.value("title"));
+            QCOMPARE(properties.value("a1_action").toObject().value("const"), tool.value("title"));
         }
     }
     void inputSchemasAreAcceptedByStrictClients()
     {
-        // Anthropic API：属性名须匹配 ^[a-zA-Z0-9_.-]{1,64}$，inputSchema 顶层不得含 oneOf/allOf/anyOf。
-        const QRegularExpression validName("^[a-zA-Z0-9_.-]{1,64}$");
+        // 属性名须以 ASCII 字母开头且匹配 ^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$，兼顾
+        // Anthropic API 与 Antigravity/TS/Gemini 标识符规则；工具目录与指引不含中文。
+        const QRegularExpression validName("^[a-zA-Z][a-zA-Z0-9_.-]{0,63}$");
+        const QRegularExpression hasCjk("[\\x{3000}-\\x{303F}\\x{4E00}-\\x{9FFF}\\x{FF00}-\\x{FFEF}]");
+        std::function<void(const QJsonValue&, const QString&)> checkNoCjk = [&](const QJsonValue& node, const QString& path) {
+            if (node.isString()) {
+                QVERIFY2(!hasCjk.match(node.toString()).hasMatch(), qPrintable(path + ": " + node.toString()));
+            } else if (node.isObject()) {
+                const auto object = node.toObject();
+                for (auto it = object.begin(); it != object.end(); ++it)
+                    checkNoCjk(it.value(), path + "." + it.key());
+            } else if (node.isArray()) {
+                for (const auto& item : node.toArray())
+                    checkNoCjk(item, path);
+            }
+        };
         std::function<void(const QJsonObject&, const QString&)> checkNames = [&](const QJsonObject& node, const QString& tool) {
             const auto properties = node.value("properties").toObject();
             for (auto it = properties.begin(); it != properties.end(); ++it) {
@@ -162,7 +176,10 @@ private slots:
             for (const auto* keyword : {"oneOf", "anyOf", "allOf", "not"})
                 QVERIFY2(!input.contains(keyword), qPrintable(name + ": top-level " + keyword));
             checkNames(input, name);
+            checkNoCjk(tool, name);
         }
+        QVERIFY(!hasCjk.match(agentInstructions()).hasMatch());
+        QVERIFY(!hasCjk.match(ToolCodec::validate("novaterm_list_sessions", {})).hasMatch());
         QVERIFY(agentInstructions().toUtf8().size() <= 2560);
     }
     void agentExamplesDecodeWithSessionContext()
@@ -225,13 +242,14 @@ private slots:
             QString title;
             for (const auto& value : ToolCodec::catalog())
                 if (value.toObject().value("name") == name) title = value.toObject().value("title").toString();
-            QJsonObject args{{"1_action", title}, {"2_target", "NovaTerm"}, {"3_content", "查看列表"}};
+            QJsonObject args{{"a1_action", title}, {"a2_target", "NovaTerm"}, {"a3_content", "List entries"}};
             QVERIFY(ToolCodec::validate(name, args).isEmpty());
-            for (const auto* field : {"1_action", "2_target", "3_content"}) {
+            for (const auto* field : {"a1_action", "a2_target", "a3_content"}) {
                 auto missing = args; missing.remove(field);
                 QVERIFY(!ToolCodec::validate(name, missing).isEmpty());
             }
-            args.insert("1_action", "不同操作");
+            QVERIFY(!ToolCodec::validate(name, {{"1_action", title}, {"2_target", "NovaTerm"}, {"3_content", "List entries"}}).isEmpty());
+            args.insert("a1_action", "Different action");
             QVERIFY(!ToolCodec::validate(name, args).isEmpty());
         }
     }
@@ -257,13 +275,13 @@ private slots:
             const auto input = tool.value("inputSchema").toObject();
             const auto properties = input.value("properties").toObject();
             const auto required = input.value("required").toArray();
-            for (const auto* field : {"1_action", "3_content", "2_target"}) {
+            for (const auto* field : {"a1_action", "a3_content", "a2_target"}) {
                 QCOMPARE(properties.value(field).toObject().value("type").toString(), QString("string"));
                 QVERIFY(required.contains(field));
                 QVERIFY(!properties.value(field).toObject().value("description").toString().isEmpty());
             }
             const auto name = tool.value("name").toString();
-            const auto target = properties.value("2_target").toObject().value("description").toString();
+            const auto target = properties.value("a2_target").toObject().value("description").toString();
             if (name.startsWith("novaterm_list_") || name.endsWith("_history"))
                 QVERIFY(!target.contains("targetLabel"));
             if (name == "novaterm_stop_task" || name == "novaterm_cancel_transfer"
@@ -275,7 +293,7 @@ private slots:
                 QVERIFY(properties.value("replyToExecutionId").toObject().value("description").toString().contains("command.executionId"));
             if (name == "novaterm_read_context")
                 QVERIFY(properties.value("start").toObject().value("description").toString().contains("bookmark"));
-            QCOMPARE(properties.keys().first(), QString("1_action"));
+            QCOMPARE(properties.keys().first(), QString("a1_action"));
         }
     }
     void approvalPresentationIsRequiredAndNotExecutionData()
@@ -284,16 +302,16 @@ private slots:
         const QString command = QString("printf 'hello\\n'; uptime; echo ") + QString(1024, 'x');
         args.insert("actions", QJsonArray{QJsonObject{{"type", "command"}, {"command", command}}});
         QVERIFY(!isError(decodeBusinessRequest("novaterm_interact_terminal", args)));
-        args.insert("1_action", QString::fromUtf8("操作目标终端"));
-        args.insert("3_content", QString::fromUtf8("等待终端响应"));
-        args.insert("2_target", QString::fromUtf8("ssh · 192.168.1.200"));
+        args.insert("a1_action", QString::fromUtf8("Interact with terminal"));
+        args.insert("a3_content", QString::fromUtf8("Run command and wait"));
+        args.insert("a2_target", QString::fromUtf8("ssh · 192.168.1.200"));
         auto decoded = decodeBusinessRequest("novaterm_interact_terminal", args);
         QVERIFY(!isError(decoded));
         const auto request = std::get<InteractTerminalRequest>(std::get<ToolRequest>(decoded));
         QCOMPARE(ToolCodec::encodeActions(request.actions), args.value("actions").toArray());
         QCOMPARE(request.inputToken, QString("input"));
         QVERIFY(request.operation == OperationId{OperationUuid});
-        args.insert("3_content", "Different display wording");
+        args.insert("a3_content", "Different display wording");
         decoded = decodeBusinessRequest("novaterm_interact_terminal", args);
         QVERIFY(!isError(decoded));
         QCOMPARE(ToolCodec::encodeActions(std::get<InteractTerminalRequest>(std::get<ToolRequest>(decoded)).actions),
@@ -324,8 +342,8 @@ private slots:
                 if (name != "novaterm_upload_serial_file") args.insert("remotePath", "/tmp/firmware.bin");
             } else if (name.contains("transfer")) args = {{"transferId", OperationUuid}};
             QVERIFY2(!isError(decodeBusinessCall(name, args)), qPrintable(name));
-            args.insert("1_action", value.toObject().value("title")); args.insert("3_content", "Essential content");
-            args.insert("2_target", "Known target");
+            args.insert("a1_action", value.toObject().value("title")); args.insert("a3_content", "Essential content");
+            args.insert("a2_target", "Known target");
             const auto result = decodeBusinessCall(name, args);
             QVERIFY2(!isError(result), qPrintable(name));
             QCOMPARE(ToolCodec::toolName(std::get<ToolCall>(result)), name);
@@ -340,7 +358,7 @@ private slots:
     {
         for (const auto* tool : {"novaterm_list_sessions", "novaterm_list_captures"}) {
             QVERIFY(validateBusinessArguments(tool, {}).isEmpty());
-            for (const auto* field : {"3_content", "2_target"}) {
+            for (const auto* field : {"a3_content", "a2_target"}) {
                 QVERIFY(validateBusinessArguments(tool, {{field, QString(60, QChar(0x4e2d))}}).isEmpty());
                 const auto emoji = QString::fromUtf8("😀");
                 QVERIFY(validateBusinessArguments(tool, {{field, emoji.repeated(60)}}).isEmpty());
@@ -352,7 +370,7 @@ private slots:
                     QVERIFY2(!validateBusinessArguments(tool, {{field, value}}).isEmpty(), field);
             }
             QVERIFY(!validateBusinessArguments(tool, {{"unknownDisplay", "text"}}).isEmpty());
-            QVERIFY(!isError(decodeBusinessCall(tool, {{"3_content", "Current"}, {"2_target", "Known target"}})));
+            QVERIFY(!isError(decodeBusinessCall(tool, {{"a3_content", "Current"}, {"a2_target", "Known target"}})));
         }
     }
     void transferBindingRejectsEveryIdentityChange()

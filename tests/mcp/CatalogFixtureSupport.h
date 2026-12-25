@@ -140,10 +140,10 @@ inline QJsonObject toolByName(const QString& name)
             annotations.remove("title"); tool.insert("annotations", annotations);
             auto input = tool.value("inputSchema").toObject();
             auto properties = input.value("properties").toObject();
-            for (const auto* field : {"1_action", "2_target", "3_content"}) properties.remove(field);
+            for (const auto* field : {"a1_action", "a2_target", "a3_content"}) properties.remove(field);
             QJsonArray required;
             for (const auto& field : input.value("required").toArray())
-                if (field != "1_action" && field != "2_target" && field != "3_content") required.append(field);
+                if (field != "a1_action" && field != "a2_target" && field != "a3_content") required.append(field);
             input.insert("required", required);
             input.insert("properties", properties); tool.insert("inputSchema", input);
             return tool;
