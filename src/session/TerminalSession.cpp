@@ -346,6 +346,16 @@ void TerminalSession::connectTransportSignals(ITransport* transport,
                 // 重连入口，普通输入仍由状态与 isConnected() 检查拦截。
                 _acceptsUserInput = true;
                 transition(SessionState::Failed);
+                // 排队执行，让其他接收者先处理完本次断开；执行前请求可能已被取消。
+                if (_restartAfterClose) {
+                    const quint64 failedGeneration = _statistics.generation;
+                    QMetaObject::invokeMethod(this, [this, failedGeneration] {
+                        if (_restartAfterClose && _state == SessionState::Failed
+                            && _statistics.generation == failedGeneration) {
+                            static_cast<void>(restartLocalShell());
+                        }
+                    }, Qt::QueuedConnection);
+                }
             }
             emit disconnected(transport);
         }));
@@ -354,6 +364,7 @@ void TerminalSession::connectTransportSignals(ITransport* transport,
         transport, &QObject::destroyed, this, [this, transport] {
             if (_transport != transport)
                 return;
+            _restartAfterClose = false;
             stopPump();
             _transport = nullptr;
             if (_state == SessionState::Closing)
@@ -375,6 +386,7 @@ bool TerminalSession::resetForReuse()
     _state = SessionState::Created;
     _statistics = {};
     _acceptsUserInput = true;
+    _restartAfterClose = false;
     emit stateChanged(_state);
     return true;
 }
@@ -390,6 +402,7 @@ bool TerminalSession::start()
                         && _state != SessionState::Failed)) {
         return false;
     }
+    _restartAfterClose = false;
     if (_statistics.generation > 0 && _core && !_core->resetForConnection())
         return false;
     _acceptsUserInput = true;
@@ -413,6 +426,7 @@ void TerminalSession::close(CloseMode mode)
     Q_UNUSED(mode);
     if (_state == SessionState::Closed || _state == SessionState::Closing)
         return;
+    _restartAfterClose = false;
     _acceptsUserInput = false;
     transition(SessionState::Closing);
     stopPump();
@@ -472,12 +486,13 @@ bool TerminalSession::reconnect()
     // Reconnect 能力时走通用入口，避免对未知后端作不安全假设。
     switch (_config.transportKind) {
     case TransportKind::LocalShell:
-        // 本地进程的关闭是异步的；只有 disconnected 已把会话推进到
-        // Failed 后才能安全复用原配置启动下一代进程。
-        if (_state != SessionState::Failed)
-            return false;
-        ++_statistics.reconnectCount;
-        return start();
+        // 本地进程的关闭是异步的；旧进程退出后才能安全复用原配置启动
+        // 下一代进程，此前先记下请求，由 disconnected 处理器完成重启。
+        if (_transport->hasPendingDisconnect()) {
+            _restartAfterClose = true;
+            return true;
+        }
+        return _state == SessionState::Failed && restartLocalShell();
     case TransportKind::Ssh:
     case TransportKind::Serial:
     case TransportKind::Telnet:
@@ -485,6 +500,13 @@ bool TerminalSession::reconnect()
         return beginReconnect();
     }
     return false;
+}
+
+bool TerminalSession::restartLocalShell()
+{
+    _restartAfterClose = false;
+    ++_statistics.reconnectCount;
+    return start();
 }
 
 bool TerminalSession::canReconnect() const noexcept
@@ -637,6 +659,7 @@ void TerminalSession::clearAttachment(bool requestDisconnect)
 {
     _terminalController.reset();
     _automaticReconnectAttempt = false;
+    _restartAfterClose = false;
     _reconnectTimer.stop();
     ITransport* current = _transport.data();
     stopPump();

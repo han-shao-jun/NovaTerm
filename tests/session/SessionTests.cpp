@@ -82,6 +82,16 @@ public:
         if (!_connected)
             return;
         _connected = false;
+        if (deferDisconnect)
+            _disconnectPending = true;
+        else
+            emit disconnected();
+    }
+    bool hasPendingDisconnect() const override { return _disconnectPending; }
+    /// 完成 deferDisconnect 推迟的关闭，模拟本地 Shell 的异步退出。
+    void finishDisconnect()
+    {
+        _disconnectPending = false;
         emit disconnected();
     }
     void write(const QByteArray& data) override
@@ -136,9 +146,11 @@ public:
     bool readPaused{false};
     int connectAttempts{0};
     int failedAttempts{0};
+    bool deferDisconnect{false};
 
 private:
     bool _connected{false};
+    bool _disconnectPending{false};
     bool _supportsReconnect{true};
 };
 
@@ -178,6 +190,9 @@ private slots:
     void manualDisconnectKeepsTransportReconnectable_data();
     void manualDisconnectKeepsTransportReconnectable();
     void enterReconnectsBySessionType();
+    void localShellReconnectWaitsForPendingClose_data();
+    void localShellReconnectWaitsForPendingClose();
+    void closeCancelsPendingLocalShellRestart();
     void customSessionWithoutCapabilityDoesNotReconnect();
     void runtimeConfigIsSnapshot();
     void restoreMetadataRoundTrip();
@@ -1837,6 +1852,92 @@ void SessionTests::enterReconnectsBySessionType()
         QVERIFY(!transport->readPaused);
         QCOMPARE(session.statistics().reconnectCount, quint64{1});
     }
+}
+
+void SessionTests::localShellReconnectWaitsForPendingClose_data()
+{
+    QTest::addColumn<bool>("disconnectFirst");
+    QTest::newRow("after-disconnect") << true;
+    QTest::newRow("while-running") << false;
+}
+
+void SessionTests::localShellReconnectWaitsForPendingClose()
+{
+    QFETCH(bool, disconnectFirst);
+    RuntimeConfig config;
+    config.transportKind = TransportKind::LocalShell;
+    TerminalSession session(config);
+    auto* transport = new FakeTransport;
+    transport->deferDisconnect = true;
+    session.attach(transport);
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+
+    if (disconnectFirst)
+        QVERIFY(session.disconnectForReconnect());
+    // 旧进程关闭完成前的重连须记住，重复点击也只重启一次。
+    QVERIFY(session.reconnect());
+    QVERIFY(session.reconnect());
+    QCOMPARE(transport->connectAttempts, 1);
+
+    transport->finishDisconnect();
+    QTRY_COMPARE(session.state(), SessionState::Running);
+    QCOMPARE(transport->connectAttempts, 2);
+    QCOMPARE(session.statistics().reconnectCount, quint64{1});
+
+    // 请求只生效一次，之后的断开不会自行重启。
+    QVERIFY(session.disconnectForReconnect());
+    transport->finishDisconnect();
+    QCOMPARE(session.state(), SessionState::Failed);
+    QTest::qWait(50);
+    QCOMPARE(transport->connectAttempts, 2);
+
+    // 断开后、排队重启执行前直接 start() 时，旧排队请求不得重复触发，也不得残留到下次断开。
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+    QCOMPARE(transport->connectAttempts, 3);
+    QVERIFY(session.disconnectForReconnect());
+    QVERIFY(session.reconnect());
+    transport->finishDisconnect();
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+    QTest::qWait(50);
+    QCOMPARE(transport->connectAttempts, 4);
+    QVERIFY(session.disconnectForReconnect());
+    transport->finishDisconnect();
+    QCOMPARE(session.state(), SessionState::Failed);
+    QTest::qWait(50);
+    QCOMPARE(transport->connectAttempts, 4);
+}
+
+void SessionTests::closeCancelsPendingLocalShellRestart()
+{
+    RuntimeConfig config;
+    config.transportKind = TransportKind::LocalShell;
+    TerminalSession session(config);
+    FakeTransport transport;
+    transport.deferDisconnect = true;
+    session.attach(&transport, TerminalSession::Ownership::Borrowed);
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+    QVERIFY(session.disconnectForReconnect());
+    QVERIFY(session.reconnect());
+    session.close();
+    transport.finishDisconnect();
+    QCOMPARE(session.state(), SessionState::Closed);
+    QTest::qWait(50);
+    QCOMPARE(transport.connectAttempts, 1);
+
+    // 复用同一 Session 后，先前被 close() 取消的重启标记不得残留。
+    QVERIFY(session.resetForReuse());
+    session.attach(&transport, TerminalSession::Ownership::Borrowed);
+    QVERIFY(session.start());
+    QTRY_COMPARE(session.state(), SessionState::Running);
+    QVERIFY(session.disconnectForReconnect());
+    transport.finishDisconnect();
+    QCOMPARE(session.state(), SessionState::Failed);
+    QTest::qWait(50);
+    QCOMPARE(transport.connectAttempts, 2);
 }
 
 void SessionTests::customSessionWithoutCapabilityDoesNotReconnect()

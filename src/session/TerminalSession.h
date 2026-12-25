@@ -169,6 +169,7 @@ public:
     /**
      * @brief 重连（Running/Failed 状态可调用）。
      * @return true 表示已请求重连；状态不合法返回 false。
+     * @note 本地 Shell 的旧进程仍在关闭时记下请求，关闭完成后自动启动；其间 close() 或换绑会取消。
      */
     [[nodiscard]] bool reconnect();
 
@@ -287,6 +288,8 @@ private:
     bool transition(SessionState next);   ///< 状态机迁移（校验合法性）
     bool beginReconnect(bool automatic = false); ///< 进入重连状态并提交连接请求
     bool _automaticReconnectAttempt{false}; ///< 当前连接是否由自动重连触发
+    bool restartLocalShell();               ///< 旧进程关闭后以原配置启动下一代进程
+    bool _restartAfterClose{false};         ///< 旧进程关闭完成后需重启本地 Shell
     void startPump();                       ///< 启动输入泵
     void stopPump();                        ///< 停止并销毁输入泵
     void clearAttachment(bool requestDisconnect); ///< 清理传输层附加与信号连接
