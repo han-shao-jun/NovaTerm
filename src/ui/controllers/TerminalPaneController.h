@@ -47,6 +47,7 @@ class TerminalPaneController : public QObject
     Q_PROPERTY(bool canReconnect READ canReconnect NOTIFY sessionStateChanged)
     Q_PROPERTY(bool canTransferFiles READ canTransferFiles NOTIFY sessionStateChanged)
     Q_PROPERTY(bool connected READ isConnected NOTIFY sessionStateChanged)
+    Q_PROPERTY(bool connecting READ isConnecting NOTIFY sessionStateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
 
 public:
@@ -88,6 +89,7 @@ public:
     [[nodiscard]] bool canReconnect() const;
     [[nodiscard]] bool canTransferFiles() const;
     [[nodiscard]] bool isConnected() const;
+    [[nodiscard]] bool isConnecting() const;
     [[nodiscard]] QString lastError() const { return _lastError; }
 
     /** @brief 非 owning 绑定/解绑 QML TerminalItem；解绑不影响会话存活。 */

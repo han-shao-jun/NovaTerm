@@ -137,6 +137,7 @@ qt_add_qml_module(NovaTermQml
         ElevationShadow.qml
         FocusRing.qml
         EmptyState.qml
+        ToolIconButton.qml
         workspace/SessionSidebar.qml
         workspace/TerminalPane.qml
         workspace/TitleBarTabs.qml

@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HuskarUI.Basic
 import NovaTerm.App
+import ".."
 
 // 1:1 复刻原 SystemMonitorPanel：停靠标题栏 + 状态行 + CPU/内存/交换分区 28px 占用条 + 详情按钮 + 分隔线 + 网络图例/网卡选择 + 88px 双序列柱状图。
 Rectangle {
@@ -14,6 +15,7 @@ Rectangle {
     property var controller: null
     property string dockArea: "right"
     property bool collapsed: false
+    readonly property bool connected: controller !== null && controller.connected
     signal dragStarted(real sceneX, real sceneY)
     signal dragMoved(real sceneX, real sceneY)
     signal dragFinished(real sceneX, real sceneY)
@@ -24,6 +26,42 @@ Rectangle {
     color: HusTheme.Primary.colorBgContainer
     border.width: 1
     border.color: HusTheme.Primary.colorBorderSecondary
+
+    // 28px 占用条：填充色随占用升级为警告、危险色，数值文字始终显示。
+    component UsageBar: Rectangle {
+        id: usageBar
+        property int percent: 0
+        property string text: ""
+        readonly property color level: Tokens.usageColor(percent)
+
+        Layout.fillWidth: true
+        Layout.minimumWidth: 72
+        Layout.preferredHeight: 28
+        radius: Tokens.radiusControl
+        color: HusTheme.Primary.colorFillSecondary
+        clip: true
+
+        Rectangle {
+            objectName: "usageBarFill"
+            height: parent.height
+            width: parent.width * usageBar.percent / 100
+            radius: Tokens.radiusControl
+            color: Tokens.alpha(usageBar.level, HusTheme.isDark ? 0.36 : 0.24)
+            border.width: width > 0 ? 1 : 0
+            border.color: Tokens.alpha(usageBar.level, 0.72)
+        }
+        HusText {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 10
+            anchors.rightMargin: 6
+            elide: Text.ElideRight
+            text: usageBar.text
+            font.pixelSize: Tokens.fontCaption
+            font.weight: Font.DemiBold
+        }
+    }
 
     Connections {
         target: monitorRoot.controller
@@ -71,7 +109,7 @@ Rectangle {
 
         Flickable {
             id: monitorFlick
-            visible: !monitorRoot.collapsed
+            visible: !monitorRoot.collapsed && monitorRoot.connected
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: width
@@ -94,15 +132,11 @@ Rectangle {
                     HusIconText {
                         iconSource: HusIcon.DashboardOutlined
                         iconSize: 13
-                        colorIcon: monitorRoot.controller && monitorRoot.controller.connected
-                            ? HusTheme.Primary.colorPrimary
-                            : HusTheme.Primary.colorTextSecondary
+                        colorIcon: HusTheme.Primary.colorPrimary
                     }
                     HusText {
                         Layout.fillWidth: true
-                        text: monitorRoot.controller
-                            ? monitorRoot.controller.statusMessage
-                            : qsTr("Select an SSH session to monitor system resources.")
+                        text: monitorRoot.controller ? monitorRoot.controller.statusMessage : ""
                         wrapMode: Text.WordWrap
                         font.pixelSize: Tokens.fontBody
                         color: HusTheme.Primary.colorTextSecondary
@@ -118,45 +152,19 @@ Rectangle {
 
                     // CPU
                     HusText { text: qsTr("CPU"); font.pixelSize: Tokens.fontEmphasis }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 72
-                        Layout.preferredHeight: 28
-                        radius: Tokens.radiusControl
-                        color: HusTheme.Primary.colorFillSecondary
-                        clip: true
-
-                        Rectangle {
-                            height: parent.height
-                            width: monitorRoot.controller && monitorRoot.controller.connected
-                                ? parent.width * (monitorRoot.controller.cpuPercent / 100.0)
-                                : 0
-                            radius: Tokens.radiusControl
-                            color: Qt.alpha(HusTheme.Primary.colorPrimary, HusTheme.isDark ? 0.36 : 0.24)
-                            border.width: width > 0 ? 1 : 0
-                            border.color: Qt.alpha(HusTheme.Primary.colorPrimary, 0.72)
-                        }
-                        HusText {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 6
-                            elide: Text.ElideRight
-                            text: monitorRoot.controller ? monitorRoot.controller.cpuText : "—"
-                            font.pixelSize: Tokens.fontCaption
-                            font.weight: Font.DemiBold
-                        }
+                    UsageBar {
+                        objectName: "cpuUsageBar"
+                        percent: monitorRoot.connected ? monitorRoot.controller.cpuPercent : 0
+                        text: monitorRoot.controller ? monitorRoot.controller.cpuText : "—"
                     }
-                    HusIconButton {
+                    ToolIconButton {
                         id: sysInfoBtn
                         objectName: "systemInfoButton"
                         Layout.preferredWidth: 28
                         Layout.preferredHeight: 28
                         iconSource: HusIcon.InfoCircleOutlined
                         iconSize: 14
-                        type: HusButton.Type_Text
-                        enabled: monitorRoot.controller !== null && monitorRoot.controller.connected
+                        enabled: monitorRoot.connected
                         Accessible.name: qsTr("System Information")
                         onClicked: monitorRoot.systemInfoRequested()
                         HusToolTip {
@@ -168,35 +176,9 @@ Rectangle {
 
                     // Memory
                     HusText { text: qsTr("Memory"); font.pixelSize: Tokens.fontEmphasis }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 72
-                        Layout.preferredHeight: 28
-                        radius: Tokens.radiusControl
-                        color: HusTheme.Primary.colorFillSecondary
-                        clip: true
-
-                        Rectangle {
-                            height: parent.height
-                            width: monitorRoot.controller && monitorRoot.controller.connected
-                                ? parent.width * (monitorRoot.controller.memoryPercent / 100.0)
-                                : 0
-                            radius: Tokens.radiusControl
-                            color: Qt.alpha(HusTheme.Primary.colorPrimaryHover, HusTheme.isDark ? 0.36 : 0.24)
-                            border.width: width > 0 ? 1 : 0
-                            border.color: Qt.alpha(HusTheme.Primary.colorPrimaryHover, 0.72)
-                        }
-                        HusText {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 6
-                            elide: Text.ElideRight
-                            text: monitorRoot.controller ? monitorRoot.controller.memoryText : "—"
-                            font.pixelSize: Tokens.fontCaption
-                            font.weight: Font.DemiBold
-                        }
+                    UsageBar {
+                        percent: monitorRoot.connected ? monitorRoot.controller.memoryPercent : 0
+                        text: monitorRoot.controller ? monitorRoot.controller.memoryText : "—"
                     }
                     HusText {
                         Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
@@ -209,35 +191,9 @@ Rectangle {
 
                     // Swap
                     HusText { text: qsTr("Swap"); font.pixelSize: Tokens.fontEmphasis }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 72
-                        Layout.preferredHeight: 28
-                        radius: Tokens.radiusControl
-                        color: HusTheme.Primary.colorFillSecondary
-                        clip: true
-
-                        Rectangle {
-                            height: parent.height
-                            width: monitorRoot.controller && monitorRoot.controller.connected
-                                ? parent.width * (monitorRoot.controller.swapPercent / 100.0)
-                                : 0
-                            radius: Tokens.radiusControl
-                            color: Qt.alpha(HusTheme.Primary.colorPrimaryActive, HusTheme.isDark ? 0.36 : 0.24)
-                            border.width: width > 0 ? 1 : 0
-                            border.color: Qt.alpha(HusTheme.Primary.colorPrimaryActive, 0.72)
-                        }
-                        HusText {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 6
-                            elide: Text.ElideRight
-                            text: monitorRoot.controller ? monitorRoot.controller.swapText : "—"
-                            font.pixelSize: Tokens.fontCaption
-                            font.weight: Font.DemiBold
-                        }
+                    UsageBar {
+                        percent: monitorRoot.connected ? monitorRoot.controller.swapPercent : 0
+                        text: monitorRoot.controller ? monitorRoot.controller.swapText : "—"
                     }
                     HusText {
                         Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
@@ -268,8 +224,8 @@ Rectangle {
                         Repeater {
                             // 下行 / 上行速率：方向用图标表示，避免 Unicode 箭头随字体回退走样
                             model: [
-                                { icon: HusIcon.ArrowDownOutlined, rate: monitorRoot.controller ? monitorRoot.controller.rxRateText : "—", color: HusTheme.Primary.colorPrimary, name: qsTr("Download") },
-                                { icon: HusIcon.ArrowUpOutlined, rate: monitorRoot.controller ? monitorRoot.controller.txRateText : "—", color: HusTheme.Primary.colorPrimaryActive, name: qsTr("Upload") }
+                                { icon: HusIcon.ArrowDownOutlined, rate: monitorRoot.controller ? monitorRoot.controller.rxRateText : "—", color: Tokens.colorTrafficDown, name: qsTr("Download") },
+                                { icon: HusIcon.ArrowUpOutlined, rate: monitorRoot.controller ? monitorRoot.controller.txRateText : "—", color: Tokens.colorTrafficUp, name: qsTr("Upload") }
                             ]
                             delegate: Row {
                                 id: rateRow
@@ -285,7 +241,6 @@ Rectangle {
                                 HusText {
                                     text: rateRow.modelData.rate
                                     font.pixelSize: Tokens.fontCaption
-                                    color: rateRow.modelData.color
                                 }
                             }
                         }
@@ -352,8 +307,8 @@ Rectangle {
                             }
                             const n = samples.length;
                             const step = width / Math.max(1, Math.min(64, n));
-                            const rxColor = HusTheme.Primary.colorPrimary;
-                            const txColor = HusTheme.Primary.colorPrimaryActive;
+                            const rxColor = Tokens.colorTrafficDown;
+                            const txColor = Tokens.colorTrafficUp;
                             for (let i = 0; i < n; ++i) {
                                 const x = width - (n - i) * step;
                                 const rxH = (samples[i].rx / maxVal) * (height - 4);
@@ -376,6 +331,26 @@ Rectangle {
                 }
 
                 Item { Layout.fillHeight: true }
+            }
+        }
+
+        // 没有可监视的 SSH 会话时只显示一个空状态
+        Item {
+            visible: !monitorRoot.collapsed && !monitorRoot.connected
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+
+            EmptyState {
+                objectName: "monitorEmptyState"
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.max(8, (parent.height - height) / 2)
+                maximumTextWidth: Math.max(120, parent.width - 32)
+                availableHeight: parent.height - 16
+                iconSource: HusIcon.DashboardOutlined
+                description: monitorRoot.controller
+                    ? monitorRoot.controller.statusMessage
+                    : qsTr("Select an SSH session to monitor system resources.")
             }
         }
 

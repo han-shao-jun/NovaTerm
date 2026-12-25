@@ -13,6 +13,7 @@ import NovaTerm.App
 //   顶部留白与右侧空白均保留原生窗口拖拽与双击最大化能力。
 Item {
     id: tabsRoot
+    objectName: "titleBarTabs"
 
     property WorkspaceController workspaceController: null
     property var captionBar: null
@@ -27,7 +28,9 @@ Item {
     property color mutedTextColor: HusTheme.Primary.colorTextSecondary
     property color connectedActiveColor: Tokens.colorSuccess
     property color connectedInactiveColor: Tokens.alpha(connectedActiveColor, 0.68)
-    property color disconnectedColor: Tokens.colorDanger
+    property color connectingColor: Tokens.colorWarning
+    property color failedColor: Tokens.colorDanger
+    property color idleColor: Tokens.alpha(mutedTextColor, 0.6)
     property color toolHoverColor: Tokens.alpha(activeTextColor, 0.10)
     property color closeHoverBg: Tokens.alpha(Tokens.colorDanger, 0.16)
     property color closeHoverIcon: Tokens.colorDanger
@@ -179,9 +182,11 @@ Item {
                 required property string paneId
                 required property string title
                 required property bool connected
+                required property bool connecting
                 required property bool canReconnect
                 required property int transportKind
                 required property bool hasActivity
+                required property string lastError
 
                 readonly property bool active: tabsRoot.workspaceController !== null
                     && tabsRoot.workspaceController.activeIndex === index
@@ -319,9 +324,11 @@ Item {
                         color: tabChip.fgColor
                     }
 
-                    // 状态圆点紧随标题文本右侧；非当前标签有新输出时按 Netcatty 节奏呼吸闪烁。
+                    // 状态圆点紧随标题文本右侧；连接中，或非当前标签有新输出时呼吸闪烁。
+                    // 绿 = 已连接，黄 = 连接中，红 = 出错断开，灰 = 主动断开或正常退出。
                     Rectangle {
                         id: statusDot
+                        objectName: "tabStatusDot"
                         Layout.alignment: Qt.AlignVCenter
                         Layout.preferredWidth: 8
                         Layout.preferredHeight: 8
@@ -330,10 +337,12 @@ Item {
                             ? ((tabChip.active || tabChip.hasActivity)
                                 ? tabsRoot.connectedActiveColor
                                 : tabsRoot.connectedInactiveColor)
-                            : tabsRoot.disconnectedColor
+                            : (tabChip.connecting
+                                ? tabsRoot.connectingColor
+                                : (tabChip.lastError.length > 0 ? tabsRoot.failedColor : tabsRoot.idleColor))
 
                         ParallelAnimation {
-                            running: !tabChip.active && tabChip.hasActivity && tabChip.connected
+                            running: (tabChip.connecting || (!tabChip.active && tabChip.hasActivity && tabChip.connected))
                                 && statusDot.visible && tabsRoot.Window.window !== null
                                 && tabsRoot.Window.visibility !== Window.Minimized
                                 && tabsRoot.Window.visibility !== Window.Hidden

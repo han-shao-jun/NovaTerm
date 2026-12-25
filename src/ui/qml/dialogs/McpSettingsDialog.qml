@@ -113,12 +113,11 @@ Item {
                     font.weight: Font.DemiBold
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: mcpCloseBtn
                     objectName: "mcpCloseButton"
                     iconSource: HusIcon.CloseOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Close")
                     onClicked: mcpOverlay.open = false
                     HusToolTip {
@@ -525,11 +524,10 @@ Item {
                                 font.pixelSize: Tokens.fontEmphasis
                                 font.weight: Font.DemiBold
                             }
-                            HusIconButton {
+                            ToolIconButton {
                                 id: credCloseBtn
                                 iconSource: HusIcon.CloseOutlined
                                 iconSize: 11
-                                type: HusButton.Type_Text
                                 Accessible.name: qsTr("Close")
                                 onClicked: mcpOverlay.dismissInlineCard()
                                 HusToolTip {

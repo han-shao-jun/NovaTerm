@@ -400,6 +400,9 @@ HusWindow {
     }
 
     Component.onCompleted: {
+        // HuskarUI 浮层阴影默认取文字色，深色主题下会变成白色光晕；令牌覆盖在切换主题后仍保留。
+        HusTheme.installComponentToken("HusPopup", "colorShadow", "#000000");
+        HusTheme.installComponentToken("HusToolTip", "colorShadow", "#000000");
         // Linux QWindowKit (QtWindowContext) 双击标题栏最大化会检查 WindowMaximizeButtonHint；
         // QML Window 默认标志不含该位，此处补齐并保留无边框标志。
         if (Qt.platform.os === "linux")
@@ -789,7 +792,6 @@ HusWindow {
         mutedTextColor: root.titleBarMuted
         connectedActiveColor: root.tabConnectedActiveColor
         connectedInactiveColor: root.tabConnectedInactiveColor
-        disconnectedColor: Tokens.colorDanger
         toolHoverColor: root.titleBarToolHoverBg
         closeHoverBg: Tokens.alpha(root.titleBarDestructive, HusTheme.isDark ? 0.18 : 0.12)
         closeHoverIcon: root.titleBarDestructive

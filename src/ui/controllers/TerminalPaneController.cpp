@@ -181,6 +181,14 @@ bool TerminalPaneController::isConnected() const
     return _session && _session->transport() && _session->transport()->isConnected();
 }
 
+bool TerminalPaneController::isConnecting() const
+{
+    if (isConnected())
+        return false;
+    const SessionState state = sessionState();
+    return state == SessionState::Connecting || state == SessionState::Reconnecting;
+}
+
 bool TerminalPaneController::isFileTransferInputBlocked() const
 {
     if (!_session)
@@ -441,6 +449,10 @@ bool TerminalPaneController::disconnectForReconnect()
     if (_promptService)
         _promptService->cancelForPane(_paneId);
     const bool ok = _session->disconnectForReconnect();
+    if (ok && !_lastError.isEmpty()) {
+        _lastError.clear();
+        emit lastErrorChanged();
+    }
     emit sessionStateChanged();
     return ok;
 }

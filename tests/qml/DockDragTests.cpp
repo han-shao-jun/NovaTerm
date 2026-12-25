@@ -15,6 +15,7 @@
 #include "session/TerminalSession.h"
 #include "session/SftpSession.h"
 #include "session/SftpDirectoryListing.h"
+#include "service/UiThemeStore.h"
 #include "transport/SshTransport.h"
 #include <QMimeData>
 #include <QDragEnterEvent>
@@ -29,6 +30,7 @@
 #include "ui/terminal/TerminalItem.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QInputMethodEvent>
 #include <QMouseEvent>
@@ -36,6 +38,8 @@
 #include <QQmlComponent>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtTest>
@@ -479,6 +483,7 @@ private slots:
         auto* terminal = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
         QVERIFY(add && menu && path && terminal);
         // 仅模拟 SFTP 已连接时的输入框可用状态，无需访问远端。
+        path->setVisible(true);
         path->setEnabled(true);
         QTRY_VERIFY(path->isVisible() && path->isEnabled());
         QSignalSpy closed(menu, SIGNAL(closed()));
@@ -1265,8 +1270,9 @@ private slots:
         QTRY_VERIFY(list->height() > 80);
         // 列表只应存在单个共享修改时间提示，不随文件行数量增长。
         QCOMPARE(list->findChildren<QObject*>(QStringLiteral("sftpRowModifiedTip")).size(), 1);
+        // 不支持按住左键拖动连选，跨行拖动不应产生多选。
         dragWindowPoints(window, rowCenter(2), rowCenter(0));
-        QCOMPARE(pane->property("selectionCount").toInt(), 3);
+        QCOMPARE(pane->property("selectionCount").toInt(), 0);
         auto* model = panel.fileModel();
         const int modifiedRole = model->roleNames().key("modifiedSeconds", -1);
         QVERIFY(modifiedRole >= Qt::UserRole);
@@ -1514,6 +1520,174 @@ private slots:
         QCOMPARE(workspace.rowCount(), 1);
         QVERIFY(!menuKeys().contains(QStringLiteral("closeOthers")));
 
+        window->close();
+    }
+
+    void statusColorsPopupThemeAndEmptyPanes()
+    {
+        QVERIFY(_configDir.isValid());
+        AppController appController;
+        appController.initialize(_configDir.filePath(QStringLiteral("config.json")));
+        appController.setUiTheme(QStringLiteral("dark"));
+        appController.setConfirmExit(false);
+        appController.setSftpPanelVisible(true);
+        appController.setSystemMonitorPanelVisible(true);
+        appController.setSftpPanelCollapsed(false);
+        appController.setSystemMonitorPanelCollapsed(false);
+        PromptService prompts;
+        WorkspaceController workspace(&prompts);
+        SftpPanelController sftpController(&prompts);
+        SystemMonitorController monitorController;
+
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        std::unique_ptr<QObject> root(component.createWithInitialProperties({
+            {QStringLiteral("appController"), QVariant::fromValue<QObject*>(&appController)},
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&sftpController)},
+            {QStringLiteral("monitorController"), QVariant::fromValue<QObject*>(&monitorController)},
+        }));
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+
+        // 没有 SSH 会话时两个面板只显示空状态，不铺开不可用的控件。
+        for (const auto* name : {"sftpEmptyState", "monitorEmptyState"}) {
+            auto* item = window->findChild<QQuickItem*>(QLatin1String(name));
+            QVERIFY2(item && item->isVisible(), name);
+        }
+        for (const auto* name : {"sftpPathInput", "sftpUpButton", "systemInfoButton"}) {
+            auto* item = window->findChild<QQuickItem*>(QLatin1String(name));
+            QVERIFY2(item && !item->isVisible(), name);
+        }
+
+        // 深色菜单底色取主题 popover，阴影为黑色而非文字色光晕；重装主题后覆盖仍有效。
+        auto* menu = window->findChild<QObject*>(QStringLiteral("newSessionDropdownMenu"));
+        QVERIFY(menu);
+        for (const auto* id : {"obsidian", "midnight"}) {
+            appController.setDarkUiThemeId(QLatin1String(id));
+            const QColor popover = NovaTerm::UiThemeStore::resolvePreset(true, QLatin1String(id)).tokens.popover;
+            QTRY_COMPARE(menu->property("colorBg").value<QColor>().name(), popover.name());
+            QCOMPARE(menu->property("colorShadow").value<QColor>(), QColor(Qt::black));
+        }
+
+        auto* tabList = window->findChild<QQuickItem*>(QStringLiteral("workspaceTabBar"));
+        auto* tabs = window->findChild<QQuickItem*>(QStringLiteral("titleBarTabs"));
+        QVERIFY(tabList && tabs);
+        const std::function<QQuickItem*(QQuickItem*)> findDot = [&](QQuickItem* item) -> QQuickItem* {
+            if (!item || item->objectName() == QLatin1String("tabStatusDot"))
+                return item;
+            for (auto* child : item->childItems()) {
+                if (auto* dot = findDot(child))
+                    return dot;
+            }
+            return nullptr;
+        };
+        const auto dotColor = [&] {
+            auto* dot = findDot(tabList->property("currentItem").value<QQuickItem*>());
+            return dot ? dot->property("color").value<QColor>() : QColor();
+        };
+        const auto roleColor = [tabs](const char* name) { return tabs->property(name).value<QColor>(); };
+
+        // 监听端口接受连接但不发送 SSH banner：确定停在连接中（黄色），对端断开后进入失败态（红色）。
+        QTcpServer holdServer;
+        QVERIFY(holdServer.listen(QHostAddress::LocalHost));
+        QVERIFY(!workspace.createSshTab(
+            QStringLiteral("127.0.0.1"), holdServer.serverPort(), QStringLiteral("u"),
+            QStringLiteral("p"), {}, 0, QStringLiteral("ssh-connecting"), false).isEmpty());
+        QVERIFY(workspace.activePane());
+        QTRY_VERIFY(holdServer.hasPendingConnections());
+        QCOMPARE(workspace.activePane()->sessionState(), SessionState::Connecting);
+        QVERIFY(workspace.activePane()->isConnecting());
+        QTRY_COMPARE(dotColor(), roleColor("connectingColor"));
+        if (auto* peer = holdServer.nextPendingConnection()) {
+            peer->abort();
+            peer->deleteLater();
+        }
+        holdServer.close();
+        QTRY_VERIFY_WITH_TIMEOUT(!workspace.activePane()->lastError().isEmpty(), 10000);
+        QTRY_COMPARE(dotColor(), roleColor("failedColor"));
+
+        // 已连接为绿色；即使运行期出现过非致命错误，主动断开仍应清空错误并显示中性灰。
+        const QString shellId = workspace.createLocalShellTab({}, {}, false);
+        workspace.closeOtherPanes(shellId);
+        QTRY_COMPARE(workspace.activePane()->sessionState(), SessionState::Running);
+        QTRY_COMPARE(dotColor(), roleColor("connectedActiveColor"));
+        QVERIFY(workspace.activePane()->transport());
+        emit workspace.activePane()->transport()->errorOccurred(QStringLiteral("transient io error"));
+        QTRY_COMPARE(workspace.activePane()->lastError(), QStringLiteral("transient io error"));
+        workspace.disconnectPane(shellId);
+        QTRY_VERIFY(!workspace.activePane()->isConnected());
+        QVERIFY(workspace.activePane()->lastError().isEmpty());
+        QTRY_COMPARE(dotColor(), roleColor("idleColor"));
+        window->close();
+    }
+
+    void monitorPaneUsageLevels()
+    {
+        // 模拟已连接的 SSH 指标，核对 SystemMonitorPane 内实际占用条分级与空态隐藏。
+        QQmlComponent component(_engine.get());
+        component.setData(R"(
+import QtQuick
+import HuskarUI.Basic
+import NovaTerm.App
+import "panels"
+Window {
+    id: win
+    width: 290; height: 340; visible: true
+    property color normal: HusTheme.Primary.colorPrimary
+    property color warning: Tokens.colorWarning
+    property color danger: Tokens.colorDanger
+    property color trafficDown: Tokens.colorTrafficDown
+    property color trafficUp: Tokens.colorTrafficUp
+    property alias cpu: source.cpuPercent
+    QtObject {
+        id: source
+        signal metricsChanged()
+        property bool connected: true
+        property string sessionLabel: "demo"
+        property string statusMessage: "Live Linux metrics"
+        property int cpuPercent: 74
+        property string cpuText: cpuPercent + "%"
+        property int memoryPercent: 81
+        property string memoryText: "81%"
+        property string memoryDetail: "6.5/8.0 GiB"
+        property int swapPercent: 93
+        property string swapText: "93%"
+        property string swapDetail: "1.9/2.0 GiB"
+        property var interfaces: ["eth0"]
+        property string selectedInterface: "eth0"
+        property string rxRateText: "1.2 MiB/s"
+        property string txRateText: "640 KiB/s"
+        property var trafficSamples: Array.from({ length: 64 }, (_, i) => ({
+            rx: 6e5 * (1 + Math.sin(i / 5)), tx: 4e5 * (1 + Math.cos(i / 7)) }))
+    }
+    SystemMonitorPane { objectName: "pane"; anchors.fill: parent; controller: source }
+}
+)", QUrl::fromLocalFile(QFileInfo(QStringLiteral(NOVATERM_APPSHELL_PATH)).absolutePath() + QStringLiteral("/Preview.qml")));
+        std::unique_ptr<QObject> root(component.create());
+        auto* window = qobject_cast<QQuickWindow*>(root.get());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+        auto* cpuBar = window->findChild<QQuickItem*>(QStringLiteral("cpuUsageBar"));
+        QVERIFY(cpuBar);
+        auto* cpuFill = cpuBar->findChild<QQuickItem*>(QStringLiteral("usageBarFill"));
+        QVERIFY(cpuFill);
+        const auto color = [window](const char* name) { return window->property(name).value<QColor>(); };
+        const auto verifyLevel = [&](const char* expectedName) {
+            const QColor expected = color(expectedName);
+            QCOMPARE(cpuBar->property("level").value<QColor>(), expected);
+            const QColor fillColor = cpuFill->property("color").value<QColor>();
+            QCOMPARE(fillColor.rgb(), expected.rgb());
+            QVERIFY(fillColor.alpha() > 0);
+        };
+        verifyLevel("normal");
+        window->setProperty("cpu", 75);
+        verifyLevel("warning");
+        window->setProperty("cpu", 90);
+        verifyLevel("danger");
+        QVERIFY(color("trafficDown") != color("trafficUp"));
+        auto* empty = window->findChild<QQuickItem*>(QStringLiteral("monitorEmptyState"));
+        QVERIFY(empty && !empty->isVisible());
         window->close();
     }
 

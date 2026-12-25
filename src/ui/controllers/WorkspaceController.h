@@ -56,6 +56,7 @@ public:
         PaneIdRole = Qt::UserRole + 1,
         TitleRole,
         ConnectedRole,
+        ConnectingRole,
         CanReconnectRole,
         SessionStateRole,
         LastErrorRole,

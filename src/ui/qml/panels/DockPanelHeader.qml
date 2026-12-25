@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import HuskarUI.Basic
 import NovaTerm.App
+import ".."
 
 // 1:1 复刻原 DraggableDockWidget 标题栏：
 // 左侧抓手图标 + 标题文字（拖动锚点，SizeAllCursor，启动四边停靠拖动）+ 折叠/展开按钮 + 关闭按钮。
@@ -137,7 +138,7 @@ Rectangle {
         }
 
         // 折叠 / 展开按钮（位于关闭按钮左侧，与原 DraggableDockWidget 一致）
-        HusIconButton {
+        ToolIconButton {
             id: collapseBtn
             objectName: headerRoot.collapseButtonObjectName
             visible: headerRoot.dockable
@@ -146,7 +147,6 @@ Rectangle {
             Layout.alignment: Qt.AlignVCenter
             iconSource: headerRoot.collapseIconSource()
             iconSize: 11
-            type: HusButton.Type_Text
             Accessible.name: headerRoot.collapsed ? qsTr("Expand") : qsTr("Collapse")
             onClicked: headerRoot.toggleCollapseRequested()
             HusToolTip {
@@ -162,7 +162,7 @@ Rectangle {
         }
 
         // 关闭按钮
-        HusIconButton {
+        ToolIconButton {
             id: closeBtn
             objectName: headerRoot.closeButtonObjectName
             visible: !headerRoot.narrowCollapsed
@@ -170,7 +170,6 @@ Rectangle {
             Layout.preferredHeight: 24
             iconSource: HusIcon.CloseOutlined
             iconSize: 11
-            type: HusButton.Type_Text
             Accessible.name: qsTr("Close")
             onClicked: headerRoot.closeRequested()
             HusToolTip {

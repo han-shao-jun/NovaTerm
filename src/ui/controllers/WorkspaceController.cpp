@@ -118,6 +118,7 @@ QVariant WorkspaceController::data(const QModelIndex& index, int role) const
     case PaneIdRole:       return pane->paneId();
     case TitleRole:        return pane->title();
     case ConnectedRole:    return pane->isConnected();
+    case ConnectingRole:   return pane->isConnecting();
     case CanReconnectRole: return pane->canReconnect();
     case SessionStateRole: return pane->sessionStateInt();
     case LastErrorRole:     return pane->lastError();
@@ -134,6 +135,7 @@ QHash<int, QByteArray> WorkspaceController::roleNames() const
         {PaneIdRole,       "paneId"},
         {TitleRole,        "title"},
         {ConnectedRole,    "connected"},
+        {ConnectingRole,   "connecting"},
         {CanReconnectRole, "canReconnect"},
         {SessionStateRole, "sessionState"},
         {LastErrorRole,     "lastError"},

@@ -70,12 +70,11 @@ Item {
                     font.weight: Font.DemiBold
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: historyCloseBtn
                     objectName: "historyCloseButton"
                     iconSource: HusIcon.CloseOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Close")
                     onClicked: historyOverlay.open = false
                     HusToolTip {

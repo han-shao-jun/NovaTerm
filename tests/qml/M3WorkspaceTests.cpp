@@ -1175,6 +1175,9 @@ void M3WorkspaceTests::netcattyUiThemesAndAccentIsolation()
              pal.value(QStringLiteral("background")).toString());
     QCOMPARE(style.value(QStringLiteral("colorBgElevated")).toString(),
              pal.value(QStringLiteral("card")).toString());
+    // 深色浮层（菜单、下拉框）底色跟随主题，而不是 HuskarUI 的固定灰。
+    QCOMPARE(style.value(QStringLiteral("colorMain-11")).toString(),
+             pal.value(QStringLiteral("popover")).toString());
     QCOMPARE(style.value(QStringLiteral("colorFillQuaternary")).toString(),
              pal.value(QStringLiteral("secondary")).toString());
     QCOMPARE(style.value(QStringLiteral("colorPrimary")).toString(),

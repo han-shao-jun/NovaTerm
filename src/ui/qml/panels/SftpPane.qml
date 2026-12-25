@@ -17,6 +17,8 @@ Rectangle {
     onControllerChanged: clearSelection()
     property string dockArea: "left"
     property bool collapsed: false
+    // 当前标签不是 SSH 会话：只显示空状态，不铺开整套不可用的控件。
+    readonly property bool noSession: !controller || !controller.available
     signal dragStarted(real sceneX, real sceneY)
     signal dragMoved(real sceneX, real sceneY)
     signal dragFinished(real sceneX, real sceneY)
@@ -171,7 +173,6 @@ Rectangle {
             sftpRoot.editPath = "";
             sftpRoot.clearSelection();
             fileListView.hoveredRowItem = null;
-            fileListView.dragSelecting = false;
             downloadFolderDialog.paths = [];
             downloadFolderDialog.close();
             uploadMenu.close();
@@ -220,6 +221,7 @@ Rectangle {
 
             // 状态文本
             HusText {
+                visible: !sftpRoot.noSession
                 Layout.fillWidth: true
                 text: sftpRoot.controller ? sftpRoot.controller.statusMessage : qsTr("Select an SSH session to browse files.")
                 wrapMode: Text.WordWrap
@@ -259,70 +261,66 @@ Rectangle {
 
             // 7 按钮紧凑工具栏（与原 SftpPanel::buildUi 顺序完全一致）
             RowLayout {
+                visible: !sftpRoot.noSession
                 Layout.fillWidth: true
                 spacing: 2
                 readonly property bool ready: sftpRoot.controller !== null && sftpRoot.controller.connected && !sftpRoot.controller.busy
 
-                HusIconButton {
+                ToolIconButton {
                     id: sftpUpBtn
                     objectName: "sftpUpButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.ArrowUpOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: parent.ready
                     Accessible.name: qsTr("Parent directory")
                     onClicked: if (sftpRoot.controller) sftpRoot.controller.navigateUp()
                     HusToolTip { visible: sftpUpBtn.hovered; text: qsTr("Parent directory (Alt+Up)"); position: HusToolTip.Position_Bottom }
                 }
-                HusIconButton {
+                ToolIconButton {
                     id: sftpRefreshBtn
                     objectName: "sftpRefreshButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.ReloadOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: sftpRoot.controller !== null && sftpRoot.controller.available
                     Accessible.name: qsTr("Refresh")
                     onClicked: if (sftpRoot.controller) sftpRoot.controller.refresh()
                     HusToolTip { visible: sftpRefreshBtn.hovered; text: qsTr("Refresh (F5)"); position: HusToolTip.Position_Bottom }
                 }
-                HusIconButton {
+                ToolIconButton {
                     id: sftpPasteBtn
                     objectName: "sftpPastePathButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.ArrowRightOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: parent.ready
                     Accessible.name: qsTr("Paste path to terminal")
                     onClicked: if (sftpRoot.controller) sftpRoot.controller.requestPastePathToTerminal()
                     HusToolTip { visible: sftpPasteBtn.hovered; text: qsTr("Paste path to terminal"); position: HusToolTip.Position_Bottom }
                 }
-                HusIconButton {
+                ToolIconButton {
                     id: sftpSyncTermBtn
                     objectName: "sftpSyncTerminalButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.EnvironmentOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: parent.ready
                     Accessible.name: qsTr("Sync terminal to SFTP directory")
                     onClicked: if (sftpRoot.controller) sftpRoot.controller.requestSyncTerminalToSftpPath()
                     HusToolTip { visible: sftpSyncTermBtn.hovered; text: qsTr("Sync terminal to SFTP directory"); position: HusToolTip.Position_Bottom }
                 }
-                HusIconButton {
+                ToolIconButton {
                     id: sftpSyncFromTermBtn
                     objectName: "sftpSyncFromTerminalButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.AimOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: parent.ready
                     Accessible.name: qsTr("Sync SFTP to terminal directory")
                     onClicked: if (sftpRoot.controller) sftpRoot.controller.requestSyncSftpFromTerminalPath()
@@ -331,14 +329,13 @@ Rectangle {
 
                 Item { Layout.fillWidth: true }
 
-                HusIconButton {
+                ToolIconButton {
                     id: sftpUploadBtn
                     objectName: "sftpUploadButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.UploadOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: parent.ready
                     Accessible.name: qsTr("Upload")
                     onClicked: {
@@ -349,14 +346,13 @@ Rectangle {
                     }
                     HusToolTip { visible: sftpUploadBtn.hovered; text: qsTr("Upload"); position: HusToolTip.Position_Bottom }
                 }
-                HusIconButton {
+                ToolIconButton {
                     id: sftpDownloadBtn
                     objectName: "sftpDownloadButton"
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 28
                     iconSource: HusIcon.DownloadOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     enabled: parent.ready && sftpRoot.selectionCount > 0
                     Accessible.name: sftpRoot.selectionCount > 1
                         ? qsTr("Download %1 items").arg(sftpRoot.selectionCount) : qsTr("Download")
@@ -369,6 +365,7 @@ Rectangle {
             HusInput {
                 id: pathInput
                 objectName: "sftpPathInput"
+                visible: !sftpRoot.noSession
                 Layout.fillWidth: true
                 Layout.preferredHeight: 30
                 enabled: sftpRoot.controller !== null && sftpRoot.controller.connected
@@ -387,6 +384,7 @@ Rectangle {
 
             // 双列表头：Name | Size（支持点击排序与排序方向指示）
             Rectangle {
+                visible: !sftpRoot.noSession
                 Layout.fillWidth: true
                 Layout.preferredHeight: 24
                 color: HusTheme.Primary.colorFillQuaternary
@@ -515,7 +513,6 @@ Rectangle {
 
                     property Item hoveredRowItem: null
                     property real hoveredModifiedSeconds: 0
-                    property bool dragSelecting: false
 
                     // 列表级共享修改时间提示，避免每个文件行各自实例化 Popup/Canvas/阴影。
                     Item {
@@ -529,8 +526,7 @@ Rectangle {
                         HusToolTip {
                             id: rowModifiedTip
                             objectName: "sftpRowModifiedTip"
-                            visible: fileListView.hoveredRowItem !== null
-                                && !fileListView.dragSelecting && !sftpRoot.contextMenuOpen
+                            visible: fileListView.hoveredRowItem !== null && !sftpRoot.contextMenuOpen
                             text: visible
                                 ? (fileListView.hoveredModifiedSeconds > 0
                                     ? qsTr("Modified (local): %1").arg(Qt.formatDateTime(
@@ -597,7 +593,6 @@ Rectangle {
                         target: sftpRoot.controller ? sftpRoot.controller.fileModel : null
                         function onModelReset() {
                             fileListView.hoveredRowItem = null;
-                            fileListView.dragSelecting = false;
                             const row = sftpRoot.controller && sftpRoot.selectedPath
                                 ? sftpRoot.controller.fileModel.rowForPath(sftpRoot.selectedPath) : -1;
                             if (row < 0)
@@ -617,8 +612,6 @@ Rectangle {
                         required property bool isDirectory
                         required property bool canEnter
                         required property int permissions
-                        // 拖选跨越长列表滚动时保活起始行，防止 MouseArea 被回收而中断选区。
-                        ListView.delayRemove: rowHover.selecting && fileListView.dragSelecting
                         width: fileListView.width
                         height: 26
                         radius: Tokens.radiusSmall
@@ -662,8 +655,9 @@ Rectangle {
 
                         MouseArea {
                             id: rowHover
-                            preventStealing: true
-                            property bool selecting: false
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onContainsMouseChanged: {
                                 if (containsMouse && !pressed) {
                                     fileListView.hoveredRowItem = fileRow;
@@ -673,43 +667,16 @@ Rectangle {
                                 }
                             }
                             onPressed: {
-                                selecting = false;
                                 if (fileListView.hoveredRowItem === fileRow)
                                     fileListView.hoveredRowItem = null;
                             }
-                            onPositionChanged: function(mouse) {
-                                if (!(mouse.buttons & Qt.LeftButton) || !fileListView.count)
-                                    return;
-                                const pt = mapToItem(fileListView.contentItem, mouse.x, mouse.y);
-                                const row = Math.max(0, Math.min(fileListView.count - 1,
-                                    Math.floor(pt.y / (fileRow.height + fileListView.spacing))));
-                                if (row === (selecting ? sftpRoot.currentRow : fileRow.index))
-                                    return;
-                                if (!selecting) {
-                                    selecting = true;
-                                    fileListView.dragSelecting = true;
-                                    sftpRoot.anchorRow = fileRow.index;
-                                    fileListView.forceActiveFocus();
-                                }
-                                sftpRoot.selectEntryAt(row, Qt.ShiftModifier);
-                            }
                             onReleased: {
-                                fileListView.dragSelecting = false;
                                 if (containsMouse) {
                                     fileListView.hoveredRowItem = fileRow;
                                     fileListView.hoveredModifiedSeconds = fileRow.modifiedSeconds;
                                 }
                             }
-                            onCanceled: {
-                                selecting = false;
-                                fileListView.dragSelecting = false;
-                            }
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onClicked: function(mouse) {
-                                if (selecting)
-                                    return;
                                 if (mouse.button !== Qt.RightButton || !fileRow.selected)
                                     sftpRoot.selectEntryAt(fileRow.index, mouse.button === Qt.RightButton ? 0 : mouse.modifiers);
                                 fileListView.forceActiveFocus();
@@ -765,6 +732,7 @@ Rectangle {
                 }
 
                 EmptyState {
+                    objectName: "sftpEmptyState"
                     readonly property string hint: sftpRoot.controller ? sftpRoot.controller.hintText : qsTr("SFTP is available for connected SSH sessions.")
                     // 底部停靠时高度很小：放不下就贴顶显示，避免居中后上下都被裁掉。
                     anchors.horizontalCenter: parent.horizontalCenter

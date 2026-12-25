@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import HuskarUI.Basic
 import NovaTerm.App
+import ".."
 
 // TerminalPane: 直接参与 Scene Graph 的 TerminalItem + 右侧 16px 滚动条 + IME 浮层 + Ctrl+F 内联搜索栏。
 Item {
@@ -242,13 +243,12 @@ Item {
                     }
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: findPrevBtn
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 24
                     iconSource: HusIcon.UpOutlined
                     iconSize: 11
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Previous match")
                     onClicked: terminalViewport.findPrevious()
                     HusToolTip {
@@ -258,13 +258,12 @@ Item {
                     }
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: findNextBtn
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 24
                     iconSource: HusIcon.DownOutlined
                     iconSize: 11
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Next match")
                     onClicked: terminalViewport.findNext()
                     HusToolTip {
@@ -274,13 +273,12 @@ Item {
                     }
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: closeSearchBtn
                     Layout.preferredWidth: 24
                     Layout.preferredHeight: 24
                     iconSource: HusIcon.CloseOutlined
                     iconSize: 11
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Close")
                     onClicked: paneRoot.closeSearchBar()
                     HusToolTip {

@@ -5,6 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import HuskarUI.Basic
 import NovaTerm.App
+import ".."
 
 // 1:1 复刻原 SystemInformationDialog：远端 Linux 详情卡片（Overview / CPU / GPU / CPU Usage / Memory / Swap / Network / Filesystems）。
 Item {
@@ -64,11 +65,10 @@ Item {
                     font.weight: Font.DemiBold
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: sysInfoCloseBtn
                     iconSource: HusIcon.CloseOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Close")
                     onClicked: sysInfoOverlay.open = false
                     HusToolTip {

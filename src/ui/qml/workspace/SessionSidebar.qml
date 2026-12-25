@@ -263,19 +263,13 @@ Rectangle {
                 elide: Text.ElideRight
             }
 
-            HusIconButton {
+            ToolIconButton {
                 id: panelCloseBtn
                 objectName: "sessionsPanelCloseButton"
                 Layout.preferredWidth: 24
                 Layout.preferredHeight: 24
-                leftPadding: 0
-                rightPadding: 0
-                topPadding: 0
-                bottomPadding: 0
                 iconSource: HusIcon.CloseOutlined
                 iconSize: 11
-                radiusBg.all: Tokens.radiusSmall
-                type: HusButton.Type_Text
                 Accessible.name: qsTr("Close")
                 onClicked: sidebarRoot.closeRequested()
             }

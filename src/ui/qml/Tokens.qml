@@ -44,6 +44,16 @@ QtObject {
     // 刻意避开成功、警告等状态色含义；中等明度，深浅主题下均可读。
     readonly property var protocolColors: ["#14b8a6", "#3b82f6", "#f59e0b", "#8b5cf6"]
 
+    // 网络流量双序列（下行 / 上行）：固定色相，不随强调色变化，按深浅主题分别取值。
+    // 两色在色觉缺陷模拟下可区分，且避开占用条使用的警告、危险色。
+    readonly property color colorTrafficDown: HusTheme.isDark ? "#338ced" : "#2370cd"
+    readonly property color colorTrafficUp: HusTheme.isDark ? "#00a888" : "#00806a"
+
+    /** @brief 资源占用条颜色：75% 起警告，90% 起危险。 */
+    function usageColor(percent) {
+        return percent >= 90 ? colorDanger : (percent >= 75 ? colorWarning : HusTheme.Primary.colorPrimary);
+    }
+
     function protocolColor(kind) {
         return protocolColors[kind] !== undefined ? protocolColors[kind] : HusTheme.Primary.colorTextSecondary;
     }

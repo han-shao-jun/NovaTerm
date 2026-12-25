@@ -436,6 +436,9 @@ QByteArray UiThemeStore::buildHusThemeJson(const UiThemePreset& lightPreset,
     styleObj[QStringLiteral("colorBgLayout")] = t.background.name();
     styleObj[QStringLiteral("colorBgContainer")] = t.background.name();
     styleObj[QStringLiteral("colorBgElevated")] = t.card.name();
+    // HuskarUI 深色浮层（菜单、下拉框、消息）底色固定取 colorMain-11，改为跟随主题。
+    if (dark)
+        styleObj[QStringLiteral("colorMain-11")] = t.popover.name();
     styleObj[QStringLiteral("colorTextPrimary")] = t.foreground.name();
     styleObj[QStringLiteral("colorTextSecondary")] = t.mutedForeground.name();
     styleObj[QStringLiteral("colorTextTertiary")] = argbHex(t.mutedForeground, 0.72);

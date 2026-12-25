@@ -160,11 +160,10 @@ Item {
                     font.weight: Font.DemiBold
                 }
 
-                HusIconButton {
+                ToolIconButton {
                     id: connCloseBtn
                     iconSource: HusIcon.CloseOutlined
                     iconSize: 13
-                    type: HusButton.Type_Text
                     Accessible.name: qsTr("Close")
                     onClicked: dialogOverlay.open = false
                     HusToolTip {
