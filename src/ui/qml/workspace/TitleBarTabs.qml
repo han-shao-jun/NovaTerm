@@ -136,8 +136,13 @@ Item {
             }
 
             function finishDrag(commit: bool) {
-                if (!dragSource)
+                if (!dragSource) {
+                    if (!commit && dropIndex !== -1) {
+                        dropIndex = -1;
+                        ++dragRevision;
+                    }
                     return;
+                }
                 const from = dragSource.index;
                 const to = dropIndex;
                 settling = true;
@@ -169,6 +174,18 @@ Item {
                 target: tabsRoot.workspaceController
                 function onActivePaneChanged() {
                     tabsRoot.positionActiveTab();
+                }
+                function onRowsAboutToBeInserted() {
+                    tabListView.finishDrag(false);
+                }
+                function onRowsAboutToBeRemoved() {
+                    tabListView.finishDrag(false);
+                }
+                function onRowsAboutToBeMoved() {
+                    tabListView.finishDrag(false);
+                }
+                function onModelAboutToBeReset() {
+                    tabListView.finishDrag(false);
                 }
                 function onCountChanged() {
                     tabListView.finishDrag(false);

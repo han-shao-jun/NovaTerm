@@ -1751,6 +1751,221 @@ Window {
 
         window->close();
     }
+
+    void reviewRegressionsClearAllDockSizesModalStackAndTabDrag()
+    {
+        QVERIFY(_configDir.isValid());
+        QTemporaryDir tempDir;
+        QVERIFY(tempDir.isValid());
+
+        // 1. 停靠尺寸持久化恢复、clearAllFailed 通知、HostKeyConfirmation 高于历史侧栏、拖拽期模型变更取消
+        AppController appController;
+        appController.initialize(_configDir.filePath(QStringLiteral("config.json")));
+        appController.setSftpDockArea(QStringLiteral("left"));
+        appController.setSystemMonitorDockArea(QStringLiteral("right"));
+        appController.setSftpPanelCollapsed(false);
+        appController.setSystemMonitorPanelCollapsed(false);
+        appController.setSftpPanelVisible(true);
+        appController.setSystemMonitorPanelVisible(true);
+        appController.setConfirmExit(false);
+        appController.setLeftDockExpandedWidth(340);
+        appController.setRightDockExpandedWidth(360);
+        appController.setTopDockExpandedHeight(240);
+        appController.setBottomDockExpandedHeight(250);
+
+        MemoryCredentialStore credentials;
+        SessionHistoryModel historyModel(tempDir.filePath(QStringLiteral("sessions.json")));
+        historyModel.setCredentialStore(&credentials);
+        PromptService promptService;
+        WorkspaceController workspace(&promptService, nullptr, {}, &historyModel);
+        SftpPanelController sftpController(&promptService);
+        SystemMonitorController monitorController;
+
+        QQmlComponent component(_engine.get(), QUrl::fromLocalFile(QStringLiteral(NOVATERM_APPSHELL_PATH)));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        std::unique_ptr<QObject> rootObj(component.createWithInitialProperties({
+            {QStringLiteral("initialDark"), true},
+            {QStringLiteral("appController"), QVariant::fromValue<QObject*>(&appController)},
+            {QStringLiteral("historyModel"), QVariant::fromValue<QObject*>(&historyModel)},
+            {QStringLiteral("workspaceController"), QVariant::fromValue<QObject*>(&workspace)},
+            {QStringLiteral("promptService"), QVariant::fromValue<QObject*>(&promptService)},
+            {QStringLiteral("sftpController"), QVariant::fromValue<QObject*>(&sftpController)},
+            {QStringLiteral("monitorController"), QVariant::fromValue<QObject*>(&monitorController)},
+        }));
+        QVERIFY2(rootObj, qPrintable(component.errorString()));
+        auto* window = qobject_cast<QQuickWindow*>(rootObj.get());
+        QVERIFY(window);
+        window->resize(1280, 800);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window, 3000));
+        QTest::qWait(80);
+
+        // 停靠面板尺寸应从配置恢复，且修改后写回 AppController。
+        QCOMPARE(qRound(window->property("leftDockExpandedWidth").toReal()), 340);
+        QCOMPARE(qRound(window->property("rightDockExpandedWidth").toReal()), 360);
+        QCOMPARE(qRound(window->property("topDockExpandedHeight").toReal()), 240);
+        QCOMPARE(qRound(window->property("bottomDockExpandedHeight").toReal()), 250);
+        window->setProperty("leftDockExpandedWidth", 380);
+        QCOMPARE(appController.leftDockExpandedWidth(), 380);
+
+        // clearAllFailed 信号应经 PromptService::notify 向用户弹出错误提示。
+        QVERIFY(!workspace.createLocalShellTab(QStringLiteral("Tab1"), {}, false).isEmpty());
+        QVERIFY(!workspace.createLocalShellTab(QStringLiteral("Tab2"), {}, false).isEmpty());
+        QVERIFY(!workspace.createLocalShellTab(QStringLiteral("Tab3"), {}, false).isEmpty());
+        QTest::qWait(80);
+        auto* terminalItem = window->findChild<TerminalItem*>(QStringLiteral("terminalViewport"));
+        QVERIFY(terminalItem);
+        QVERIFY(!promptService.hasActivePrompt());
+        emit terminalItem->clearAllFailed();
+        QVERIFY(promptService.hasActivePrompt());
+        QVERIFY(promptService.activeIsNotice());
+        QCOMPARE(promptService.activeTitle(),
+                 QCoreApplication::translate("TerminalView", "Clear All Failed"));
+        QCOMPARE(promptService.activeMessage(),
+                 QCoreApplication::translate("TerminalView",
+                                             "The terminal is busy. Please try clearing it again shortly."));
+        promptService.respond(promptService.activeRequestId(), true);
+        QVERIFY(!promptService.hasActivePrompt());
+
+        // 历史侧栏展开期间弹出 HostKeyConfirmation 通知时，弹窗宿主 z(1100) 高于 sessionsPanelOverlay z(1050)，
+        // 点击与侧栏重叠的遮罩区域应由弹窗消费，而不穿透关闭或操作侧栏。
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSessionsPanel"));
+        QVERIFY(window->property("sessionsPanelOpen").toBool());
+        auto* sessionsOverlay = window->findChild<QQuickItem*>(QStringLiteral("sessionsPanelOverlay"));
+        auto* sessionSidebar = window->findChild<QQuickItem*>(QStringLiteral("sessionSidebar"));
+        auto* hostKeyOverlay = window->findChild<QQuickItem*>(QStringLiteral("hostKeyConfirmationOverlay"));
+        QVERIFY(sessionsOverlay && sessionSidebar && hostKeyOverlay);
+        QVERIFY(hostKeyOverlay->parentItem());
+        QVERIFY(hostKeyOverlay->parentItem()->z() > sessionsOverlay->z());
+        promptService.notify(QStringLiteral("Overlap Test"), QStringLiteral("Modal above sidebar"));
+        QTest::qWait(40);
+        QVERIFY(sessionsOverlay->isVisible());
+        QVERIFY(hostKeyOverlay->isVisible());
+        // 取侧栏右上角与弹窗卡片不重合的遮罩点点击：若弹窗在上方，点击遮罩关闭通知且侧栏仍保持打开。
+        const QPointF sidebarTopRight = sessionSidebar->mapToScene(QPointF(sessionSidebar->width() - 12, 12));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          QPoint(qRound(sidebarTopRight.x()), qRound(sidebarTopRight.y())));
+        QTest::qWait(40);
+        QVERIFY(!promptService.hasActivePrompt());
+        QVERIFY(window->property("sessionsPanelOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "toggleSessionsPanel"));
+
+        // 拖拽标签期间发生不改变 count 的 movePane 或关闭被拖标签本身时，应立刻重置 dragSource 与 dropIndex。
+        auto* tabListView = window->findChild<QQuickItem*>(QStringLiteral("workspaceTabBar"));
+        QVERIFY(tabListView);
+        QQuickItem* firstTab = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(tabListView, "itemAtIndex", Qt::DirectConnection,
+                                          Q_RETURN_ARG(QQuickItem*, firstTab), Q_ARG(int, 0)));
+        QVERIFY(firstTab);
+        QVERIFY(QMetaObject::invokeMethod(tabListView, "preview", Qt::DirectConnection,
+                                          Q_ARG(QQuickItem*, firstTab),
+                                          Q_ARG(qreal, firstTab->x() + firstTab->width()),
+                                          Q_ARG(bool, true)));
+        QVERIFY(tabListView->property("dragSource").value<QQuickItem*>() == firstTab);
+        QVERIFY(tabListView->property("dropIndex").toInt() >= 0);
+
+        // 场景 A：外部 movePane（count 不变）取消拖拽。
+        workspace.movePane(1, 2);
+        QTest::qWait(20);
+        QVERIFY(tabListView->property("dragSource").value<QQuickItem*>() == nullptr);
+        QCOMPARE(tabListView->property("dropIndex").toInt(), -1);
+
+        // 场景 B：关闭正在拖拽的标签本身，在委托销毁前即取消拖拽并清理 dropIndex。
+        firstTab = nullptr;
+        QVERIFY(QMetaObject::invokeMethod(tabListView, "itemAtIndex", Qt::DirectConnection,
+                                          Q_RETURN_ARG(QQuickItem*, firstTab), Q_ARG(int, 0)));
+        QVERIFY(firstTab);
+        QVERIFY(QMetaObject::invokeMethod(tabListView, "preview", Qt::DirectConnection,
+                                          Q_ARG(QQuickItem*, firstTab),
+                                          Q_ARG(qreal, firstTab->x() + firstTab->width()),
+                                          Q_ARG(bool, true)));
+        QVERIFY(tabListView->property("dragSource").value<QQuickItem*>() == firstTab);
+        workspace.closeIndex(0);
+        QTest::qWait(20);
+        QVERIFY(tabListView->property("dragSource").value<QQuickItem*>() == nullptr);
+        QCOMPARE(tabListView->property("dropIndex").toInt(), -1);
+
+        workspace.closeAllPanes();
+        window->close();
+
+        // 恢复默认停靠尺寸。
+        appController.setLeftDockExpandedWidth(260);
+        appController.setRightDockExpandedWidth(290);
+        appController.setTopDockExpandedHeight(220);
+        appController.setBottomDockExpandedHeight(220);
+
+        // 2. ModalFrame 在任意嵌套深度与 Loader 混用下均按实际视觉叠放顺序判定顶层模态。
+        QQmlComponent modalComp(_engine.get());
+        modalComp.setData(R"(
+import QtQuick
+import "dialogs"
+Window {
+    width: 640; height: 480; visible: true
+    property bool showLower: true
+    property bool showHigher: true
+    property bool showLoader: false
+    Item {
+        anchors.fill: parent
+        Item {
+            anchors.fill: parent
+            z: 10
+            visible: showLower
+            Item {
+                anchors.fill: parent
+                Item {
+                    anchors.fill: parent
+                    ModalFrame { id: deepLower; objectName: "deepLower" }
+                }
+            }
+        }
+        Item {
+            anchors.fill: parent
+            z: 20
+            visible: showHigher
+            ModalFrame { id: shallowHigher; objectName: "shallowHigher" }
+        }
+        Loader {
+            anchors.fill: parent
+            z: 30
+            active: showLoader
+            visible: showLoader
+            sourceComponent: ModalFrame { objectName: "loaderTop" }
+        }
+    }
+}
+)", QUrl::fromLocalFile(QFileInfo(QStringLiteral(NOVATERM_APPSHELL_PATH)).absolutePath() + QStringLiteral("/ModalStackTest.qml")));
+        QVERIFY2(modalComp.isReady(), qPrintable(modalComp.errorString()));
+        std::unique_ptr<QObject> modalRoot(modalComp.create());
+        auto* modalWin = qobject_cast<QQuickWindow*>(modalRoot.get());
+        QVERIFY(modalWin);
+        QVERIFY(QTest::qWaitForWindowExposed(modalWin, 3000));
+
+        const auto isTop = [](QQuickItem* modal) {
+            bool top = false;
+            QMetaObject::invokeMethod(modal, "_isTopVisibleModal", Qt::DirectConnection, Q_RETURN_ARG(bool, top));
+            return top;
+        };
+        auto* deepLower = modalWin->findChild<QQuickItem*>(QStringLiteral("deepLower"));
+        auto* shallowHigher = modalWin->findChild<QQuickItem*>(QStringLiteral("shallowHigher"));
+        QVERIFY(deepLower && shallowHigher);
+        QVERIFY(!isTop(deepLower));
+        QVERIFY(isTop(shallowHigher));
+
+        modalWin->setProperty("showLoader", true);
+        QTest::qWait(20);
+        auto* loaderTop = modalWin->findChild<QQuickItem*>(QStringLiteral("loaderTop"));
+        QVERIFY(loaderTop);
+        QVERIFY(!isTop(deepLower));
+        QVERIFY(!isTop(shallowHigher));
+        QVERIFY(isTop(loaderTop));
+
+        modalWin->setProperty("showLoader", false);
+        modalWin->setProperty("showHigher", false);
+        QTest::qWait(20);
+        QVERIFY(isTop(deepLower));
+
+        modalWin->close();
+    }
 };
 
 QTEST_MAIN(DockDragTests)

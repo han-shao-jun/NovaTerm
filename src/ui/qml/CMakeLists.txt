@@ -162,6 +162,7 @@ qt_add_qml_module(NovaTermQml
         dialogs/ExitConfirmDialog.qml
         dialogs/HostKeyConfirmation.qml
         dialogs/ModalFrame.qml
+        dialogs/ModalStack.js
         dialogs/DangerButton.qml
     SOURCES
         ControllerTypes.h

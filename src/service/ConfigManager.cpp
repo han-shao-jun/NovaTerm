@@ -158,6 +158,18 @@ bool validateKnownValueRanges(QJsonObject& root,
         window, QStringLiteral("sessionPanelExpandedWidth"), 190, 4096,
         defaultWindow.value(
             QStringLiteral("sessionPanelExpandedWidth")).toInt());
+    repaired |= repairIntegerRange(
+        window, QStringLiteral("leftDockExpandedWidth"), 200, 560,
+        defaultWindow.value(QStringLiteral("leftDockExpandedWidth")).toInt());
+    repaired |= repairIntegerRange(
+        window, QStringLiteral("rightDockExpandedWidth"), 200, 560,
+        defaultWindow.value(QStringLiteral("rightDockExpandedWidth")).toInt());
+    repaired |= repairIntegerRange(
+        window, QStringLiteral("topDockExpandedHeight"), 140, 420,
+        defaultWindow.value(QStringLiteral("topDockExpandedHeight")).toInt());
+    repaired |= repairIntegerRange(
+        window, QStringLiteral("bottomDockExpandedHeight"), 140, 420,
+        defaultWindow.value(QStringLiteral("bottomDockExpandedHeight")).toInt());
     for (const auto& areaKey : {QStringLiteral("sftpDockArea"), QStringLiteral("systemMonitorDockArea")}) {
         const QString area = window.value(areaKey).toString();
         if (area != QStringLiteral("left") && area != QStringLiteral("right")
@@ -302,7 +314,11 @@ QJsonObject ConfigManager::defaults()
             {"sftpPanelCollapsed", false},
             {"systemMonitorPanelCollapsed", false},
             {"sftpDockArea", "left"},
-            {"systemMonitorDockArea", "right"}
+            {"systemMonitorDockArea", "right"},
+            {"leftDockExpandedWidth", 260},
+            {"rightDockExpandedWidth", 290},
+            {"topDockExpandedHeight", 220},
+            {"bottomDockExpandedHeight", 220}
         }}
     };
 }

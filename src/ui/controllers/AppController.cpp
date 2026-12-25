@@ -77,6 +77,10 @@ void AppController::reloadFromConfig()
     const bool oldMonitorCollapsed = _systemMonitorPanelCollapsed;
     const QString oldSftpDockArea = _sftpDockArea;
     const QString oldMonitorDockArea = _systemMonitorDockArea;
+    const int oldLeftDockWidth = _leftDockExpandedWidth;
+    const int oldRightDockWidth = _rightDockExpandedWidth;
+    const int oldTopDockHeight = _topDockExpandedHeight;
+    const int oldBottomDockHeight = _bottomDockExpandedHeight;
     const bool oldHistoryCompression = _historyCompressionEnabled;
     const bool oldCopyOnDoubleClick = _copyOnDoubleClick;
     const bool oldConfirmExit = _confirmExit;
@@ -135,6 +139,14 @@ void AppController::reloadFromConfig()
     _systemMonitorDockArea = normalizeDockArea(
         ConfigManager::get<QString>(QStringLiteral("window.systemMonitorDockArea"), QStringLiteral("right")),
         QStringLiteral("right"));
+    _leftDockExpandedWidth = std::clamp(
+        ConfigManager::get<int>(QStringLiteral("window.leftDockExpandedWidth"), 260), 200, 560);
+    _rightDockExpandedWidth = std::clamp(
+        ConfigManager::get<int>(QStringLiteral("window.rightDockExpandedWidth"), 290), 200, 560);
+    _topDockExpandedHeight = std::clamp(
+        ConfigManager::get<int>(QStringLiteral("window.topDockExpandedHeight"), 220), 140, 420);
+    _bottomDockExpandedHeight = std::clamp(
+        ConfigManager::get<int>(QStringLiteral("window.bottomDockExpandedHeight"), 220), 140, 420);
     _historyCompressionEnabled = ConfigManager::get<bool>(QStringLiteral("terminal.historyCompression.enabled"), false);
     _copyOnDoubleClick = ConfigManager::get<bool>(QStringLiteral("terminal.copyOnDoubleClick"), true);
     _confirmExit = ConfigManager::get<bool>(QStringLiteral("window.confirmExit"), true);
@@ -166,7 +178,11 @@ void AppController::reloadFromConfig()
         || _sftpPanelCollapsed != oldSftpCollapsed
         || _systemMonitorPanelCollapsed != oldMonitorCollapsed
         || _sftpDockArea != oldSftpDockArea
-        || _systemMonitorDockArea != oldMonitorDockArea) {
+        || _systemMonitorDockArea != oldMonitorDockArea
+        || _leftDockExpandedWidth != oldLeftDockWidth
+        || _rightDockExpandedWidth != oldRightDockWidth
+        || _topDockExpandedHeight != oldTopDockHeight
+        || _bottomDockExpandedHeight != oldBottomDockHeight) {
         emit windowStateChanged();
     }
     if (_historyCompressionEnabled != oldHistoryCompression)
@@ -562,6 +578,46 @@ void AppController::setSystemMonitorDockArea(const QString& area)
         return;
     _systemMonitorDockArea = area;
     ConfigManager::set(QStringLiteral("window.systemMonitorDockArea"), _systemMonitorDockArea);
+    emit windowStateChanged();
+}
+
+void AppController::setLeftDockExpandedWidth(int width)
+{
+    const int clamped = std::clamp(width, 200, 560);
+    if (_leftDockExpandedWidth == clamped)
+        return;
+    _leftDockExpandedWidth = clamped;
+    ConfigManager::set(QStringLiteral("window.leftDockExpandedWidth"), _leftDockExpandedWidth);
+    emit windowStateChanged();
+}
+
+void AppController::setRightDockExpandedWidth(int width)
+{
+    const int clamped = std::clamp(width, 200, 560);
+    if (_rightDockExpandedWidth == clamped)
+        return;
+    _rightDockExpandedWidth = clamped;
+    ConfigManager::set(QStringLiteral("window.rightDockExpandedWidth"), _rightDockExpandedWidth);
+    emit windowStateChanged();
+}
+
+void AppController::setTopDockExpandedHeight(int height)
+{
+    const int clamped = std::clamp(height, 140, 420);
+    if (_topDockExpandedHeight == clamped)
+        return;
+    _topDockExpandedHeight = clamped;
+    ConfigManager::set(QStringLiteral("window.topDockExpandedHeight"), _topDockExpandedHeight);
+    emit windowStateChanged();
+}
+
+void AppController::setBottomDockExpandedHeight(int height)
+{
+    const int clamped = std::clamp(height, 140, 420);
+    if (_bottomDockExpandedHeight == clamped)
+        return;
+    _bottomDockExpandedHeight = clamped;
+    ConfigManager::set(QStringLiteral("window.bottomDockExpandedHeight"), _bottomDockExpandedHeight);
     emit windowStateChanged();
 }
 

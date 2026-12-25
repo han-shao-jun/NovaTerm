@@ -62,7 +62,7 @@ SSH 使用 libssh，渲染使用 QRhi，界面使用 ElaWidgetTools。
 - 新增核心算法和数据结构不依赖 Qt；现有 QObject 门面按实际边界处理，不声称 core 已全部去 Qt。
 - Transport 不解释终端 Cell；Renderer 不解释 ANSI、SSH 或配置格式。
 - Session 不持有 QWidget、TerminalView 或 Renderer；SessionDirectory 是非 owning 的目录。
-- UI Theme、Terminal Scheme、Font Config 分离。应用主题变化不得覆盖用户选择的终端配色。
+- UI Theme、Terminal Scheme、Font Config 在配置层分离（切换应用主题不改写已保存的 `terminal.colorScheme` 与字体配置）；渲染行为按前端区分：QWidget 版切换应用主题不覆盖终端配色，QML 版切换应用主题会由 `UiThemeStore::applyToTerminalScheme()` 覆盖终端有效背景/前景/光标/选区色并做对比度校正。
 - 异步回调必须检查对象存活、原连接身份和 generation；析构前解除可能回调已销毁状态的连接。
 - 校验放在输入边界。同一份未变更的数据避免重复校验，异步结果提交时复核可能变化的权限与状态。由构造或控制流保证的内部不变量用测试或调试断言验证，避免在逐帧、逐包、逐行路径做发布版兜底扫描。
 - 定时器优先由事件驱动或按最近期限单次触发。新增周期定时器前确认其必要性、频率、实例数及启停条件。无待处理对象时停止，任务结束后按结果保留期限清理，避免并行轮询和重复重试。

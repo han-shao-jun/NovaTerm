@@ -511,8 +511,8 @@ Item {
                     HusIconButton {
                         id: settingsCloseBtn
                         objectName: "settingsCloseButton"
-                        width: 30
-                        height: 30
+                        Layout.preferredWidth: 30
+                        Layout.preferredHeight: 30
                         leftPadding: 0
                         rightPadding: 0
                         topPadding: 0

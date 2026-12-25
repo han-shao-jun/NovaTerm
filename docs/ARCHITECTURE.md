@@ -28,7 +28,7 @@ NovaTerm 是基于 Qt 6、libvterm 和 QRhi 的跨平台 GPU 终端。核心目�
 6. 所有跨线程队列必须有上限、统计和停止语义。
 7. 通过不可变快照或版本化共享数据跨线程，不共享无保护可变对象。
 8. 先建立正确性测试和基线，再优化。
-9. UI Theme、Terminal Scheme 和 Font Config 分离。
+9. UI Theme、Terminal Scheme 和 Font Config 在配置层分离；渲染侧 QWidget 版保持应用主题与终端配色独立，QML 版切换应用主题会通过 `UiThemeStore::applyToTerminalScheme()` 覆盖终端有效配色（不改写已保存的方案名与字体配置）。
 10. Session 是运行期资源和生命周期边界，Profile 是创建模板。
 11. 每个阶段保持可构建、可测试、可回退定位。
 
@@ -228,10 +228,12 @@ AI MCP 接入表格的会话列按常见主机名的字体宽度及树缩进初�
 负责配置加载、Profile 解析、主题解析、Session 创建与列表管理。服务层输出结构化对象，不要求 Renderer 自行读取 JSON。
 
 终端配色由 `TerminalSchemeStore` 在服务层解析为 `TerminalColorScheme`。
-设置页以「终端深色/浅色分类 → 命名方案」组织，与 `ui.theme` 独立；用户
-明确「保存并应用」后，`TerminalView` 监听合并的配置通知更新渲染器，不重建
-Session、不清空内容。JSON 的 `schemes` 使用 Windows Terminal 的命名 16 色格式，
-默认色、光标与选区分开配置。详见配置架构文档的「当前实现：终端配色」。
+配置层将 `ui.theme` 与 `terminal.appearance` / `terminal.colorScheme` 独立存储；
+渲染行为按前端版本区分：QWidget 版切换应用主题不覆盖终端配色（用户明确「保存并应用」后，
+`TerminalView` 监听合并的配置通知更新渲染器，不重建 Session、不清空内容）；QML 版则由
+`UiThemeStore::applyToTerminalScheme()` 将当前 UI 主题的背景/前景/强调色及对比度校正
+覆盖到终端有效配色上（仍保留已保存的 ANSI 方案名与字体配置）。JSON 的 `schemes` 使用
+Windows Terminal 的命名 16 色格式，默认色、光标与选区分开配置。详见配置架构文档的「当前实现：终端配色」。
 完整方案库与选择一起原子写入 `novaterm.json`，首次启动从 Qt 资源中的
 `resources/terminal-color-schemes.json` 补齐预置方案；已有持久化值优先。
 保存后的变更通知触发现有终端全帧重绘，包括已显示的文字与背景。

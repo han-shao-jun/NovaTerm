@@ -1525,9 +1525,28 @@ void M3WorkspaceTests::legacyCompatibilityRegressions()
 
         app.setSftpDockArea(QStringLiteral("right"));
         app.setSftpPanelCollapsed(false);
+        app.setLeftDockExpandedWidth(340);
+        app.setRightDockExpandedWidth(999);
+        app.setTopDockExpandedHeight(50);
+        app.setBottomDockExpandedHeight(280);
         QCOMPARE(ConfigManager::get<QString>(QStringLiteral("window.sftpDockArea")), QStringLiteral("right"));
         QCOMPARE(ConfigManager::get<bool>(QStringLiteral("window.sftpPanelCollapsed")), false);
         QCOMPARE(ConfigManager::get<bool>(QStringLiteral("window.sftpPanelVisible")), true);
+        QCOMPARE(app.leftDockExpandedWidth(), 340);
+        QCOMPARE(app.rightDockExpandedWidth(), 560);
+        QCOMPARE(app.topDockExpandedHeight(), 140);
+        QCOMPARE(app.bottomDockExpandedHeight(), 280);
+        QCOMPARE(ConfigManager::get<int>(QStringLiteral("window.leftDockExpandedWidth")), 340);
+        QCOMPARE(ConfigManager::get<int>(QStringLiteral("window.rightDockExpandedWidth")), 560);
+        QCOMPARE(ConfigManager::get<int>(QStringLiteral("window.topDockExpandedHeight")), 140);
+        QCOMPARE(ConfigManager::get<int>(QStringLiteral("window.bottomDockExpandedHeight")), 280);
+
+        AppController reloadedDockSizes;
+        reloadedDockSizes.initialize(cfgPath);
+        QCOMPARE(reloadedDockSizes.leftDockExpandedWidth(), 340);
+        QCOMPARE(reloadedDockSizes.rightDockExpandedWidth(), 560);
+        QCOMPARE(reloadedDockSizes.topDockExpandedHeight(), 140);
+        QCOMPARE(reloadedDockSizes.bottomDockExpandedHeight(), 280);
 
         // 恢复标准默认值，避免污染共享配置目录。
         QVERIFY(ConfigManager::setValues({
@@ -1536,6 +1555,10 @@ void M3WorkspaceTests::legacyCompatibilityRegressions()
             {QStringLiteral("window.sftpDockArea"), QStringLiteral("left")},
             {QStringLiteral("window.systemMonitorPanelCollapsed"), false},
             {QStringLiteral("window.sessionPanelExpandedWidth"), 260},
+            {QStringLiteral("window.leftDockExpandedWidth"), 260},
+            {QStringLiteral("window.rightDockExpandedWidth"), 290},
+            {QStringLiteral("window.topDockExpandedHeight"), 220},
+            {QStringLiteral("window.bottomDockExpandedHeight"), 220},
             {QStringLiteral("window.maximized"), false},
         }));
     }

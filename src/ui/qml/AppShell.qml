@@ -65,7 +65,8 @@ HusWindow {
     property real titleBarExtraWidth: 0
     property real titleBarWinButtonsWidth: Qt.platform.os === "osx" ? 0 : 120
 
-    // 程序 UI 配色统一取自 HusTheme（由 UiThemeStore 按所选 UI 主题生成），严格独立于终端配色方案。
+    // 程序 UI 配色统一取自 HusTheme（由 UiThemeStore 按所选 UI 主题生成）；
+    // QML 版同时由 UiThemeStore::applyToTerminalScheme() 将 UI 主题叠加至终端有效配色（不改写已保存终端方案名）。
     readonly property color titleBarBg: HusTheme.Primary.colorFillQuaternary
     readonly property color titleBarActiveTabBg: HusTheme.Primary.colorBgContainer
     readonly property color titleBarInactiveTabHoverBg: Tokens.alpha(titleBarActiveTabBg, HusTheme.isDark ? 0.45 : 0.55)
@@ -102,7 +103,7 @@ HusWindow {
         root.requestWindowClose();
     }
 
-    // 应用 Netcatty UI 主题预设与自定义强调色（不影响终端配色方案与字体）
+    // 应用 Netcatty UI 主题预设与自定义强调色（不改写已保存的终端配色方案名与字体配置）
     function applyNovaTermTheme(dark) {
         HusTheme.darkMode = dark ? HusTheme.Dark : HusTheme.Light;
         if (appController) {
@@ -308,6 +309,22 @@ HusWindow {
         if (appController && !dockStateRestoring)
             appController.systemMonitorPanelCollapsed = monitorDockCollapsed;
     }
+    onLeftDockExpandedWidthChanged: {
+        if (appController && !dockStateRestoring)
+            appController.leftDockExpandedWidth = Math.round(leftDockExpandedWidth);
+    }
+    onRightDockExpandedWidthChanged: {
+        if (appController && !dockStateRestoring)
+            appController.rightDockExpandedWidth = Math.round(rightDockExpandedWidth);
+    }
+    onTopDockExpandedHeightChanged: {
+        if (appController && !dockStateRestoring)
+            appController.topDockExpandedHeight = Math.round(topDockExpandedHeight);
+    }
+    onBottomDockExpandedHeightChanged: {
+        if (appController && !dockStateRestoring)
+            appController.bottomDockExpandedHeight = Math.round(bottomDockExpandedHeight);
+    }
 
     // 阻塞级提示弹窗（关闭确认 / SSH 主机密钥确认等）打开时，禁止通过标题栏叠加其它业务弹窗
     readonly property bool blockingPromptOpen: exitConfirmDialog.open || hostKeyOverlay.visible
@@ -421,6 +438,10 @@ HusWindow {
             monitorDockCollapsed = appController.systemMonitorPanelCollapsed;
             sftpDockArea = appController.sftpDockArea;
             monitorDockArea = appController.systemMonitorDockArea;
+            leftDockExpandedWidth = appController.leftDockExpandedWidth;
+            rightDockExpandedWidth = appController.rightDockExpandedWidth;
+            topDockExpandedHeight = appController.topDockExpandedHeight;
+            bottomDockExpandedHeight = appController.bottomDockExpandedHeight;
             dockStateRestoring = false;
             if (appController.windowMaximized)
                 visibility = Window.Maximized;
@@ -1101,6 +1122,14 @@ HusWindow {
                             terminalContextMenu.x = Math.max(0, Math.min(pt.x, root.width - terminalContextMenu.defaultMenuWidth - 12));
                             terminalContextMenu.y = Math.max(root.captionBar.height + 2, Math.min(pt.y, root.height - estHeight));
                             terminalContextMenu.open();
+                        }
+                        onClearAllFailed: {
+                            if (root.promptService) {
+                                root.promptService.notify(
+                                    qsTranslate("TerminalView", "Clear All Failed"),
+                                    qsTranslate("TerminalView", "The terminal is busy. Please try clearing it again shortly."),
+                                    root.workspaceController ? root.workspaceController.activePaneId : "");
+                            }
                         }
                     }
 

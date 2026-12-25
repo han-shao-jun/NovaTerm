@@ -20,6 +20,7 @@ Item {
     readonly property alias terminalItem: terminalViewport
 
     signal contextMenuRequested(real x, real y, string linkUrl)
+    signal clearAllFailed()
 
     function openSearchBar() {
         const reopening = !searchVisible;
@@ -73,6 +74,7 @@ Item {
             searchActive: paneRoot.searchVisible
 
             onFindRequested: paneRoot.openSearchBar()
+            onClearAllFailed: paneRoot.clearAllFailed()
             onContextMenuRequested: function(px, py, linkUrl) {
                 const pt = mapToItem(paneRoot, px, py);
                 paneRoot.contextMenuRequested(pt.x, pt.y, linkUrl);

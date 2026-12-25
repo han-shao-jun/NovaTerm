@@ -221,28 +221,38 @@ Rectangle {
                         Layout.minimumWidth: 0
                         spacing: 6
 
-                        Repeater {
-                            // 下行 / 上行速率：方向用图标表示，避免 Unicode 箭头随字体回退走样
-                            model: [
-                                { icon: HusIcon.ArrowDownOutlined, rate: monitorRoot.controller ? monitorRoot.controller.rxRateText : "—", color: Tokens.colorTrafficDown, name: qsTr("Download") },
-                                { icon: HusIcon.ArrowUpOutlined, rate: monitorRoot.controller ? monitorRoot.controller.txRateText : "—", color: Tokens.colorTrafficUp, name: qsTr("Upload") }
-                            ]
-                            delegate: Row {
-                                id: rateRow
-                                required property var modelData
-                                spacing: 2
-                                Accessible.name: rateRow.modelData.name + " " + rateRow.modelData.rate
-                                HusIconText {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    iconSource: rateRow.modelData.icon
-                                    iconSize: 10
-                                    colorIcon: rateRow.modelData.color
-                                }
-                                HusText {
-                                    text: rateRow.modelData.rate
-                                    font.pixelSize: Tokens.fontCaption
-                                }
+                        component TrafficRateItem: Row {
+                            id: rateItem
+                            required property int iconSource
+                            required property color iconColor
+                            required property string label
+                            required property string rate
+                            spacing: 2
+                            Accessible.name: rateItem.label + " " + rateItem.rate
+                            HusIconText {
+                                anchors.verticalCenter: parent.verticalCenter
+                                iconSource: rateItem.iconSource
+                                iconSize: 10
+                                colorIcon: rateItem.iconColor
                             }
+                            HusText {
+                                text: rateItem.rate
+                                font.pixelSize: Tokens.fontCaption
+                            }
+                        }
+
+                        // 下行 / 上行速率：方向用图标表示，避免 Unicode 箭头随字体回退走样；静态项仅更新文本绑定。
+                        TrafficRateItem {
+                            iconSource: HusIcon.ArrowDownOutlined
+                            iconColor: Tokens.colorTrafficDown
+                            label: qsTr("Download")
+                            rate: monitorRoot.controller ? monitorRoot.controller.rxRateText : "—"
+                        }
+                        TrafficRateItem {
+                            iconSource: HusIcon.ArrowUpOutlined
+                            iconColor: Tokens.colorTrafficUp
+                            label: qsTr("Upload")
+                            rate: monitorRoot.controller ? monitorRoot.controller.txRateText : "—"
                         }
                     }
 

@@ -2,8 +2,10 @@
  * @file AppController.h
  * @brief M3 应用级配置、主题、语言与终端外观控制器（NTQ-301 / NTQ-303）。
  *
- * 严格分离应用 UI 主题（ui.theme）与终端配色（terminal.appearance / terminal.colorScheme）
- * 及字体（terminal.fontFamily / terminal.fontSize）：切换应用深浅主题绝不覆盖终端配色。
+ * 配置层分离应用 UI 主题（ui.theme）与终端方案（terminal.appearance / terminal.colorScheme）
+ * 及字体（terminal.fontFamily / terminal.fontSize）；QML 版渲染时切换应用主题会经
+ * UiThemeStore::applyToTerminalScheme() 覆盖终端有效背景/前景/光标/选区色（与 QWidget 版
+ * 独立渲染的设计有意区分），但不改写已保存的终端配色方案名与字体配置。
  * 复用既有 ConfigManager、TerminalSchemeStore 与 LanguageManager，不改变 JSON 配置格式。
  */
 #pragma once
@@ -63,6 +65,10 @@ class AppController : public QObject
     Q_PROPERTY(bool systemMonitorPanelCollapsed READ systemMonitorPanelCollapsed WRITE setSystemMonitorPanelCollapsed NOTIFY windowStateChanged)
     Q_PROPERTY(QString sftpDockArea READ sftpDockArea WRITE setSftpDockArea NOTIFY windowStateChanged)
     Q_PROPERTY(QString systemMonitorDockArea READ systemMonitorDockArea WRITE setSystemMonitorDockArea NOTIFY windowStateChanged)
+    Q_PROPERTY(int leftDockExpandedWidth READ leftDockExpandedWidth WRITE setLeftDockExpandedWidth NOTIFY windowStateChanged)
+    Q_PROPERTY(int rightDockExpandedWidth READ rightDockExpandedWidth WRITE setRightDockExpandedWidth NOTIFY windowStateChanged)
+    Q_PROPERTY(int topDockExpandedHeight READ topDockExpandedHeight WRITE setTopDockExpandedHeight NOTIFY windowStateChanged)
+    Q_PROPERTY(int bottomDockExpandedHeight READ bottomDockExpandedHeight WRITE setBottomDockExpandedHeight NOTIFY windowStateChanged)
     Q_PROPERTY(bool historyCompressionEnabled READ historyCompressionEnabled WRITE setHistoryCompressionEnabled NOTIFY historyCompressionChanged)
     Q_PROPERTY(bool copyOnDoubleClick READ copyOnDoubleClick WRITE setCopyOnDoubleClick NOTIFY copyOnDoubleClickChanged)
     Q_PROPERTY(bool confirmExit READ confirmExit WRITE setConfirmExit NOTIFY confirmExitChanged)
@@ -122,6 +128,14 @@ public:
     void setSftpDockArea(const QString& area);
     [[nodiscard]] QString systemMonitorDockArea() const { return _systemMonitorDockArea; }
     void setSystemMonitorDockArea(const QString& area);
+    [[nodiscard]] int leftDockExpandedWidth() const noexcept { return _leftDockExpandedWidth; }
+    void setLeftDockExpandedWidth(int width);
+    [[nodiscard]] int rightDockExpandedWidth() const noexcept { return _rightDockExpandedWidth; }
+    void setRightDockExpandedWidth(int width);
+    [[nodiscard]] int topDockExpandedHeight() const noexcept { return _topDockExpandedHeight; }
+    void setTopDockExpandedHeight(int height);
+    [[nodiscard]] int bottomDockExpandedHeight() const noexcept { return _bottomDockExpandedHeight; }
+    void setBottomDockExpandedHeight(int height);
     [[nodiscard]] bool historyCompressionEnabled() const noexcept { return _historyCompressionEnabled; }
     Q_INVOKABLE bool setHistoryCompressionEnabled(bool enabled);
     [[nodiscard]] bool copyOnDoubleClick() const noexcept { return _copyOnDoubleClick; }
@@ -133,7 +147,7 @@ public:
     [[nodiscard]] QString appVersion() const;
     [[nodiscard]] QString qtVersion() const;
 
-    /** @brief 仅修改应用 UI 主题（"auto" | "dark" | "light"），不改变终端配色。 */
+    /** @brief 修改应用 UI 主题（"auto" | "dark" | "light"）；不改写已保存终端方案名，并按当前 UI 主题刷新终端有效配色。 */
     Q_INVOKABLE void setUiTheme(const QString& theme);
     Q_INVOKABLE void toggleUiTheme();
     Q_INVOKABLE void setLightUiThemeId(const QString& themeId);
@@ -222,6 +236,10 @@ private:
     bool _systemMonitorPanelCollapsed{false};
     QString _sftpDockArea{QStringLiteral("left")};
     QString _systemMonitorDockArea{QStringLiteral("right")};
+    int _leftDockExpandedWidth{260};
+    int _rightDockExpandedWidth{290};
+    int _topDockExpandedHeight{220};
+    int _bottomDockExpandedHeight{220};
     bool _historyCompressionEnabled{false};
     bool _copyOnDoubleClick{true};
     bool _confirmExit{true};
