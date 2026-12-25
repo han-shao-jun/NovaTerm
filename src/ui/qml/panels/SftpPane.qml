@@ -172,7 +172,7 @@ Rectangle {
             sftpRoot.inlinePromptError = "";
             sftpRoot.editPath = "";
             sftpRoot.clearSelection();
-            fileListView.hoveredRowItem = null;
+            fileListView.clearHoveredRow();
             downloadFolderDialog.paths = [];
             downloadFolderDialog.close();
             uploadMenu.close();
@@ -514,25 +514,60 @@ Rectangle {
                     property Item hoveredRowItem: null
                     property real hoveredModifiedSeconds: 0
 
+                    function setHoveredRow(row, modifiedSeconds) {
+                        hoveredModifiedSeconds = modifiedSeconds;
+                        hoveredRowItem = row;
+                        if (row && !rowTooltipAnchor.tipExiting)
+                            rowTooltipAnchor.syncFromHovered();
+                    }
+
+                    function clearHoveredRow(row) {
+                        if (!row || hoveredRowItem === row)
+                            hoveredRowItem = null;
+                    }
+
+                    onContentYChanged: clearHoveredRow()
+
                     // 列表级共享修改时间提示，避免每个文件行各自实例化 Popup/Canvas/阴影。
+                    // 淡出动画期间冻结锚点位置与文本，避免 hoveredRowItem 置空后跳回 y = 0 在列表顶部闪现。
                     Item {
                         id: rowTooltipAnchor
                         x: 0
-                        y: fileListView.hoveredRowItem ? fileListView.hoveredRowItem.y - fileListView.contentY : 0
+                        y: 0
                         width: fileListView.width
-                        height: fileListView.hoveredRowItem ? fileListView.hoveredRowItem.height : 0
+                        height: 0
                         z: 2
+                        property bool tipExiting: false
+
+                        function syncFromHovered() {
+                            const row = fileListView.hoveredRowItem;
+                            if (!row)
+                                return;
+                            y = Math.max(0, Math.min(row.y - fileListView.contentY, fileListView.height));
+                            height = row.height;
+                            rowModifiedTip.text = fileListView.hoveredModifiedSeconds > 0
+                                ? qsTr("Modified (local): %1").arg(Qt.formatDateTime(
+                                    new Date(fileListView.hoveredModifiedSeconds * 1000), "yyyy-MM-dd HH:mm:ss"))
+                                : qsTr("Modification time unavailable");
+                        }
 
                         HusToolTip {
                             id: rowModifiedTip
                             objectName: "sftpRowModifiedTip"
-                            visible: fileListView.hoveredRowItem !== null && !sftpRoot.contextMenuOpen
-                            text: visible
-                                ? (fileListView.hoveredModifiedSeconds > 0
-                                    ? qsTr("Modified (local): %1").arg(Qt.formatDateTime(
-                                        new Date(fileListView.hoveredModifiedSeconds * 1000), "yyyy-MM-dd HH:mm:ss"))
-                                    : qsTr("Modification time unavailable"))
-                                : ""
+                            visible: fileListView.hoveredRowItem !== null
+                                && !sftpRoot.contextMenuOpen
+                                && !sftpRoot.collapsed
+                                && !sftpRoot.noSession
+                            onAboutToShow: {
+                                rowTooltipAnchor.tipExiting = false;
+                                rowTooltipAnchor.syncFromHovered();
+                            }
+                            onAboutToHide: rowTooltipAnchor.tipExiting = true
+                            onClosed: {
+                                rowTooltipAnchor.tipExiting = false;
+                                if (fileListView.hoveredRowItem)
+                                    rowTooltipAnchor.syncFromHovered();
+                            }
                         }
                     }
 
@@ -592,7 +627,7 @@ Rectangle {
                     Connections {
                         target: sftpRoot.controller ? sftpRoot.controller.fileModel : null
                         function onModelReset() {
-                            fileListView.hoveredRowItem = null;
+                            fileListView.clearHoveredRow();
                             const row = sftpRoot.controller && sftpRoot.selectedPath
                                 ? sftpRoot.controller.fileModel.rowForPath(sftpRoot.selectedPath) : -1;
                             if (row < 0)
@@ -659,22 +694,15 @@ Rectangle {
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             onContainsMouseChanged: {
-                                if (containsMouse && !pressed) {
-                                    fileListView.hoveredRowItem = fileRow;
-                                    fileListView.hoveredModifiedSeconds = fileRow.modifiedSeconds;
-                                } else if (fileListView.hoveredRowItem === fileRow) {
-                                    fileListView.hoveredRowItem = null;
-                                }
+                                if (containsMouse && !pressed)
+                                    fileListView.setHoveredRow(fileRow, fileRow.modifiedSeconds);
+                                else
+                                    fileListView.clearHoveredRow(fileRow);
                             }
-                            onPressed: {
-                                if (fileListView.hoveredRowItem === fileRow)
-                                    fileListView.hoveredRowItem = null;
-                            }
+                            onPressed: fileListView.clearHoveredRow(fileRow)
                             onReleased: {
-                                if (containsMouse) {
-                                    fileListView.hoveredRowItem = fileRow;
-                                    fileListView.hoveredModifiedSeconds = fileRow.modifiedSeconds;
-                                }
+                                if (containsMouse)
+                                    fileListView.setHoveredRow(fileRow, fileRow.modifiedSeconds);
                             }
                             onClicked: function(mouse) {
                                 if (mouse.button !== Qt.RightButton || !fileRow.selected)
